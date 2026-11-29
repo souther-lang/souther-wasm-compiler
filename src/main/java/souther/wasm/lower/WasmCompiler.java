@@ -701,35 +701,56 @@ public final class WasmCompiler {
      * placed once for the runtime to write one by ({@code runtime/src/typed.rs}).
      */
     private static byte[] protocolOf(CanonicalAbi abi) {
+        ByteArrayOutputStream table = new ByteArrayOutputStream();
+        WasmWriter out = new WasmWriter(table);
+        protocolWords(abi).values().forEach(out::writeLittleEndian4);
+        return table.toByteArray();
+    }
+
+    /**
+     * The words of the protocol layout, in the order they are placed, each under the name the
+     * runtime reads it by: the word at {@code 4 * i} is the {@code i}th, and {@code typed.rs}
+     * declares {@code P_<name>} as that offset, which a test holds the two to.
+     */
+    static Map<String, Integer> protocolWords(CanonicalAbi abi) {
         WitType refusal = new WitType.Named(null, TypedOffering.REFUSAL);
         WitType ended = new WitType.Named(null, TypedOffering.ENDED);
         WitType invalid = new WitType.Named(null, TypedOffering.INVALID_ANSWER);
         WitType issue = new WitType.Named(null, TypedOffering.ISSUE);
-        ByteArrayOutputStream table = new ByteArrayOutputStream();
-        WasmWriter out = new WasmWriter(table)
-                .writeLittleEndian4(abi.payloadOffset(refusal))
-                .writeLittleEndian4(abi.offsets(ended).get(0))
-                .writeLittleEndian4(abi.offsets(ended).get(1))
-                .writeLittleEndian4(abi.payloadOffset(new WitType.OptionOf(invalid)))
-                .writeLittleEndian4(abi.offsets(invalid).get(0))
-                .writeLittleEndian4(abi.offsets(invalid).get(1))
-                .writeLittleEndian4(abi.size(issue))
-                .writeLittleEndian4(abi.alignment(issue));
-        abi.offsets(issue).forEach(out::writeLittleEndian4);
         WitType option = new WitType.OptionOf(WitType.STRING);
         // Any result: which case answers and which refuses is the Canonical ABI's, whatever the
         // answer is, and so is how many bytes say it.
         WitType result = new WitType.ResultOf(WitType.BOOL, refusal);
-        out.writeLittleEndian4(abi.payloadOffset(option))
-                .writeLittleEndian4(abi.discriminantSize(result))
-                .writeLittleEndian4(abi.caseNumber(result, "ok"))
-                .writeLittleEndian4(abi.caseNumber(result, "err"))
-                .writeLittleEndian4(abi.discriminantSize(refusal))
-                .writeLittleEndian4(abi.caseNumber(refusal, "issues"))
-                .writeLittleEndian4(abi.caseNumber(refusal, TypedOffering.ENDED))
-                .writeLittleEndian4(abi.discriminantSize(option))
-                .writeLittleEndian4(abi.caseNumber(option, "some"));
-        return table.toByteArray();
+        List<Integer> endedAt = abi.offsets(ended);
+        List<Integer> issueAt = abi.offsets(issue);
+        Map<String, Integer> words = new LinkedHashMap<>();
+        words.put("REFUSAL_PAYLOAD", abi.payloadOffset(refusal));
+        words.put("ENDED_REASON", endedAt.get(0));
+        words.put("ENDED_DESCRIPTOR", endedAt.get(1));
+        words.put("ENDED_AUX0", endedAt.get(2));
+        words.put("ENDED_AUX1", endedAt.get(3));
+        words.put("ENDED_SAID", endedAt.get(4));
+        words.put("ENDED_INVALID", endedAt.get(5));
+        words.put("OPTION_PAYLOAD", abi.payloadOffset(new WitType.OptionOf(invalid)));
+        words.put("INVALID_BEHAVIOR", abi.offsets(invalid).get(0));
+        words.put("INVALID_ISSUES", abi.offsets(invalid).get(1));
+        words.put("ISSUE_SIZE", abi.size(issue));
+        words.put("ISSUE_ALIGN", abi.alignment(issue));
+        words.put("ISSUE_PATH", issueAt.get(0));
+        words.put("ISSUE_CODE", issueAt.get(1));
+        words.put("ISSUE_KEY", issueAt.get(2));
+        words.put("ISSUE_META", issueAt.get(3));
+        words.put("ISSUE_MESSAGE", issueAt.get(4));
+        words.put("MESSAGE_PAYLOAD", abi.payloadOffset(option));
+        words.put("RESULT_WIDTH", abi.discriminantSize(result));
+        words.put("OK", abi.caseNumber(result, "ok"));
+        words.put("ERR", abi.caseNumber(result, "err"));
+        words.put("REFUSAL_WIDTH", abi.discriminantSize(refusal));
+        words.put("ISSUES", abi.caseNumber(refusal, "issues"));
+        words.put("ENDED", abi.caseNumber(refusal, TypedOffering.ENDED));
+        words.put("OPTION_WIDTH", abi.discriminantSize(option));
+        words.put("SOME", abi.caseNumber(option, "some"));
+        return words;
     }
 
     /**

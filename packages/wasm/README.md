@@ -112,6 +112,12 @@ else.
 
 `issues.at(path)` gives the issues at one path, which is what a form shows beside the field it names.
 
+A call that ended without a value throws an `Ended`. It carries the whole record the module wrote,
+as a JVM host reads it: the `reason`, the `descriptor` of the type it is about, and the two words
+`aux0` and `aux1`. Where the reason is a position the model said gets no value, `said` is what the
+model wrote there. What the call ended with is what is thrown: the arena being given back after it,
+or words the record points at that cannot be read, never take its place.
+
 What a supplied function answers is read the same way, as the type its behavior declares, but
 what is wrong with it is not the caller's to fix: the call throws an `InvalidSuppliedAnswer`, which
 is an `Ended`, rather than answer issues. Its `behavior` is the name the function was supplied
@@ -174,7 +180,7 @@ it to the TypeScript installed, and CI compiles a binding under 5.7 itself
     npm install
     npm run typecheck
     npm run build   # what a project installing this, and the example beside it, reads
-    npm test        # needs the compiler built: mvn package at the repository's root
+    npm test        # needs the backend built (mvn package at the repository's root) and souther on the PATH
 
 Developing it takes Node 22.18.0 or later, which runs the tests as the TypeScript they are written
 in; `package.json` says that in `devEngines`, apart from the Node a project runs the package on in

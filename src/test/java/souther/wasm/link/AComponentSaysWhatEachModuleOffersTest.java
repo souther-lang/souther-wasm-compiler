@@ -145,7 +145,8 @@ class AComponentSaysWhatEachModuleOffersTest {
                 .contains("  export souther:decode/%cart;\n", "  export souther:decode/%shared-money;\n")
                 .contains("package souther:decode {\n  interface %cart {\n"
                         + "    record invalid-answer { behavior: string, issues: string }\n"
-                        + "    record ended { reason: u32, invalid-answer: option<invalid-answer> }\n"
+                        + "    record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, "
+                        + "said: option<string>, invalid-answer: option<invalid-answer> }\n"
                         + "    %sku: func(value: string) -> result<string, ended>;\n"
                         + "    %line-item: func(value: string) -> result<string, ended>;\n  }\n");
     }

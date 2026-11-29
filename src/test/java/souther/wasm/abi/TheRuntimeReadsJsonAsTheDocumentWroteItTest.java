@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.dylibso.chicory.wasm.ChicoryException;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Running;
 
@@ -123,6 +124,46 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
             assertThat(record.describesTrapAfter(snapshot)).describedAs(written).isTrue();
             assertThat(record.cause()).describedAs(written).contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
         }
+    }
+
+    @Test
+    void endsTheCallOnTextThatIsNoJsonTextHoweverWellItParses() {
+        // What a host other than the glue may hand over: bytes that are not UTF-8, among them a
+        // character an escape interrupts, and an object naming one member twice.
+        for (byte[] written : new byte[][] {
+                {'"', (byte) 0xff, '"'},
+                {'"', (byte) 0xc3, '\\', 'u', '0', '0', '4', '1', '"'},
+                "{\"a\":1,\"b\":2,\"a\":3}".getBytes(StandardCharsets.UTF_8),
+        }) {
+            Running runtime = Running.bareRuntime();
+            int address = runtime.call(RuntimeAbi.ALLOC, written.length);
+            runtime.write(address, written);
+
+            assertThat(endedAs(runtime, address, written.length))
+                    .describedAs(new String(written, StandardCharsets.ISO_8859_1))
+                    .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+        }
+    }
+
+    @Test
+    void endsTheCallOnARunThatDoesNotLieInMemoryBeforeReadingAByteOfIt() {
+        Running runtime = Running.bareRuntime();
+        int top = runtime.memoryBytes();
+
+        assertThat(endedAs(runtime, top - 1, 2)).contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+        // A run whose end wraps round past the last address to a small one.
+        assertThat(endedAs(Running.bareRuntime(), -16, 32))
+                .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+    }
+
+    /** Why the call parsing what is at {@code address} ended, which it is held to have done. */
+    private static Optional<FailureCause> endedAs(Running runtime, int address, int length) {
+        int snapshot = runtime.call(RuntimeAbi.FAILURE_GENERATION);
+        assertThatThrownBy(() -> runtime.call(RuntimeAbi.JSON_PARSE, address, length))
+                .isInstanceOf(ChicoryException.class);
+        FailureRecord record = runtime.failureRecord();
+        assertThat(record.describesTrapAfter(snapshot)).isTrue();
+        return record.cause();
     }
 
     @Test

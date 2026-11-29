@@ -38,6 +38,20 @@ pub const CODE_INVALID_SIZE: &[u8] = b"invalid_size";
 pub const CODE_NOT_ALLOWED: &[u8] = b"not_allowed";
 /// A value was written that a rule of its type, which no constraint states, says nothing may be.
 pub const CODE_INVARIANT_VIOLATION: &[u8] = b"invariant_violation";
+/// Two member names of an object read as a map that are one key once read: a decomposed and a
+/// composed `String`, or a moment written to three places and to six.
+pub const CODE_DUPLICATE_KEY: &[u8] = b"duplicate_key";
+
+// The answer a refused call writes, `{"issues":[...]}`, each issue an object of these members in
+// this order, `message` only where the decoder said the issue in its own words.
+const REFUSED: &[u8] = b"{\"issues\":[";
+const REFUSED_END: &[u8] = b"]}";
+const ISSUE_PATH: &[u8] = b"{\"path\":";
+const ISSUE_CODE: &[u8] = b",\"code\":";
+const ISSUE_KEY: &[u8] = b",\"messageKey\":";
+const ISSUE_META: &[u8] = b",\"meta\":";
+const ISSUE_MESSAGE: &[u8] = b",\"message\":";
+const ISSUE_END: &[u8] = b"}";
 
 /// The first issue this call found, or zero.
 static mut FIRST: u32 = 0;
@@ -146,7 +160,7 @@ unsafe fn record(
 #[no_mangle]
 pub unsafe extern "C" fn __souther_issues_written() -> u64 {
     text::begin();
-    write(b"{\"issues\":[");
+    write(REFUSED);
     let mut record = FIRST;
     let mut first = true;
     while record != 0 {
@@ -154,22 +168,22 @@ pub unsafe extern "C" fn __souther_issues_written() -> u64 {
             write(b",");
         }
         first = false;
-        write(b"{\"path\":");
+        write(ISSUE_PATH);
         quoted(get(record, OFF_PATH), get(record, OFF_PATH_LENGTH));
-        write(b",\"code\":");
+        write(ISSUE_CODE);
         quoted(get(record, OFF_CODE), get(record, OFF_CODE_LENGTH));
-        write(b",\"messageKey\":");
+        write(ISSUE_KEY);
         quoted(get(record, OFF_KEY), get(record, OFF_KEY_LENGTH));
-        write(b",\"meta\":");
+        write(ISSUE_META);
         text::push(get(record, OFF_META), get(record, OFF_META_LENGTH));
         if get(record, OFF_SAID) != 0 {
-            write(b",\"message\":");
+            write(ISSUE_MESSAGE);
             quoted(get(record, OFF_MESSAGE), get(record, OFF_MESSAGE_LENGTH));
         }
-        write(b"}");
+        write(ISSUE_END);
         record = get(record, OFF_NEXT);
     }
-    write(b"]}");
+    write(REFUSED_END);
     let (at, length) = text::ended();
     packed(at, length)
 }

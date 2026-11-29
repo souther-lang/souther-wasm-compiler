@@ -6,15 +6,20 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import souther.compiler.command.Environment;
+import souther.wasm.link.TypedOffering;
 
 /**
  * The command line, which is how this is reached from outside a build.
@@ -146,7 +151,8 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(Files.readString(offers))
                 .contains("package souther:program {")
                 .contains("interface %counting {")
-                .contains("record ended { reason: u32, invalid-answer: option<invalid-answer> }")
+                .contains("record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, "
+                        + "said: option<string>, invalid-answer: option<invalid-answer> }")
                 .contains("%doubled: func(arguments: string) -> result<string, ended>;")
                 .contains("%with-vat: func(arguments: string) -> result<string, ended>;")
                 .contains("export souther:program/%counting;");
@@ -205,8 +211,8 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(ran.status()).isZero();
         assertThat(Files.readAllBytes(component)[6]).isEqualTo((byte) 0x01);
         assertThat(Files.readString(offers))
-                .contains("package souther:typed-program@0.1.0 {")
-                .contains("export souther:typed-program/%counting@0.1.0;")
+                .contains("package souther:typed-program@" + TypedOffering.VERSION + " {")
+                .contains("export souther:typed-program/%counting@" + TypedOffering.VERSION + ";")
                 .doesNotContain("souther:program");
     }
 
@@ -574,9 +580,12 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
     private static Ran run(String... arguments) {
         ByteArrayOutputStream said = new ByteArrayOutputStream();
         ByteArrayOutputStream complained = new ByteArrayOutputStream();
-        int status = Main.run(arguments,
+        int status = new Main().run(List.of(arguments), new Environment(Map.of(),
+                Map.of("user.home", System.getProperty("user.home")), Path.of(""),
+                InputStream.nullInputStream(),
                 new PrintStream(said, true, StandardCharsets.UTF_8),
-                new PrintStream(complained, true, StandardCharsets.UTF_8));
+                new PrintStream(complained, true, StandardCharsets.UTF_8), false,
+                LocalDate.EPOCH));
         return new Ran(status, said.toString(StandardCharsets.UTF_8),
                 complained.toString(StandardCharsets.UTF_8));
     }

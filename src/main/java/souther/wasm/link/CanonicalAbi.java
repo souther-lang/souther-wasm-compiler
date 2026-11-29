@@ -140,7 +140,7 @@ public final class CanonicalAbi {
         int size = switch (resolved) {
             case WitType.Primitive primitive -> switch (primitive.name()) {
                 case "bool" -> 1;
-                case "s64" -> 8;
+                case "s64", "u64" -> 8;
                 case "u32" -> 4;
                 case "string" -> 8;
                 default -> throw unknown(primitive);
@@ -182,7 +182,7 @@ public final class CanonicalAbi {
         int alignment = switch (resolved) {
             case WitType.Primitive primitive -> switch (primitive.name()) {
                 case "bool" -> 1;
-                case "s64" -> 8;
+                case "s64", "u64" -> 8;
                 case "u32", "string" -> 4;
                 default -> throw unknown(primitive);
             };
@@ -278,7 +278,7 @@ public final class CanonicalAbi {
         List<Flat> flat = switch (resolved) {
             case WitType.Primitive primitive -> switch (primitive.name()) {
                 case "bool", "u32" -> List.of(Flat.I32);
-                case "s64" -> List.of(Flat.I64);
+                case "s64", "u64" -> List.of(Flat.I64);
                 case "string" -> List.of(Flat.I32, Flat.I32);
                 default -> throw unknown(primitive);
             };

@@ -45,17 +45,6 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
     }
 
     @Test
-    void namesOneEntryWhereTwoMemberNamesSpellOneKey() {
-        Running module = compiled();
-
-        // A moment written to three places and to six is one moment, so an object naming both
-        // names one entry — and what stands is what the document said last.
-        assertThat(answerOf(module, "keyed.moments",
-                        "{\"2026-09-04T09:30:15.500Z\":1,\"2026-09-04T09:30:15.5Z\":2}"))
-                .isEqualTo(value("{\"2026-09-04T09:30:15.500Z\":2}"));
-    }
-
-    @Test
     void findsAnEntryByWhatItsKeyIsWrittenAsRatherThanHowItWasSpelt() {
         Running module = compiled();
 
@@ -187,16 +176,19 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
     }
 
     @Test
-    void keepsWhatTheDocumentWroteLastWhereverTheRepeatWas() {
+    void refusesEachNameThatSpellsAKeyANameWrittenBeforeItSpelt() {
         Running module = compiled();
 
-        // Three names for one moment, and the answer is what stands at the last of them — which is
-        // not what stands at the first, and not what a sort would leave there by accident.
+        // Three names for one moment, another moment between them: the first of the three is the
+        // entry's, and each after it is refused at its own name, as the JVM's boundary refuses it.
+        String duplicate = "\"code\":\"duplicate_key\",\"messageKey\":\"duplicate_key\",\"meta\":{},"
+                + "\"message\":\"two keys are the same key once decoded\"}";
         assertThat(answerOf(module, "keyed.moments", """
                 {"2026-09-04T09:30:15.5Z":1,"2026-01-01T00:00:00Z":9,\
                 "2026-09-04T09:30:15.500Z":2,"2026-09-04T09:30:15.500000Z":3}"""))
-                .isEqualTo(value(
-                        "{\"2026-01-01T00:00:00Z\":9,\"2026-09-04T09:30:15.500Z\":3}"));
+                .isEqualTo("{\"issues\":["
+                        + "{\"path\":\"/0/2026-09-04T09:30:15.500Z\"," + duplicate + ","
+                        + "{\"path\":\"/0/2026-09-04T09:30:15.500000Z\"," + duplicate + "]}");
     }
 
     private static String value(String written) {

@@ -5,15 +5,20 @@ import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import souther.compiler.CompilationSources;
 import souther.compiler.CompilationSources.SourceFile;
+import souther.compiler.command.Environment;
+import souther.compiler.command.TargetCommand;
 import souther.compiler.diag.CompileException;
 import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
@@ -28,14 +33,15 @@ import souther.wasm.lower.WasmCompiler;
  * Compiles Souther sources named on a command line.
  *
  * <p>The command line is what {@code souther compile --target wasm} hands over after the target's
- * name, verbatim: the CLI finds this jar by its {@code META-INF/souther/backend.properties} and runs
- * it as a process of its own. Run with {@code java -jar}, it reads the same arguments.
+ * name, verbatim: the CLI finds this jar by its {@code META-INF/souther/backend.properties}, loads
+ * it beside its own compiler and runs this, the command the jar provides, in its own JVM. So the
+ * compiler a program is read with here is the CLI's, and the jar holds none.
  *
  * <p>What it writes is a core module, or a component where one is asked for. Everything it can say
  * about why it did not goes to the error stream and nothing goes to the output file, so a build
  * that stopped leaves no half-written module for the next step to pick up.
  */
-public final class Main {
+public final class Main implements TargetCommand {
 
     private static final String USAGE = """
             souther compile --target wasm — compiles a Souther program to WebAssembly
@@ -51,37 +57,33 @@ public final class Main {
               --component-abi json|typed
                             how a component's functions cross, and what --wit writes. json, the
                             default, is the string above, under souther:program. typed takes and
-                            answers the types of the model, under souther:typed-program@0.1.0,
-                            each module's types an interface of souther:typed-types@0.1.0.
+                            answers the types of the model, under souther:typed-program@%s,
+                            each module's types an interface of souther:typed-types@%s.
 
             A directory is read for the .sou files under it, in the order their paths sort; a
             link under it is refused rather than followed. A lone file with no module header is
             named after the file.
-            """;
+            """.formatted(TypedOffering.VERSION, TypedOffering.VERSION);
 
-    private Main() {
-    }
-
-    /**
-     * @param arguments the command line
-     */
-    public static void main(String[] arguments) {
-        System.exit(run(arguments, System.out, System.err));
+    /** For the loader that finds this as the command the jar provides. */
+    public Main() {
     }
 
     /**
      * Runs one command line and answers what the process should exit with.
      *
-     * <p>Taken apart from {@link #main} so that a test can run it: what a compile says about a
-     * program it will not write is most of what this is for, and a test that could not read that
-     * would be checking only the half that works.
+     * <p>What was written is said on the environment's output and why nothing was on its error
+     * output, and a file the line names is read from the directory the environment is run in.
      *
-     * @param arguments the command line
-     * @param out where to say what was written
-     * @param problems where to say why nothing was
+     * @param given the command line
+     * @param environment what the run was handed
      * @return nothing wrong, a program refused, or a command line that named no compile
      */
-    public static int run(String[] arguments, PrintStream out, PrintStream problems) {
+    @Override
+    public int run(List<String> given, Environment environment) {
+        String[] arguments = given.toArray(String[]::new);
+        PrintStream out = environment.out();
+        PrintStream problems = environment.err();
         // Every part of the line is read before anything is said of it, and each part that is
         // wrong is said on its own, so a reader is not left to compare the line with the usage to
         // find which part it was.
@@ -101,8 +103,21 @@ public final class Main {
                     // after the option that came next.
                     if (i + 1 == arguments.length || arguments[i + 1].startsWith("-")) {
                         complaints.add(held + " names no file");
-                    } else if (files.putIfAbsent(held, Path.of(arguments[++i])) != null) {
+                    } else if (files.containsKey(held)) {
+                        i++;
                         complaints.add(held + " is given more than once, and names one file");
+                    } else {
+                        Path into = named(environment, arguments[++i], complaints);
+                        // Written beside where it goes and moved there, so where it goes has a
+                        // directory it stands in and a name of its own, which the root of a
+                        // file system has neither of.
+                        Path whole = into == null ? null : into.toAbsolutePath().normalize();
+                        if (whole != null
+                                && (whole.getParent() == null || whole.getFileName() == null)) {
+                            complaints.add(held + " names " + arguments[i] + ", which is no"
+                                    + " place to write to: it has no name in a directory");
+                        }
+                        files.put(held, into);
                     }
                 }
                 case "--component" -> component = true;
@@ -129,7 +144,7 @@ public final class Main {
                     if (held.startsWith("-")) {
                         complaints.add("no such option: " + held);
                     } else {
-                        sources.add(Path.of(held));
+                        sources.add(named(environment, held, complaints));
                     }
                 }
             }
@@ -146,6 +161,13 @@ public final class Main {
             complaints.add("--component-abi says how a component crosses, and nothing here"
                     + " writes one or what one offers: add --component or --wit");
         }
+        // One file cannot be both: the second written would be the only one there, under a line
+        // saying the first was written.
+        if (files.get("-o") != null && files.get("--wit") != null
+                && files.get("-o").toAbsolutePath().normalize()
+                        .equals(files.get("--wit").toAbsolutePath().normalize())) {
+            complaints.add("-o and --wit name the same file: " + files.get("-o"));
+        }
         if (!complaints.isEmpty()) {
             complaints.forEach(problems::println);
             problems.print(USAGE);
@@ -159,7 +181,7 @@ public final class Main {
         try {
             read = read(sources);
         } catch (IOException | UncheckedIOException e) {
-            problems.println(e.getMessage());
+            problems.println(Said.why(e));
             return WRONG_COMMAND;
         }
         int count = read.texts().size();
@@ -198,32 +220,75 @@ public final class Main {
         } catch (IllegalArgumentException e) {
             // A program that compiles but offers two behaviors one name, which is a refusal of
             // the program rather than something this backend has not got round to.
-            problems.println(e.getMessage());
+            problems.println(Said.why(e));
             return REFUSED;
         } catch (NotLowered e) {
             // What this backend does not write yet, which is a different thing from a program the
             // language refuses — so it says which it was rather than one word for both.
-            problems.println("this backend does not write that yet: " + e.getMessage());
+            problems.println("this backend does not write that yet: " + Said.why(e));
             return REFUSED;
         }
 
+        // Each written whole beside where it goes, and only then moved there, the module last:
+        // written straight onto its path, a write cut short would leave the start of a module
+        // where the last build's whole one was, and a module written before the interfaces it
+        // goes with could be left beside the last build's.
+        Path moduleWritten = null;
+        Path offeringWritten = null;
         try {
-            if (into.getParent() != null) {
-                Files.createDirectories(into.getParent());
-            }
-            Files.write(into, written);
+            moduleWritten = beside(into);
+            Files.write(moduleWritten, written);
             if (offering != null) {
-                if (offering.getParent() != null) {
-                    Files.createDirectories(offering.getParent());
-                }
-                Files.writeString(offering, offers, StandardCharsets.UTF_8);
+                offeringWritten = beside(offering);
+                Files.writeString(offeringWritten, offers, StandardCharsets.UTF_8);
+                Files.move(offeringWritten, offering, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
             }
+            Files.move(moduleWritten, into, StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            problems.println(e.getMessage());
+            problems.println(Said.why(e));
             return WRONG_COMMAND;
+        } finally {
+            // What is left of them where one was not moved. One that will not delete changes
+            // nothing of what was written or of why it was not.
+            for (Path left : new Path[] {moduleWritten, offeringWritten}) {
+                try {
+                    if (left != null) {
+                        Files.deleteIfExists(left);
+                    }
+                } catch (IOException e) {
+                    problems.println("left " + left + ", which could not be removed: "
+                            + Said.why(e));
+                }
+            }
         }
         out.println("wrote " + into + " from " + count + (count == 1 ? " source" : " sources"));
         return NOTHING_WRONG;
+    }
+
+    /**
+     * A file {@code written} names, read from the directory the environment is run in, or null
+     * where it names none a file system reads, which is said among the {@code complaints} as
+     * every other part of a line written wrong is.
+     */
+    private static Path named(Environment environment, String written, List<String> complaints) {
+        try {
+            return environment.path(written);
+        } catch (InvalidPathException e) {
+            complaints.add(written + " names no file: " + Said.why(e));
+            return null;
+        }
+    }
+
+    /**
+     * A path beside {@code target} that is this write's own, in a directory that is there.
+     * {@code target} is a name in a directory, which reading the command line held it to.
+     */
+    private static Path beside(Path target) throws IOException {
+        Path parent = target.toAbsolutePath().normalize().getParent();
+        Files.createDirectories(parent);
+        return parent.resolve("." + target.getFileName() + ".writing-" + UUID.randomUUID());
     }
 
     /** The ABI a component crosses in that takes and answers the model's types. */

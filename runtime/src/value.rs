@@ -1235,7 +1235,8 @@ unsafe fn product(value: u32, descriptor: u32, path: u32, path_length: u32) -> u
     let mut whole = true;
     // What each field was written as, found by reading the object's keys once and telling each
     // the field it names — and not by asking the object for each field in turn, which costs the
-    // number of keys for every field. The first of a key written twice is the one read.
+    // number of keys for every field. No key is written twice: a document that does that is not
+    // one, and a typed caller hands each field once.
     let count = descriptor::arity(descriptor);
     let written_as = crate::alloc_words(count as usize);
     written_as.fill(0);
@@ -1543,12 +1544,17 @@ fn sign_of(difference: i64) -> i32 {
 
 /// A map is written as an object, its keys the keys and its entries in ascending order of them.
 ///
-/// A key written twice names one entry, and the one that stands is the last written: what reaches
-/// a decoder is what the document says at that key, and a document says it last.
+/// Two member names that are one key once read are refused, as `duplicate_key` at the name written
+/// later, as the JVM's boundary refuses them: a map holding one entry where the document wrote two
+/// is a value the document never described. A name written twice as the same text never reaches
+/// here — a document whose object does that is not one ([`json`]) — so the rule is about two
+/// spellings of one key: a decomposed and a composed `String`, a moment written to three places
+/// and to six.
 ///
-/// Read, then sorted, then collapsed — three walks rather than one. Filing each entry against the
+/// Read, then sorted, then told apart — three walks rather than one. Filing each entry against the
 /// ones already kept as it is read costs a comparison for every pair of members, and an object is
-/// as long as whoever sent it wanted.
+/// as long as whoever sent it wanted. Until the entries are told apart, each holds where its member
+/// stands in the document rather than its value, so that a key two names spell is told at the name.
 unsafe fn map(value: u32, descriptor: u32, path: u32, path_length: u32) -> u32 {
     let tag = json::__souther_json_tag(value);
     if tag != json::TAG_OBJECT {
@@ -1559,6 +1565,7 @@ unsafe fn map(value: u32, descriptor: u32, path: u32, path_length: u32) -> u32 {
     let cell = __souther_map(descriptor, held);
     let keys = descriptor::member(descriptor, 0);
     let values = descriptor::member(descriptor, 1);
+    let read_values = crate::alloc_words(held as usize);
     let mut whole = true;
     let mut read_in = 0;
     for i in 0..held {
@@ -1570,6 +1577,7 @@ unsafe fn map(value: u32, descriptor: u32, path: u32, path_length: u32) -> u32 {
         if read == 0 {
             whole = false;
         }
+        read_values[i as usize] = read;
         let key = __souther_read(written, keys, at, at_length);
         if key == 0 {
             // A member name that is no key of this type leaves nothing to file the entry under,
@@ -1577,35 +1585,66 @@ unsafe fn map(value: u32, descriptor: u32, path: u32, path_length: u32) -> u32 {
             whole = false;
             continue;
         }
-        __souther_map_set(cell, read_in, key, read);
+        __souther_map_set(cell, read_in, key, i);
         read_in += 1;
     }
     map_of_length(cell, read_in);
+    sorted_by_key(cell, keys);
+    if !told_apart(cell, keys, value, path, path_length) {
+        whole = false;
+    }
     if !whole {
         return 0;
     }
-    sorted_by_key(cell, keys);
-    map_of_length(cell, collapsed(cell, keys));
+    for i in 0..read_in {
+        let key = __souther_map_key(cell, i);
+        __souther_map_set(
+            cell,
+            i,
+            key,
+            read_values[__souther_map_value(cell, i) as usize],
+        );
+    }
     cell
 }
 
-/// The entries with each run of one key left as its last, answering how many are left.
+/// Whether no two entries have one key, saying `duplicate_key` of each that has the key of the one
+/// before it.
 ///
-/// After the sort, so two member names that spell one key stand next to each other. Which of them
-/// stands is the one the document wrote last, and the sort leaves a run in the order it was
-/// written.
-unsafe fn collapsed(cell: u32, keys: u32) -> u32 {
-    let held = __souther_map_length(cell);
-    let mut kept = 0;
-    for i in 0..held {
-        let last = i + 1 == held
-            || key_order(__souther_map_key(cell, i), __souther_map_key(cell, i + 1), keys) != 0;
-        if last {
-            __souther_map_set(cell, kept, __souther_map_key(cell, i), __souther_map_value(cell, i));
-            kept += 1;
+/// After the sort, so two member names that spell one key stand next to each other, in the order
+/// the document wrote them; each entry still holds where its member stands in `object`, which
+/// names the place the issue is at.
+unsafe fn told_apart(cell: u32, keys: u32, object: u32, path: u32, path_length: u32) -> bool {
+    let mut apart = true;
+    for i in 1..__souther_map_length(cell) {
+        if key_order(
+            __souther_map_key(cell, i - 1),
+            __souther_map_key(cell, i),
+            keys,
+        ) != 0
+        {
+            continue;
         }
+        apart = false;
+        let written = json::__souther_json_key(object, __souther_map_value(cell, i));
+        let (at, at_length) = below(
+            path,
+            path_length,
+            (
+                json::__souther_json_bytes(written),
+                json::__souther_json_length(written),
+            ),
+        );
+        issues::said(
+            issues::CODE_DUPLICATE_KEY,
+            issues::CODE_DUPLICATE_KEY,
+            at,
+            at_length,
+            issues::meta::none(),
+            b"two keys are the same key once decoded",
+        );
     }
-    kept
+    apart
 }
 
 /// A map's entries, ascending by what its keys are written as.
@@ -1797,19 +1836,41 @@ unsafe fn entry(object: u32, name: u32, name_length: u32) -> u32 {
 }
 
 /// The JSON pointer of a place inside another, written into the arena.
+///
+/// A step is a reference token as RFC 6901 writes one (spec §decoder-error): `~` is written `~0`
+/// and `/` is written `~1`, so the member `a/b` and the member `b` of `a` are two paths. The one
+/// place a step is written, whatever it names — a field, an element's index, a map's key, a tag.
 unsafe fn below(path: u32, path_length: u32, step: (u32, u32)) -> (u32, u32) {
     let (step, step_length) = step;
-    let total = crate::room(path_length, 1, crate::together(1, step_length));
+    let named = core::slice::from_raw_parts(step as *const u8, step_length as usize);
+    let escaped = named.iter().filter(|&&byte| byte == b'~' || byte == b'/').count() as u32;
+    let written = crate::together(step_length, escaped);
+    let total = crate::room(path_length, 1, crate::together(1, written));
     let at = alloc(total);
     core::ptr::copy_nonoverlapping(path as *const u8, at as *mut u8, path_length as usize);
-    core::ptr::write((at + path_length) as *mut u8, b'/');
-    core::ptr::copy_nonoverlapping(
-        step as *const u8,
-        (at + path_length + 1) as *mut u8,
-        step_length as usize,
-    );
+    let mut out = (at + path_length) as *mut u8;
+    core::ptr::write(out, b'/');
+    out = out.add(1);
+    for &byte in named {
+        let (first, second) = match byte {
+            b'~' => (b'~', Some(b'0')),
+            b'/' => (b'~', Some(b'1')),
+            other => (other, None),
+        };
+        core::ptr::write(out, first);
+        out = out.add(1);
+        if let Some(second) = second {
+            core::ptr::write(out, second);
+            out = out.add(1);
+        }
+    }
     (at, total)
 }
+
+// The answer a call that answered writes, `{"value":...}`; one that was refused writes the
+// issues instead (`issues::REFUSED`).
+const ANSWERED: &[u8] = b"{\"value\":";
+const ANSWERED_END: &[u8] = b"}";
 
 /// Writes a value as the answer a caller reads, answering the pointer and the length packed.
 ///
@@ -1819,9 +1880,9 @@ unsafe fn below(path: u32, path_length: u32, step: (u32, u32)) -> (u32, u32) {
 #[no_mangle]
 pub unsafe extern "C" fn __souther_write(cell: u32, descriptor: u32) -> u64 {
     text::begin();
-    text::put(b"{\"value\":");
+    text::put(ANSWERED);
     written(cell, descriptor);
-    text::put(b"}");
+    text::put(ANSWERED_END);
     let (at, length) = text::ended();
     json::packed(at, length)
 }

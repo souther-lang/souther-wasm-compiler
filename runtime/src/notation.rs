@@ -28,6 +28,12 @@ pub unsafe fn str_of(text: u32) -> &'static str {
 }
 
 /// The text at a run of bytes this runtime already holds as UTF-8.
+///
+/// Not asked again, because every route text comes in by has asked it: a `String` cell was let in
+/// by [`admitted`] or built from ones that were, a JSON string cell by the reader, which refuses a
+/// document whose strings are not UTF-8 ([`crate::json`]), a typed caller's text by the canonical
+/// ABI, whose `string` is UTF-8 on both sides of the lowering, and a pattern's image by the
+/// compiler that wrote it.
 pub unsafe fn str_at(at: u32, length: u32) -> &'static str {
     core::str::from_utf8_unchecked(core::slice::from_raw_parts(at as *const u8, length as usize))
 }

@@ -20,11 +20,13 @@ import souther.wasm.emit.WasmWriter;
  * post-return says when the whole of it goes back. That is the bracket the core module left to a
  * caller to keep, moved to where the format states it.
  *
- * <p>A call the runtime ended answers {@code err}, with the reason the abort record holds. A core
- * module traps there and its host reads the record out of its memory afterwards, which a component
- * cannot offer: an instance that has trapped cannot be asked anything again. So the component's
- * link ends such a call by a throw the lifted function catches ({@link Linker}), and the reason is
- * read from the record, which is the one place it is kept. Writing the outcome hands nothing out,
+ * <p>A call the runtime ended answers {@code err}, with the whole abort record: the reason, the
+ * descriptor and both words, and for a position the model said gets no value the words it wrote,
+ * as {@code said}. A core module traps there and its host reads the record out of its memory
+ * afterwards, which a component cannot offer: an instance that has trapped cannot be asked
+ * anything again. So the component's link ends such a call by a throw the lifted function catches
+ * ({@link Linker}), and what it answers is read from the record, which is the one place it is
+ * kept. Writing the outcome hands nothing out,
  * so a call that ended for want of room is answered too. A trap the runtime gave no reason for is
  * not caught and stays a trap.
  *
@@ -69,8 +71,23 @@ public final class Component {
     /** The first field of {@link #ENDED}: the reason the abort record holds. */
     public static final String REASON = "reason";
 
+    /** A field of {@link #ENDED}: the descriptor the abort record holds, or zero. */
+    public static final String DESCRIPTOR = "descriptor";
+
+    /** A field of {@link #ENDED}: the record's first word, whatever the reason means by it. */
+    public static final String AUX0 = "aux0";
+
+    /** A field of {@link #ENDED}: the record's second word. */
+    public static final String AUX1 = "aux1";
+
     /**
-     * The second field of {@link #ENDED}, and the record it holds where it holds one: what a host
+     * A field of {@link #ENDED}: the words the model wrote where it said a position gets no value,
+     * for {@code UNREACHABLE_REACHED}, and nothing for any other reason.
+     */
+    public static final String SAID = "said";
+
+    /**
+     * The last field of {@link #ENDED}, and the record it holds where it holds one: what a host
      * answered for a behavior it supplies that is not a value of the behavior's type. Only for
      * {@code INVALID_HOST_ANSWER}, and nothing for any other reason.
      */
@@ -97,6 +114,10 @@ public final class Component {
                     new Field(BEHAVIOR, new Held.Text()), new Field(ISSUES, new Held.Text()))),
             new Declared(ENDED, List.of(
                     new Field(REASON, new Held.Number()),
+                    new Field(DESCRIPTOR, new Held.Number()),
+                    new Field(AUX0, new Held.Word()),
+                    new Field(AUX1, new Held.Word()),
+                    new Field(SAID, new Held.OptionalText()),
                     new Field(INVALID_ANSWER, new Held.Optional(INVALID_ANSWER)))));
 
     /** A record an interface declares: its name, and its fields in order. */
@@ -116,6 +137,14 @@ public final class Component {
 
         /** A {@code u32}. */
         record Number() implements Held {
+        }
+
+        /** A {@code u64}. */
+        record Word() implements Held {
+        }
+
+        /** An {@code option<string>}. */
+        record OptionalText() implements Held {
         }
 
         /** An {@code option} of a record declared before the one holding it. */
@@ -241,6 +270,11 @@ public final class Component {
                     held.add(switch (field.held()) {
                         case Held.Text text -> string;
                         case Held.Number number -> ComponentWriter.valTypePrim(ComponentWriter.VT_U32);
+                        case Held.Word word -> ComponentWriter.valTypePrim(ComponentWriter.VT_U64);
+                        case Held.OptionalText said -> {
+                            types.add(ComponentWriter.definedOptionOf(string));
+                            yield ComponentWriter.valTypeIndex(types.size() - 1);
+                        }
                         case Held.Optional optional -> {
                             types.add(ComponentWriter.definedOptionOf(
                                     ComponentWriter.valTypeIndex(records.get(optional.record()))));

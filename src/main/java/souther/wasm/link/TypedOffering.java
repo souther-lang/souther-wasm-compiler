@@ -54,7 +54,7 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
      * The version all four packages are at: the version of how a Souther value crosses as a typed
      * one, which is this backend's to move, and not of any model's types, which are the model's.
      */
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.2.0";
 
     /** What a call the boundary refused is about: where, which rule, and what the rule says. */
     public static final String ISSUE = "issue";
@@ -87,6 +87,10 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
                     new WitType.Field("issues", new WitType.ListOf(new WitType.Named(null, ISSUE))))),
             new WitType.Record(ENDED, List.of(
                     new WitType.Field("reason", WitType.U32),
+                    new WitType.Field("descriptor", WitType.U32),
+                    new WitType.Field("aux0", WitType.U64),
+                    new WitType.Field("aux1", WitType.U64),
+                    new WitType.Field("said", new WitType.OptionOf(WitType.STRING)),
                     new WitType.Field(INVALID_ANSWER,
                             new WitType.OptionOf(new WitType.Named(null, INVALID_ANSWER))))),
             new WitType.Variant(REFUSAL, List.of(

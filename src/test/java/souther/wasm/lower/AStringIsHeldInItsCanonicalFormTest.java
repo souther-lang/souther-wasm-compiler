@@ -62,9 +62,12 @@ class AStringIsHeldInItsCanonicalFormTest {
     void keysAMapByTheCanonicalForm() {
         Running module = compiled();
 
-        // Two member names that spell one String once it is let in are one key, and the document's
-        // last one stands, as two member names spelled the same way would.
+        // Two member names that spell one String once it is let in are one key, which the map
+        // refuses at the later name rather than keep one of the two values, as the JVM refuses it.
         assertThat(answerOf(module, "holding.keys", "{\"é\":1,\"é\":2}"))
+                .startsWith("{\"issues\":[{\"path\":\"/0/é\",\"code\":\"duplicate_key\"");
+        // Either alone is the canonical key.
+        assertThat(answerOf(module, "holding.keys", "{\"é\":2}"))
                 .isEqualTo(value("{" + quoted("é") + ":2}"));
     }
 

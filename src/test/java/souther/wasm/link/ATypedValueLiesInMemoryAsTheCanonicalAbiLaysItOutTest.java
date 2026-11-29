@@ -70,9 +70,10 @@ class ATypedValueLiesInMemoryAsTheCanonicalAbiLaysItOutTest {
     }
 
     /**
-     * {@code ended} is a u32 and an option of a record of two strings, twenty-four bytes at four;
-     * a refusal carries it after a byte padded to four, twenty-eight; and the result an answer of
-     * an {@code s64} is carries that after a byte padded to eight, forty.
+     * {@code ended} is two u32s, two u64s, an option of a string and an option of a record of
+     * two strings, fifty-six bytes at eight; a refusal carries it after a byte padded to eight,
+     * sixty-four; and the result an answer of an {@code s64} is carries that after a byte padded
+     * to eight, seventy-two.
      */
     @Test
     void laysOutTheResultEveryOfferedFunctionAnswers() {
@@ -80,12 +81,12 @@ class ATypedValueLiesInMemoryAsTheCanonicalAbiLaysItOutTest {
         WitType refusal = new WitType.Named(null, TypedOffering.REFUSAL);
         WitType answered = new WitType.ResultOf(WitType.S64, refusal);
 
-        assertThat(ABI.offsets(ended)).containsExactly(0, 4);
-        assertThat(ABI.size(ended)).isEqualTo(24);
-        assertThat(ABI.size(refusal)).isEqualTo(28);
-        assertThat(ABI.payloadOffset(refusal)).isEqualTo(4);
+        assertThat(ABI.offsets(ended)).containsExactly(0, 4, 8, 16, 24, 36);
+        assertThat(ABI.size(ended)).isEqualTo(56);
+        assertThat(ABI.size(refusal)).isEqualTo(64);
+        assertThat(ABI.payloadOffset(refusal)).isEqualTo(8);
         assertThat(ABI.payloadOffset(answered)).isEqualTo(8);
-        assertThat(ABI.size(answered)).isEqualTo(40);
+        assertThat(ABI.size(answered)).isEqualTo(72);
         assertThat(ABI.lifted(List.of(WitType.S64), answered).toString())
                 .isEqualTo("(param i64) (result i32)");
         assertThat(ABI.lowered(List.of(WitType.S64), answered).toString())
