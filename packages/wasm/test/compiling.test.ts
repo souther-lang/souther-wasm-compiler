@@ -12,7 +12,7 @@ import { it } from "node:test";
 it("starts the compiler only in compiled.ts", () => {
   const starting = readdirSync(import.meta.dirname)
     .filter((name) => name.endsWith(".ts"))
-    .filter((name) => /\bexecFile(Sync)?\(\s*["']java["']|\brun\(\s*["']java["']/
+    .filter((name) => /\bexecFile(Sync)?\(\s*["'](java|souther)["']|\brun\(\s*["'](java|souther)["']/
       .test(readFileSync(join(import.meta.dirname, name), "utf-8")));
   assert.deepEqual(starting, ["compiled.ts"]);
 });

@@ -1,13 +1,17 @@
 // What the package's tests compile, compiled once for every test that asks for the same model, and
 // the one way they compile: `compiling.test.ts` holds every other test file to asking here.
 //
-// The compiler is the repository's own, run as a command, so what compiling costs is a JVM started.
-// A model asked for again is answered from what was started for it the first time, and models
-// asked for together are compiled side by side.
+// A model is compiled as a user compiles one: `souther compile --target wasm`, the command line on
+// the PATH, which loads this backend beside its own compiler. The backend is the repository's own
+// build, the one jar in a SOUTHER_HOME of the tests' own, so whatever else is installed is not
+// what is tested. What compiling costs is a JVM started. A model asked for again is answered from
+// what was started for it the first time, and models asked for together are compiled side by side.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -56,8 +60,25 @@ export function compiled(model: string | readonly string[]): Promise<Compiled> {
 async function compiling(sources: readonly string[]): Promise<Compiled> {
   const at = mkdtempSync(join(tmpdir(), "souther-wasm-"));
   sources.forEach((source, n) => writeFileSync(join(at, `model${n}.sou`), source));
-  const jar = readdirSync(join(ROOT, "target")).find((name) => name.endsWith("-cli.jar"));
-  assert.ok(jar, "the compiler is built: mvn package at the repository's root");
-  await run("java", ["-jar", join(ROOT, "target", jar), at, "-o", join(at, "model.wasm")]);
+  await run("souther", ["compile", "--target", "wasm", at, "-o", join(at, "model.wasm")],
+    { env: { ...process.env, SOUTHER_HOME: backendHome() } });
   return { at, bytes: new Uint8Array(readFileSync(join(at, "model.wasm"))) };
+}
+
+let home: string | undefined;
+
+/**
+ * A SOUTHER_HOME whose `backends` holds the jar the repository built and nothing else, made once.
+ * A link and not a copy, as the README installs one, so it is the jar `mvn package` last wrote.
+ */
+function backendHome(): string {
+  if (home === undefined) {
+    const jar = readdirSync(join(ROOT, "target")).find((name) => name.endsWith("-cli.jar"));
+    assert.ok(jar, "the backend is built: mvn package at the repository's root");
+    const made = mkdtempSync(join(tmpdir(), "souther-home-"));
+    mkdirSync(join(made, "backends"));
+    symlinkSync(join(ROOT, "target", jar), join(made, "backends", jar));
+    home = made;
+  }
+  return home;
 }

@@ -19,7 +19,9 @@ export type { Decoder, Issue, Issues } from "@raoh/core";
 export type { Surface } from "./surface.ts";
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// Fatal, so that bytes a module wrote that are not UTF-8 are refused rather than read as other
+// text with replacement characters in it.
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * Which version of the surface this reads, and which ABI of the runtime it calls.
@@ -29,7 +31,7 @@ const decoder = new TextDecoder();
  * misread without a word. Held to what the compiler writes by
  * `TheGlueReadsWhatThisBuildWritesTest`.
  */
-export const READS = { surface: 4, abi: 17 } as const;
+export const READS = { surface: 4, abi: 18 } as const;
 
 /** Where the module says what it offers a caller, and what it reaches out for under which numbers. */
 const SURFACE = "souther:surface";
@@ -57,19 +59,52 @@ const REASONS: Readonly<Record<number, string>> = {
 /** The reason a call ends with where a supplied function answered outside its behavior's type. */
 const INVALID_HOST_ANSWER = 13;
 
+/** The reason a call ends with where a position the program said gets no value was reached. */
+const UNREACHABLE_REACHED = 9;
+
 /** Where a module is: its bytes, or where to fetch them from. */
 export type Source = string | URL | Response | ArrayBuffer | ArrayBufferView;
 
 /** What answers each behavior a program reaches out for, by the name the model declares it under. */
 export type Supplied = Readonly<Record<string, (...args: never[]) => unknown>>;
 
-/** Why a call ended without a value, where the model said so. */
+/**
+ * What the runtime wrote about a call it ended: every field of the record, as a JVM host reads it
+ * (`souther.wasm.abi.FailureRecord`). What `descriptor` and the two words mean is the reason's to
+ * say, and `RuntimeAbi` says it for each.
+ */
+export interface FailureRecord {
+  /** The reason, by the number `REASONS` names. */
+  readonly reason: number;
+  /** The descriptor of the type the reason is about, or zero for none. */
+  readonly descriptor: number;
+  /** The first word the reason carries. */
+  readonly aux0: bigint;
+  /** The second. */
+  readonly aux1: bigint;
+}
+
+/**
+ * Why a call ended without a value, where the model said so: the whole record the runtime wrote,
+ * and, where the reason points at words, the words. For a position the program said gets no value,
+ * `said` is what the model wrote there.
+ */
 export class Ended extends Error {
   readonly reason: number;
+  readonly descriptor: number;
+  readonly aux0: bigint;
+  readonly aux1: bigint;
+  /** What the model wrote where the reason is one it wrote words for, and nothing otherwise. */
+  readonly said: string | undefined;
 
-  constructor(reason: number, cause: unknown) {
-    super(`the call ended: ${REASONS[reason] ?? `reason ${reason}`}`, { cause });
-    this.reason = reason;
+  constructor(record: FailureRecord, cause: unknown, said?: string) {
+    const named = REASONS[record.reason] ?? `reason ${record.reason}`;
+    super(`the call ended: ${named}${said === undefined ? "" : `: ${said}`}`, { cause });
+    this.reason = record.reason;
+    this.descriptor = record.descriptor;
+    this.aux0 = record.aux0;
+    this.aux1 = record.aux1;
+    this.said = said;
   }
 }
 
@@ -86,8 +121,8 @@ export class InvalidSuppliedAnswer extends Ended {
   /** What is wrong with the answer, at paths from its root. */
   readonly issues: Issues;
 
-  constructor(behavior: string, issues: Issues, cause: unknown) {
-    super(INVALID_HOST_ANSWER, cause);
+  constructor(record: FailureRecord, behavior: string, issues: Issues, cause: unknown) {
+    super(record, cause);
     this.name = "InvalidSuppliedAnswer";
     this.message = `${behavior} answered something other than the type it declares: `
       + issues.list.map((issue) => `${issue.path.isRoot ? "(root)" : issue.path.toString()} ${issue.code}`).join(", ");
@@ -448,22 +483,40 @@ class Program {
     Result<unknown> {
     const exports = this.#exports;
     const mark = exports.__ronto_alloc_mark();
+    let answered: Result<unknown>;
     try {
       const written = encoder.encode(stringify(document));
-      const at = exports.__ronto_alloc(written.length);
+      const at = exports.__ronto_alloc(written.length) >>> 0;
       // After the allocation and not before: growing the memory replaces the buffer, and a view
       // made over the old one writes where nothing will read.
       this.#bytes().set(written, at);
       const [pointer, length] = reach(at, written.length);
-      const answer = parse(decoder.decode(this.#bytes().subarray(pointer, pointer + length)));
+      const answer = parse(textIn(exports.memory, pointer, length));
       if (!(answer instanceof Map)) {
         throw new Error("the module answered something other than an object");
       }
-      return answer.has("issues") ? failed(issuesIn(answer)) : { value: this.#values.read(answers, answer.get("value")) };
+      answered = answer.has("issues") ? failed(issuesIn(answer)) : { value: this.#values.read(answers, answer.get("value")) };
     } catch (trapped) {
-      throw this.#whyItEnded(trapped);
-    } finally {
-      exports.__ronto_alloc_reset(mark);
+      const why = this.#whyItEnded(trapped);
+      this.#reset(mark);
+      throw why;
+    }
+    this.#reset(mark);
+    return answered;
+  }
+
+  /**
+   * Gives the arena back to `mark`, once what the call answered has been read out of it.
+   *
+   * What the call came to stands whatever the reset does: an answer already read is the call's
+   * answer, and why a call ended is why it ended. A reset that ends is told nowhere else, so its own
+   * record is marked told here, and is never taken for the ending of a later call.
+   */
+  #reset(mark: number): void {
+    try {
+      this.#exports.__ronto_alloc_reset(mark);
+    } catch (trapped) {
+      this.#whyItEnded(trapped);
     }
   }
 
@@ -476,32 +529,77 @@ class Program {
    * and the record carries a generation, so a trap with one already told (see {@link #told}) is not
    * a Souther abort of this call's: wasm's own, or what a supplied function threw, which goes on as
    * it was thrown.
+   *
+   * Describing never replaces what is described. A record that cannot be read leaves the trap as it
+   * was thrown, and words a reason points at that cannot be read leave the reason with the record's
+   * fields as they are.
    */
   #whyItEnded(trapped: unknown): unknown {
-    const exports = this.#exports;
-    const at = exports.__souther_failure_addr();
-    const words = new DataView(exports.memory.buffer);
-    const generation = words.getUint32(at + FAILURE.generation, true);
-    if (generation === this.#told) {
+    let record: FailureRecord;
+    try {
+      const exports = this.#exports;
+      const at = exports.__souther_failure_addr() >>> 0;
+      const words = new DataView(exports.memory.buffer);
+      const generation = words.getUint32(at + FAILURE.generation, true);
+      if (generation === this.#told) {
+        return trapped;
+      }
+      this.#told = generation;
+      record = {
+        reason: words.getUint32(at + FAILURE.reason, true),
+        descriptor: words.getUint32(at + FAILURE.descriptor, true),
+        aux0: words.getBigUint64(at + FAILURE.aux0, true),
+        aux1: words.getBigUint64(at + FAILURE.aux1, true),
+      };
+    } catch {
       return trapped;
     }
-    this.#told = generation;
-    const reason = words.getUint32(at + FAILURE.reason, true);
-    if (reason !== INVALID_HOST_ANSWER) {
-      return new Ended(reason, trapped);
+    try {
+      return this.#endingOf(record, trapped);
+    } catch {
+      return new Ended(record, trapped);
     }
-    // The behavior's name is in static memory and the issues in the arena of the call that ended,
-    // which the caller has not reset yet: each where its word says.
-    const behavior = this.#textAt(words.getBigUint64(at + FAILURE.aux0, true));
-    const issues = issuesIn(parse(this.#textAt(words.getBigUint64(at + FAILURE.aux1, true))));
-    return new InvalidSuppliedAnswer(behavior, issues, trapped);
   }
 
-  /** The text a word of the failure record points at: where it is in the low half, how long in the high. */
-  #textAt(packed: bigint): string {
-    const pointer = Number(packed & 0xffff_ffffn);
-    return decoder.decode(this.#bytes().subarray(pointer, pointer + Number(packed >> 32n)));
+  /**
+   * The ending a record says, with the words its reason points at: the reason a model wrote where
+   * it said a position gets no value, in static memory at `aux0` for `aux1` bytes; and a supplied
+   * function's name and what is wrong with its answer, each packed as where it is in the low half
+   * and how long in the high, the name in static memory and the issues in the arena of the call
+   * that ended, which the caller has not reset yet.
+   */
+  #endingOf(record: FailureRecord, trapped: unknown): Ended {
+    const memory = this.#exports.memory;
+    if (record.reason === UNREACHABLE_REACHED) {
+      return new Ended(record, trapped, textIn(memory, Number(record.aux0), Number(record.aux1)));
+    }
+    if (record.reason === INVALID_HOST_ANSWER) {
+      const behavior = textAt(memory, record.aux0);
+      const issues = issuesIn(parse(textAt(memory, record.aux1)));
+      return new InvalidSuppliedAnswer(record, behavior, issues, trapped);
+    }
+    return new Ended(record, trapped);
   }
+}
+
+/** The text a packed word points at: where it is in the low half, how long in the high. */
+function textAt(memory: WebAssembly.Memory, packed: bigint): string {
+  return textIn(memory, Number(packed & 0xffff_ffffn), Number(packed >> 32n));
+}
+
+/**
+ * The text the module says is `length` bytes from `pointer`, refused where that is not in its
+ * memory: a view past the end is cut short without a word, and what was read from it would be
+ * another text than the one the module meant. Both are read as the unsigned words wasm has them.
+ */
+function textIn(memory: WebAssembly.Memory, pointer: number, length: number): string {
+  const from = pointer >>> 0;
+  const to = from + (length >>> 0);
+  if (to > memory.buffer.byteLength) {
+    throw new Error(`the module pointed at ${length >>> 0} bytes from ${from}, past the end of its `
+      + `memory at ${memory.buffer.byteLength}`);
+  }
+  return decoder.decode(new Uint8Array(memory.buffer, from, to - from));
 }
 
 export type { Program };
@@ -523,7 +621,7 @@ function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, expo
     throw new Error(`this program reached out under a number it does not name: ${ordinal}`);
   }
   // What is asked is read as the behavior's parameters are, as a value the module answers is.
-  const written = parse(decoder.decode(new Uint8Array(exports.memory.buffer).subarray(at, at + length)));
+  const written = parse(textIn(exports.memory, at, length));
   const parameters = crossing.behavior.parameters;
   if (!Array.isArray(written) || written.length !== parameters.length) {
     throw new Error(`${crossing.named} was asked something other than its ${parameters.length} arguments`);

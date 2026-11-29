@@ -67,7 +67,8 @@ class ATypedFunctionIsTheCoreFunctionTheCanonicalAbiFlattensItToTest {
      * less the version and the prefix it names an interface with.
      */
     private List<String> said() throws IOException {
-        try (InputStream in = getClass().getResourceAsStream("souther-typed-0.1.0.core.txt")) {
+        try (InputStream in = getClass().getResourceAsStream(
+                "souther-typed-" + TypedOffering.VERSION + ".core.txt")) {
             assertThat(in).isNotNull();
             return new String(in.readAllBytes(), StandardCharsets.UTF_8).lines()
                     .filter(line -> !line.contains("_post\"") && !line.contains("\"cm32p2_"))

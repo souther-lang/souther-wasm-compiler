@@ -72,7 +72,7 @@ class AValueMeansTheSameWhicheverWayItCrossesTest {
         List<String> read = new ArrayList<>();
         json.get("value").forEach(each -> read.add(each.asString()));
         assertThat(byteAt(module, area)).isZero();
-        assertThat(strings(module, area + 4)).isEqualTo(read);
+        assertThat(strings(module, area + 8)).isEqualTo(read);
     }
 
     @Test
@@ -87,8 +87,8 @@ class AValueMeansTheSameWhicheverWayItCrossesTest {
         json.get("value").properties().forEach(each ->
                 written.add(each.getKey() + "=" + each.getValue().asLong()));
         List<String> laid = new ArrayList<>();
-        int entries = wordAt(module, area + 4);
-        for (int i = 0; i < wordAt(module, area + 8); i++) {
+        int entries = wordAt(module, area + 8);
+        for (int i = 0; i < wordAt(module, area + 12); i++) {
             laid.add(textAt(module, entries + 16 * i) + "=" + longAt(module, entries + 16 * i + 8));
         }
         assertThat(laid).isEqualTo(written);
@@ -100,11 +100,11 @@ class AValueMeansTheSameWhicheverWayItCrossesTest {
 
         JsonNode amount = json(module, "same.amount", "[1.50]");
         int typedAmount = typed(module, "same.amount", text(module, "1.50"));
-        assertThat(textAt(module, typedAmount + 4)).isEqualTo(amount.get("value").toString());
+        assertThat(textAt(module, typedAmount + 8)).isEqualTo(amount.get("value").toString());
 
         JsonNode day = json(module, "same.day", "[\"2026-11-08\"]");
         int typedDay = typed(module, "same.day", text(module, "2026-11-08"));
-        assertThat(textAt(module, typedDay + 4)).isEqualTo(day.get("value").asString());
+        assertThat(textAt(module, typedDay + 8)).isEqualTo(day.get("value").asString());
     }
 
     @Test
@@ -119,11 +119,12 @@ class AValueMeansTheSameWhicheverWayItCrossesTest {
                 + each.get("code").asString() + " " + each.get("messageKey").asString() + " "
                 + each.get("meta")));
         assertThat(said).hasSize(2);
-        // err at eight, a refusal of issues, and at four the list of them: path, code, key, meta.
+        // err at eight, a refusal of issues, and at eight in it the list of them: path, code, key,
+        // meta.
         assertThat(byteAt(module, area)).isEqualTo(1);
-        int issues = wordAt(module, area + 12);
+        int issues = wordAt(module, area + 16);
         List<String> laid = new ArrayList<>();
-        for (int i = 0; i < wordAt(module, area + 16); i++) {
+        for (int i = 0; i < wordAt(module, area + 20); i++) {
             int issue = issues + 44 * i;
             laid.add(textAt(module, issue) + " " + textAt(module, issue + 8) + " "
                     + textAt(module, issue + 16) + " " + JSON.readTree(textAt(module, issue + 24)));
@@ -143,19 +144,19 @@ class AValueMeansTheSameWhicheverWayItCrossesTest {
 
         int area = typed(module, "same.amount", text(module, "1.5x"));
         assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
-        int issues = wordAt(module, area + 8);
-        assertThat(wordAt(module, area + 12)).describedAs("how many").isEqualTo(1);
+        int issues = wordAt(module, area + 16);
+        assertThat(wordAt(module, area + 20)).describedAs("how many").isEqualTo(1);
         assertThat(textAt(module, issues)).isEqualTo("/0");
         assertThat(textAt(module, issues + 8)).isEqualTo("invalid_format");
         assertThat(byteAt(module, issues + 32)).describedAs("a message").isEqualTo(1);
         assertThat(textAt(module, issues + 36)).startsWith("is not a Decimal");
 
         area = typed(module, "same.priced", text(module, "12,50"));
-        assertThat(textAt(module, wordAt(module, area + 8))).isEqualTo("/0/price");
+        assertThat(textAt(module, wordAt(module, area + 16))).isEqualTo("/0/price");
 
         area = (int) module.callWith(Component.Lifted.typedReading("same.Line"),
                 text(module, "")[0], 0)[0];
-        assertThat(textAt(module, wordAt(module, area + 8)))
+        assertThat(textAt(module, wordAt(module, area + 16)))
                 .describedAs("a value read on its own, at its root").isEqualTo("/price");
     }
 
@@ -172,8 +173,8 @@ class AValueMeansTheSameWhicheverWayItCrossesTest {
 
         int area = typed(module, "same.distinct", new int[] {0, 1 << 30});
         assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
-        assertThat(byteAt(module, area + 4)).describedAs("ended").isEqualTo(1);
-        assertThat(wordAt(module, area + 8)).describedAs("out of memory").isEqualTo(1);
+        assertThat(byteAt(module, area + 8)).describedAs("ended").isEqualTo(1);
+        assertThat(wordAt(module, area + 16)).describedAs("out of memory").isEqualTo(1);
 
         area = typed(module, "same.distinct", list(module, List.of("a")));
         assertThat(byteAt(module, area)).describedAs("ok").isZero();

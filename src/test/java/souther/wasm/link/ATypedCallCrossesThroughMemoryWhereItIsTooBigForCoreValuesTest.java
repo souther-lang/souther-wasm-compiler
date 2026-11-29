@@ -84,7 +84,7 @@ class ATypedCallCrossesThroughMemoryWhereItIsTooBigForCoreValuesTest {
         }
         int area = (int) module.callWith(Component.Lifted.typed("wide.lastOfSixteen"), sixteen)[0];
         assertThat(byteAt(module, area)).isZero();
-        assertThat(textAt(module, area + 4)).isEqualTo("s7");
+        assertThat(textAt(module, area + 8)).isEqualTo("s7");
 
         // sumOfSeventeen: one record of eight strings and an Int at sixty-four, seventy-two bytes, and
         // the function handed where it lies.
@@ -142,23 +142,24 @@ class ATypedCallCrossesThroughMemoryWhereItIsTooBigForCoreValuesTest {
         int[] five = text(module, "5");
         int area = (int) module.callWith(priced, five[0], five[1])[0];
         assertThat(byteAt(module, area)).describedAs("ok").isZero();
-        assertThat(textAt(module, area + 4)).isEqualTo("10");
+        assertThat(textAt(module, area + 8)).isEqualTo("10");
 
         int[] wrong = text(module, "5x");
         area = (int) module.callWith(priced, wrong[0], wrong[1])[0];
-        assertThat(byteAt(module, area + 4)).describedAs("issues").isZero();
-        assertThat(textAt(module, wordAt(module, area + 8))).isEqualTo("/0");
-        assertThat(textAt(module, wordAt(module, area + 8) + 8)).isEqualTo("invalid_format");
+        assertThat(byteAt(module, area + 8)).describedAs("issues").isZero();
+        assertThat(textAt(module, wordAt(module, area + 16))).isEqualTo("/0");
+        assertThat(textAt(module, wordAt(module, area + 16) + 8)).isEqualTo("invalid_format");
 
         answering[0] = "x";
         area = (int) module.callWith(priced, five[0], five[1])[0];
-        // err at four: ended, its reason at eight, then an invalid answer at sixteen.
-        assertThat(byteAt(module, area + 4)).describedAs("ended").isEqualTo(1);
-        assertThat(wordAt(module, area + 8)).describedAs("an answer outside its type")
+        // err at eight: ended, which lies at sixteen, its reason first and its invalid answer at
+        // thirty-six in it.
+        assertThat(byteAt(module, area + 8)).describedAs("ended").isEqualTo(1);
+        assertThat(wordAt(module, area + 16)).describedAs("an answer outside its type")
                 .isEqualTo(13);
-        assertThat(byteAt(module, area + 12)).describedAs("some").isEqualTo(1);
-        assertThat(textAt(module, area + 16)).isEqualTo("rates.today");
-        int issues = wordAt(module, area + 24);
+        assertThat(byteAt(module, area + 16 + 36)).describedAs("some").isEqualTo(1);
+        assertThat(textAt(module, area + 16 + 40)).isEqualTo("rates.today");
+        int issues = wordAt(module, area + 16 + 48);
         assertThat(textAt(module, issues)).describedAs("at the answer's root").isEmpty();
         assertThat(textAt(module, issues + 8)).isEqualTo("invalid_format");
     }
@@ -185,8 +186,8 @@ class ATypedCallCrossesThroughMemoryWhereItIsTooBigForCoreValuesTest {
                 parts, 1)[0];             // parts: [{code: ""}]
 
         assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
-        int issues = wordAt(module, area + 8);
-        assertThat(wordAt(module, area + 12)).describedAs("how many").isEqualTo(2);
+        int issues = wordAt(module, area + 16);
+        assertThat(wordAt(module, area + 20)).describedAs("how many").isEqualTo(2);
         assertThat(textAt(module, issues)).isEqualTo("/holder/code");
         assertThat(textAt(module, issues + 44)).isEqualTo("/parts/0/code");
     }

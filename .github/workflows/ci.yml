@@ -13,9 +13,18 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # The version of the typed interfaces, read where the compiler writes it, so the steps below
+      # that name an interface name the one the compiler writes and move with it. A component's
+      # core names carry the major and the minor only.
+      - name: Read the version of the typed interfaces
+        run: |
+          typed=$(sed -n 's/.*String VERSION = "\([0-9.]*\)";.*/\1/p' src/main/java/souther/wasm/link/TypedOffering.java)
+          test -n "$typed"
+          echo "TYPED=$typed" >> "$GITHUB_ENV"
+          echo "TYPED_CORE=${typed%.*}" >> "$GITHUB_ENV"
       - name: Set up JDK 25
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '25'
@@ -28,8 +37,10 @@ jobs:
       # symbol that already exists upstream — not a build failure, a stale-dependency failure
       # wearing one. `-U` forces every SNAPSHOT (this one and any other) to be checked against
       # the remote repository on every run, trading a little time for never resolving stale.
+      # `-C`: an artifact whose checksum is not the one the repository publishes fails the build,
+      # where Maven would otherwise warn and use it.
       - name: Build and test
-        run: mvn -B -U --no-transfer-progress verify
+        run: mvn -B -U -C --no-transfer-progress verify
 
       # A user reaches this backend through `souther compile --target wasm`, which chooses the jar
       # by its descriptor and refuses one built against another Souther. The CLI is not published as
@@ -45,14 +56,14 @@ jobs:
           revision=$(scripts/souther-revision.sh)
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Check out that Souther
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: souther-lang/souther
           ref: ${{ steps.souther.outputs.revision }}
           path: souther
       - name: Install the souther CLI, with this backend beside it
         run: |
-          mvn -B -U --no-transfer-progress -f souther/pom.xml -pl souther-cli -am -DskipTests package
+          mvn -B -U -C --no-transfer-progress -f souther/pom.xml -pl souther-cli -am -DskipTests package
           mkdir -p "$RUNNER_TEMP/souther/bin" "$RUNNER_TEMP/souther/home/backends"
           cp souther/souther-cli/target/souther "$RUNNER_TEMP/souther/bin/souther"
           cp target/*-cli.jar "$RUNNER_TEMP/souther/home/backends/"
@@ -94,12 +105,16 @@ jobs:
       # Each tool is fetched whole into a file before it is unpacked, and the fetch is tried again
       # where it fails: a release download is a server elsewhere, and one that answered 504 three
       # runs running failed builds that had nothing wrong with them. Piped into tar, a fetch tried
-      # again would hand tar the start of the file twice.
+      # again would hand tar the start of the file twice. What was fetched is run only once its
+      # SHA-256 is the one written here, the digest the release publishes for that file, so a
+      # version moves only with its digest.
       - name: Install wasm-tools
         run: |
           version=1.258.0
           curl -sSfL --retry 8 --retry-delay 15 --retry-all-errors -o /tmp/wasm-tools.tar.gz \
             "https://github.com/bytecodealliance/wasm-tools/releases/download/v$version/wasm-tools-$version-x86_64-linux.tar.gz"
+          echo "b52d14eb74a4852cc249369bd4480c2b2fdd876145f41db51ff52269ded240ce  /tmp/wasm-tools.tar.gz" \
+            | sha256sum --check --strict
           tar xzf /tmp/wasm-tools.tar.gz -C /tmp
           echo "/tmp/wasm-tools-$version-x86_64-linux" >> "$GITHUB_PATH"
       - name: Require every component this writes to be one
@@ -150,7 +165,7 @@ jobs:
           wasm-tools component wit /tmp/worded/out.wit > /dev/null
           # The typed interfaces a test holds to their version are WIT a component can be made to,
           # every form a value crosses in among them.
-          typed=src/test/resources/souther/wasm/lower/souther-typed-0.1.0.wit
+          typed="src/test/resources/souther/wasm/lower/souther-typed-$TYPED.wit"
           wasm-tools component wit "$typed" > /dev/null
           wasm-tools component embed --dummy "$typed" -o /tmp/typed-core.wasm
           wasm-tools component new /tmp/typed-core.wasm -o /tmp/typed.wasm
@@ -158,7 +173,7 @@ jobs:
           # The core function each typed one is, as the tool flattens it, is the file the
           # compiler's own flattening is held to.
           wasm-tools print /tmp/typed-core.wasm | node scripts/core-signatures.mjs \
-            | diff - src/test/resources/souther/wasm/lower/souther-typed-0.1.0.core.txt
+            | diff - "src/test/resources/souther/wasm/lower/souther-typed-$TYPED.core.txt"
 
       # Validating says each index names something of the right type, and not that a function
       # lifts the right one: every function here takes a string and answers the same result, so a lift
@@ -169,6 +184,8 @@ jobs:
           version=47.0.4
           curl -sSfL --retry 8 --retry-delay 15 --retry-all-errors -o /tmp/wasmtime.tar.xz \
             "https://github.com/bytecodealliance/wasmtime/releases/download/v$version/wasmtime-v$version-x86_64-linux.tar.xz"
+          echo "446e8641ba372333670ba0373d5d3083e5cf0dd001b66088afbb3983db0f768f  /tmp/wasmtime.tar.xz" \
+            | sha256sum --check --strict
           tar xJf /tmp/wasmtime.tar.xz -C /tmp
           echo "/tmp/wasmtime-v$version-x86_64-linux" >> "$GITHUB_PATH"
       - name: Call each function a component this writes offers
@@ -184,9 +201,19 @@ jobs:
           answers 'parcel("{\"weight\":2}")' 'ok("{\"value\":{\"weight\":2}}")'
           answers 'parcel("{}")' 'ok("{\"issues\":[{\"path\":\"/weight\",\"code\":\"required\",\"messageKey\":\"required\",\"meta\":{}}]}")'
           # Text that is not JSON ends the call, and a component says why rather than trapping:
-          # an instance that has trapped cannot be asked anything again.
-          answers 'fee("nope")' 'err({reason: 3})'
-          answers 'parcel("{")' 'err({reason: 3})'
+          # an instance that has trapped cannot be asked anything again. The err is the whole
+          # record; its two words say where in memory the reading stopped, which is the
+          # instance's and not this step's to know. wasmtime leaves out a field of a record that
+          # holds none.
+          malformed() {
+            got=$(wasmtime run --invoke "$1" /tmp/asked/out.wasm)
+            case "$got" in
+              'err({reason: 3, descriptor: 0, aux0: '*', aux1: '*'})') ;;
+              *) echo "$1 answered $got, where an err of reason 3 was expected"; exit 1 ;;
+            esac
+          }
+          malformed 'fee("nope")'
+          malformed 'parcel("{")'
 
       # A component that reaches out answers nothing until something answers what it reaches out
       # for, so validating it was all that was asked of it, and a call through it trapped on an
@@ -278,11 +305,12 @@ jobs:
             got=$(wasmtime run --invoke 'priced("[5]")' composed.wasm)
             # The issues as JSON, quoted as wasmtime writes a string.
             issues=$(printf '{"issues":[%s]}' "$2" | sed 's/["\\]/\\&/g')
-            expected="err({reason: 13, invalid-answer: some({behavior: \"rates.today\", issues: \"$issues\"})})"
-            if [ "$got" != "$expected" ]; then
-              echo "priced, answered $1, answered $got, where $expected was expected"
-              exit 1
-            fi
+            # The descriptor and the two words are where the instance put the answer's type and
+            # the texts; the texts themselves are what is held.
+            case "$got" in
+              "err({reason: 13, descriptor: "*", invalid-answer: some({behavior: \"rates.today\", issues: \"$issues\"})})") ;;
+              *) echo "priced, answered $1, answered $got"; exit 1 ;;
+            esac
           }
           refused 'true' '{"path":"","code":"type_mismatch","messageKey":"type_mismatch","meta":{"actual":"boolean","expected":"number"}}'
           refused 'nope' '{"path":"","code":"invalid_format","messageKey":"invalid_format.json","meta":{}}'
@@ -300,10 +328,10 @@ jobs:
             wasm-tools component wit "$source/typed.wasm" > "$source/typed-read-back.wit"
             wasm-tools component wit "$source/typed.wit" > /dev/null
           done
-          grep -q 'import souther:typed-types/shipping@0.1.0' /tmp/asked/typed-read-back.wit
-          grep -q 'use souther:typed-types/shipping@0.1.0.{parcel}' /tmp/asked/typed-read-back.wit
+          grep -qF "import souther:typed-types/shipping@$TYPED" /tmp/asked/typed-read-back.wit
+          grep -qF "use souther:typed-types/shipping@$TYPED.{parcel}" /tmp/asked/typed-read-back.wit
           grep -q 'fee: func(total: s64) -> result<s64, refusal>' /tmp/asked/typed-read-back.wit
-          grep -q 'import souther:typed-reached/rates@0.1.0' /tmp/component/typed-read-back.wit
+          grep -qF "import souther:typed-reached/rates@$TYPED" /tmp/component/typed-read-back.wit
           grep -q 'today: func(pair: string) -> string' /tmp/component/typed-read-back.wit
           answers() {
             got=$(wasmtime run --invoke "$2" "$1")
@@ -330,6 +358,8 @@ jobs:
           mkdir -p "/tmp/wac-$version"
           curl -sSfL --retry 8 --retry-delay 15 --retry-all-errors -o "/tmp/wac-$version/wac" \
             "https://github.com/bytecodealliance/wac/releases/download/v$version/wac-cli-x86_64-unknown-linux-musl"
+          echo "7cd490edbd452221ef89e6750fc43eacc9b71b1242095eb577cb9a3bf0d3beda  /tmp/wac-$version/wac" \
+            | sha256sum --check --strict
           chmod +x "/tmp/wac-$version/wac"
           echo "/tmp/wac-$version" >> "$GITHUB_PATH"
       - name: Call a typed component that reaches out, composed by wac with what answers it
@@ -363,7 +393,7 @@ jobs:
           souther compile --target wasm /tmp/paired --component --component-abi typed \
             -o /tmp/paired/typed.wasm --wit /tmp/paired/typed.wit
           cd /tmp/typed-answering
-          awk '{print} /^world program \{/{inworld=1} inworld && /^\}/{print "\nworld answering {\n  export souther:typed-reached/%rates@0.1.0;\n}"; inworld=0}' \
+          awk -v typed="$TYPED" '{print} /^world program \{/{inworld=1} inworld && /^\}/{print "\nworld answering {\n  export souther:typed-reached/%rates@" typed ";\n}"; inworld=0}' \
             /tmp/paired/typed.wit > answering.wit
           answering() {
             cat > answering.wat <<WAT
@@ -371,12 +401,12 @@ jobs:
             (memory (export "cm32p2_memory") 1)
             (global \$top (mut i32) (i32.const 8192))
             (data (i32.const 1024) "$1")
-            (func (export "cm32p2|souther:typed-reached/rates@0.1|today") (param i32 i32 i32 i32) (result i32)
+            (func (export "cm32p2|souther:typed-reached/rates@$TYPED_CORE|today") (param i32 i32 i32 i32) (result i32)
               (i32.store (i32.const 8) (i32.const 1024))
               (i32.store (i32.const 12) (i32.const ${#1}))
               (i32.const 8))
-            (func (export "cm32p2|souther:typed-reached/rates@0.1|today_post") (param i32))
-            (func (export "cm32p2|souther:typed-reached/rates@0.1|counted") (param i32 i32) (result i64)
+            (func (export "cm32p2|souther:typed-reached/rates@$TYPED_CORE|today_post") (param i32))
+            (func (export "cm32p2|souther:typed-reached/rates@$TYPED_CORE|counted") (param i32 i32) (result i64)
               (i64.extend_i32_u (local.get 1)))
             (func (export "cm32p2_realloc") (param i32 i32 i32 i32) (result i32)
               (local \$at i32)
@@ -399,7 +429,7 @@ jobs:
           if grep -q 'import souther:typed-reached/rates' composed.wit; then
             echo "what answers today was not composed in"; exit 1
           fi
-          test "$(grep -c 'import souther:typed-types/rates@0.1.0' composed.wit)" = 1
+          test "$(grep -cF "import souther:typed-types/rates@$TYPED" composed.wit)" = 1
           got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
           if [ "$got" != 'ok("10")' ]; then
             echo "priced answered $got, where ok(\"10\") was expected"
@@ -418,7 +448,7 @@ jobs:
           answering x
           got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
           case "$got" in
-            'err(ended({reason: 13, invalid-answer: some({behavior: "rates.today", issues: [{'*) ;;
+            'err(ended({reason: 13, descriptor: '*', invalid-answer: some({behavior: "rates.today", issues: [{'*) ;;
             *) echo "priced, answered x, answered $got"; exit 1 ;;
           esac
 
@@ -433,10 +463,14 @@ jobs:
       # second below, by the one test that runs only what a project runs.
       - name: Read the Nodes the package names
         id: floor
+        # Each assigned first, so that the script failing fails the step: inside echo's arguments
+        # its status is lost, and an empty version sets up whatever Node setup-node chooses.
         run: |
-          echo "tooling=$(scripts/oldest-node.sh packages/wasm tooling)" >> "$GITHUB_OUTPUT"
-          echo "runtime=$(scripts/oldest-node.sh packages/wasm runtime)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v6
+          tooling=$(scripts/oldest-node.sh packages/wasm tooling)
+          runtime=$(scripts/oldest-node.sh packages/wasm runtime)
+          echo "tooling=$tooling" >> "$GITHUB_OUTPUT"
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ steps.floor.outputs.tooling }}
           cache: npm
@@ -500,7 +534,7 @@ jobs:
         run: |
           npm run compile-tests
           rm -rf node_modules
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ steps.floor.outputs.runtime }}
       - name: Use the installed package on the oldest Node engines names
@@ -520,7 +554,7 @@ jobs:
     # follows the host's triple through the hash Cargo gives a dependency with a build script.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Set up Rust
         run: rustup show
         working-directory: runtime

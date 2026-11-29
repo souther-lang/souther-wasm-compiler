@@ -43,6 +43,34 @@ class TheModuleInsideAComponentIsRunTest {
     }
 
     @Test
+    void answersTheWholeRecordOfACallThatEndedAndTheWordsTheModelWrote() {
+        Running module = Running.linked(insideComponentFor("""
+                module counting
+
+                behavior only : (x: Int) -> Int
+
+                let only (x) = if x > 0 then x else unreachable "a count is never under one"
+                """));
+        String arguments = "[0]";
+
+        int area = module.call(Component.Lifted.wrapping("counting.only"), module.staged(arguments),
+                arguments.getBytes(StandardCharsets.UTF_8).length);
+
+        // The err at eight: the reason, the descriptor, the two words, then the option of what
+        // the model wrote, which the two words point at, and the option of an invalid answer.
+        assertThat(module.read(area, 1)[0]).describedAs("err").isEqualTo((byte) 1);
+        assertThat(wordAt(module, area + 8)).describedAs("reason").isEqualTo(9);
+        int written = wordAt(module, area + 16);
+        int length = wordAt(module, area + 24);
+        assertThat(module.read(area + 32, 1)[0]).describedAs("said").isEqualTo((byte) 1);
+        assertThat(wordAt(module, area + 36)).isEqualTo(written);
+        assertThat(new String(module.read(written, wordAt(module, area + 40)),
+                StandardCharsets.UTF_8)).isEqualTo("a count is never under one").hasSize(length);
+        assertThat(module.read(area + 44, 1)[0]).describedAs("no invalid answer").isZero();
+        module.run(Component.Lifted.POST_RETURN);
+    }
+
+    @Test
     void answersWhyTheRuntimeEndedACallAndGoesOnAnsweringAfterIt() {
         Running module = Running.linked(insideComponentFor("""
                 module counting
@@ -202,11 +230,12 @@ class TheModuleInsideAComponentIsRunTest {
     private static String answerThrough(Running module, String lifted, String arguments) {
         int area = module.call(lifted, module.staged(arguments),
                 arguments.getBytes(StandardCharsets.UTF_8).length);
-        assertThat(area % 4).describedAs("where a result begins").isZero();
+        // The case byte, and at eight what the case holds: the err's words are eight bytes wide.
+        assertThat(area % 8).describedAs("where a result begins").isZero();
         String held = switch (module.read(area, 1)[0]) {
-            case 0 -> new String(module.read(wordAt(module, area + 4), wordAt(module, area + 8)),
+            case 0 -> new String(module.read(wordAt(module, area + 8), wordAt(module, area + 12)),
                     StandardCharsets.UTF_8);
-            case 1 -> "ended " + wordAt(module, area + 4);
+            case 1 -> "ended " + wordAt(module, area + 8);
             default -> throw new AssertionError("a result of neither case");
         };
         module.run(Component.Lifted.POST_RETURN);

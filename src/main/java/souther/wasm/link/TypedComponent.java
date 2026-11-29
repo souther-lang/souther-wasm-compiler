@@ -39,7 +39,7 @@ public final class TypedComponent {
      * Wraps a linked core module as a typed component.
      *
      * @param core the core module {@code WasmCompiler.typedCore} links
-     * @param offering what the program offers and has to be given, typed
+     * @param build what the program offers and has to be given, typed
      * @return the component
      */
     public static byte[] around(byte[] core, TypedBuild build) {
@@ -500,6 +500,7 @@ public final class TypedComponent {
                 case "bool" -> ComponentWriter.VT_BOOL;
                 case "s64" -> ComponentWriter.VT_S64;
                 case "u32" -> ComponentWriter.VT_U32;
+                case "u64" -> ComponentWriter.VT_U64;
                 case "string" -> ComponentWriter.VT_STRING;
                 default -> throw new IllegalArgumentException("no code for " + primitive.name());
             };

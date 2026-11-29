@@ -110,6 +110,8 @@ public final class WitText {
         return switch (held) {
             case Component.Held.Text text -> "string";
             case Component.Held.Number number -> "u32";
+            case Component.Held.Word word -> "u64";
+            case Component.Held.OptionalText said -> "option<string>";
             case Component.Held.Optional optional -> "option<" + optional.record() + ">";
         };
     }
@@ -141,9 +143,11 @@ public final class WitText {
             // value it is about. Nothing else crosses — the shape of what goes in and comes back
             // is the model's, and it is written in Souther, not here.
             //
-            // Either answer is the ok of a result. Its err is a call the runtime ended, with the
-            // reason a core module's abort record holds: %d for arguments that are not JSON, %d for
-            // a division by zero, and the rest as the runtime's ABI lists them. %d is a function
+            // Either answer is the ok of a result. Its err is a call the runtime ended, with what a
+            // core module's abort record holds: the reason — %s for arguments that are not JSON, %s
+            // for a division by zero, and the rest as the runtime's ABI lists them — the descriptor
+            // of the type it is about, and the two words the reason carries. %s is a position the
+            // model said gets no value; then said is what the model wrote there. %s is a function
             // this component imports answering something other than its behavior's type; then
             // invalid-answer names the behavior and says what is wrong with the answer, as issues
             // naming where in it each is. The instance can be called again after one. A trap is a
@@ -151,6 +155,7 @@ public final class WitText {
             // memory, which fail before the call begins.
             """.formatted(WasmFault.MALFORMED_JSON.code(),
                     WasmAbortMapping.representationOf(AbortKind.DIVISION_BY_ZERO),
+                    WasmAbortMapping.representationOf(AbortKind.UNREACHABLE_REACHED),
                     WasmFault.INVALID_HOST_ANSWER.code());
 
     /**

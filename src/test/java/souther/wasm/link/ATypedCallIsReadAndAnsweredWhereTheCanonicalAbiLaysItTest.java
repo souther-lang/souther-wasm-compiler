@@ -22,7 +22,8 @@ import souther.wasm.abi.RuntimeAbi;
 class ATypedCallIsReadAndAnsweredWhereTheCanonicalAbiLaysItTest {
 
     private static final String TRIP = """
-            module trip exposing ( EmployeeId, DraftRequest, Submitted, Rejected, submit, share )
+            module trip exposing ( EmployeeId, DraftRequest, Submitted, Rejected, submit, share,
+                                   only )
 
             data EmployeeId = String
                 invariant String.length(value) > 0
@@ -41,7 +42,33 @@ class ATypedCallIsReadAndAnsweredWhereTheCanonicalAbiLaysItTest {
             behavior share : (n: Int, d: Int) -> Bool
 
             let share (n, d) = n / d == n / d
+
+            behavior only : (x: Int) -> Int
+
+            let only (x) = if x > 0 then x else unreachable "a count is never under one"
             """;
+
+    @Test
+    void answersTheWholeRecordOfACallThatEndedAndTheWordsTheModelWrote() {
+        Running module = module();
+
+        int area = (int) module.callWith(Component.Lifted.typed("trip.only"), 0L)[0];
+
+        // err at eight, a refusal whose case says ended, and the ended at sixteen: the reason,
+        // the descriptor, the two words at eight and sixteen in it, then at twenty-four the option
+        // of what the model wrote, which the two words point at, and at thirty-six the option of
+        // an invalid answer.
+        int ended = area + 16;
+        assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
+        assertThat(byteAt(module, area + 8)).describedAs("ended").isEqualTo(1);
+        assertThat(wordAt(module, ended)).describedAs("reason").isEqualTo(9);
+        assertThat(byteAt(module, ended + 24)).describedAs("said").isEqualTo(1);
+        assertThat(wordAt(module, ended + 28)).isEqualTo((int) longAt(module, ended + 8));
+        assertThat(wordAt(module, ended + 32)).isEqualTo((int) longAt(module, ended + 16));
+        assertThat(textAt(module, ended + 28)).isEqualTo("a count is never under one");
+        assertThat(byteAt(module, ended + 36)).describedAs("no invalid answer").isZero();
+        module.runWith(Component.Lifted.POST_RETURN, area);
+    }
 
     @Test
     void readsARecordFlattenedIntoCoreValuesAndAnswersAVariantInMemory() {
@@ -73,11 +100,11 @@ class ATypedCallIsReadAndAnsweredWhereTheCanonicalAbiLaysItTest {
         int area = (int) module.callWith(Component.Lifted.typed("trip.submit"),
                 module.staged(""), 0, 50L)[0];
 
-        // err at eight: a refusal, whose case says issues, and at four the list of them.
+        // err at eight: a refusal, whose case says issues, and at eight the list of them.
         assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
         assertThat(byteAt(module, area + 8)).describedAs("issues").isZero();
-        int issues = wordAt(module, area + 12);
-        assertThat(wordAt(module, area + 16)).describedAs("how many").isEqualTo(1);
+        int issues = wordAt(module, area + 16);
+        assertThat(wordAt(module, area + 20)).describedAs("how many").isEqualTo(1);
         // An issue: path, code, message key, meta, each a string, then an option of a message.
         assertThat(textAt(module, issues)).isEqualTo("/0/applicant");
         assertThat(textAt(module, issues + 8)).isEqualTo("too_short");
@@ -88,16 +115,19 @@ class ATypedCallIsReadAndAnsweredWhereTheCanonicalAbiLaysItTest {
         Running module = module();
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
 
-        // result<bool, refusal>: a bool lies at one, and a refusal at four, so the err does.
+        // result<bool, refusal>: a refusal lies at eight, as the words of the ended it carries
+        // are eight bytes wide, so both cases do; the ended it carries lies at eight in it.
         int area = (int) module.callWith(Component.Lifted.typed("trip.share"), 1L, 0L)[0];
         assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
-        assertThat(byteAt(module, area + 4)).describedAs("ended").isEqualTo(1);
-        assertThat(wordAt(module, area + 8)).describedAs("a division by zero").isEqualTo(6);
+        assertThat(byteAt(module, area + 8)).describedAs("ended").isEqualTo(1);
+        assertThat(wordAt(module, area + 16)).describedAs("a division by zero").isEqualTo(6);
+        assertThat(byteAt(module, area + 16 + 24)).describedAs("no words of the model's").isZero();
+        assertThat(byteAt(module, area + 16 + 36)).describedAs("no invalid answer").isZero();
         module.runWith(Component.Lifted.POST_RETURN, area);
 
         area = (int) module.callWith(Component.Lifted.typed("trip.share"), 4L, 2L)[0];
         assertThat(byteAt(module, area)).describedAs("ok").isZero();
-        assertThat(byteAt(module, area + 4)).describedAs("true").isEqualTo(1);
+        assertThat(byteAt(module, area + 8)).describedAs("true").isEqualTo(1);
         module.runWith(Component.Lifted.POST_RETURN, area);
         assertThat(module.call(RuntimeAbi.ALLOC_MARK))
                 .describedAs("what every call made, given back").isLessThanOrEqualTo(mark);
@@ -110,12 +140,12 @@ class ATypedCallIsReadAndAnsweredWhereTheCanonicalAbiLaysItTest {
         int area = (int) module.callWith(Component.Lifted.typedReading("trip.EmployeeId"),
                 module.staged("carol"), 5)[0];
         assertThat(byteAt(module, area)).describedAs("ok").isZero();
-        assertThat(textAt(module, area + 4)).isEqualTo("carol");
+        assertThat(textAt(module, area + 8)).isEqualTo("carol");
 
         area = (int) module.callWith(Component.Lifted.typedReading("trip.EmployeeId"),
                 module.staged(""), 0)[0];
         assertThat(byteAt(module, area)).describedAs("err").isEqualTo(1);
-        int issues = wordAt(module, area + 8);
+        int issues = wordAt(module, area + 16);
         assertThat(textAt(module, issues)).describedAs("at the value's root").isEmpty();
     }
 

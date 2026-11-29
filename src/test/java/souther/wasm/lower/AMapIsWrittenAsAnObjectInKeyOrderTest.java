@@ -11,8 +11,7 @@ import souther.wasm.Running;
 /**
  * A map as an object, its keys the keys, its entries ascending by them.
  *
- * <p>A key written twice names one entry: what reaches a decoder is what the document says at that
- * key, and a document says it last.
+ * <p>A place inside the map is named by its key as a JSON pointer writes one.
  */
 class AMapIsWrittenAsAnObjectInKeyOrderTest {
 
@@ -35,11 +34,12 @@ class AMapIsWrittenAsAnObjectInKeyOrderTest {
     }
 
     @Test
-    void keepsWhatTheDocumentSaysLastForAKeyWrittenTwice() {
+    void namesAKeyHoldingASlashOrATildeAsAJsonPointerEscapesIt() {
         Running module = compiled(TALLY);
 
-        assertThat(objectOf(module, "counting.same", "{\"a\": 1, \"a\": 2}"))
-                .isEqualTo("{\"a\":2}");
+        // The key `a/b~c`, and not the member `c` of `b` of `a`.
+        assertThat(answerOf(module, "counting.same", "[{\"by\": {\"a/b~c\": \"one\"}}]"))
+                .contains("\"path\":\"/0/by/a~1b~0c\"");
     }
 
     @Test

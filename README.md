@@ -17,7 +17,7 @@ Compatibility is kept at the boundaries this compiler offers the ones who use wh
   `souther:surface` section and its version, and the interfaces a component exports and imports
   (`souther:program/*`, `souther:decode/*`, `souther:reached/*`), and those of a typed one
   (`souther:typed-types/*`, `souther:typed-program/*`, `souther:typed-decode/*` and
-  `souther:typed-reached/*`, all at the one version `0.1.0`).
+  `souther:typed-reached/*`, all at the one version `0.2.0`).
 
 Each of these that has a version moves it when it changes, and its tests fail where it changes
 without moving.
@@ -151,6 +151,13 @@ loads the module and does not carry the number to another, so a module built lat
 types differently is never read under an old one. A number the module gives no type ends the call,
 as `NO_SUCH_TYPE`, because it is the caller misusing the module and not a document written wrong.
 
+What a host hands in is held to being a JSON text before anything reads it: the run lies in the
+module's memory, its strings are UTF-8, and no object names a member twice. Text that is not is no
+document, and ends the call as 3, as text that is not JSON does. Two member names that are one key
+of a map once read — a composed and a decomposed string, a moment written to three places and to
+six — are refused as `duplicate_key` at the name written later, as the JVM's boundary refuses them.
+A path is a JSON pointer as RFC 6901 writes one, so `/` and `~` in a key are written `~1` and `~0`.
+
 What the boundary will not read is answered with Raoh's issues, as the language says it is (spec
 §decoder-error): each a `path`, a `code`, the `messageKey` that says which of the code's
 constraints it was, and the `meta` that constraint carries. A newtype's clause that is a standard
@@ -169,8 +176,14 @@ functions call the module again keeps the last generation it has told a caller o
 a call that ended inside the host's answer has moved the generation on before the waiting call
 traps; the innermost call that ended always reads the record first.
 
+A panic in the runtime ends the call as 7, with the record written, as every other state the
+runtime's code holds cannot happen does.
+
 `souther.wasm.abi.RuntimeAbi` writes all of this down, and the tests beside it run the module
-rather than trusting the writing.
+rather than trusting the writing. What the module is called by is held to
+`src/test/resources/souther/wasm/abi/surface-v<N>.txt`, and every number and word what crosses is
+laid out by — the record's fields, each cell's tag and words, a descriptor's, a typed call's, the
+answer's text — to `layout-v<N>.txt`, each named for the ABI version, so neither moves without it.
 
 ## As a component
 
@@ -183,7 +196,7 @@ module becomes an interface and a behavior a function of it:
     package souther:program {
       interface counting {
         record invalid-answer { behavior: string, issues: string }
-        record ended { reason: u32, invalid-answer: option<invalid-answer> }
+        record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
         doubled: func(arguments: string) -> result<string, ended>;
       }
     }
@@ -193,13 +206,15 @@ memory it crosses in: the host lowers the argument through `cabi_realloc` and re
 of an area in this memory, and the post-return says when the whole of it goes back. That is the
 bracket a core caller keeps, moved to where the format states it.
 
-A call the runtime ended answers `err`, with the reason a core module's abort record holds: 3 for
-arguments that are not JSON, 6 for a division by zero, and the rest as `RuntimeAbi` numbers them.
-For 13, `invalid-answer` names the behavior whose import answered wrongly and carries the issues
-the record points at; for every other reason it is `none`. A core module traps there and its host reads the record afterwards, which a component cannot
+A call the runtime ended answers `err`, with the whole of a core module's abort record: the
+reason — 3 for arguments that are not JSON, 6 for a division by zero, and the rest as `RuntimeAbi`
+numbers them — the descriptor of the type it is about, and the two words the reason carries. For
+9, `said` is what the model wrote where it said a position gets no value. For 13,
+`invalid-answer` names the behavior whose import answered wrongly and carries the issues the
+record points at. For every other reason each is `none`. A core module traps there and its host reads the record afterwards, which a component cannot
 offer, because an instance that has trapped cannot be asked anything again. So when the core module
 is linked for a component, the one runtime function every ended call leaves through is replaced by
-a throw that carries nothing, and each lifted function catches it and answers the reason the record
+a throw that carries nothing, and each lifted function catches it and answers what the record
 holds. The outcome is written to a static area rather than the arena, so a call that ended because
 memory ran out is answered too. The instance answers the next call as it would have. A trap the
 runtime gave no reason for is not an exception, and no catch stops it, so it stays a trap.
@@ -219,7 +234,7 @@ A type a module publishes is offered too, to be read on its own as the core modu
     package souther:decode {
       interface cart {
         record invalid-answer { behavior: string, issues: string }
-        record ended { reason: u32, invalid-answer: option<invalid-answer> }
+        record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
         sku: func(value: string) -> result<string, ended>;
         line-item: func(value: string) -> result<string, ended>;
       }
@@ -281,15 +296,15 @@ once.
 `--component --component-abi typed` writes a component whose functions take and answer the model's
 types, so that a caller generating bindings from the component (`jco types`, `wit-bindgen`,
 wasmtime's `bindgen!`) gets `DraftRequest` rather than a string, and `wac` checks what it composes
-by type. The interfaces are a version of their own, `0.1.0`, which is how a Souther value crosses
+by type. The interfaces are a version of their own, `0.2.0`, which is how a Souther value crosses
 typed and not any model's types.
 
     world root {
-      import souther:typed-types/trip@0.1.0;
-      export souther:typed-program/trip@0.1.0;
-      export souther:typed-decode/trip@0.1.0;
+      import souther:typed-types/trip@0.2.0;
+      export souther:typed-program/trip@0.2.0;
+      export souther:typed-decode/trip@0.2.0;
     }
-    package souther:typed-types@0.1.0 {
+    package souther:typed-types@0.2.0 {
       interface trip {
         type employee-id = string;
         record draft-request { applicant: employee-id, planned-cost: s64 }
@@ -298,12 +313,12 @@ typed and not any model's types.
         variant submit-result { rejected(rejected), submitted(submitted) }
       }
     }
-    package souther:typed-program@0.1.0 {
+    package souther:typed-program@0.2.0 {
       interface trip {
-        use souther:typed-types/trip@0.1.0.{draft-request, submit-result};
+        use souther:typed-types/trip@0.2.0.{draft-request, submit-result};
         record issue { path: string, code: string, message-key: string, meta: string, message: option<string> }
         record invalid-answer { behavior: string, issues: list<issue> }
-        record ended { reason: u32, invalid-answer: option<invalid-answer> }
+        record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
         variant refusal { issues(list<issue>), ended(ended) }
         submit: func(request: draft-request) -> result<submit-result, refusal>;
       }
@@ -329,7 +344,7 @@ Two things a Souther type says WIT does not. A newtype is a `type` naming what i
 `product-id` over `string` are one type to WIT and to `wac`, and a caller handing one where the
 other goes is told nothing by either. Souther holds each to its own rules when it reads it, and
 does not know which of the two the caller meant where both rules hold. And an interface is named
-after its module, `souther:typed-types/customer@0.1.0`, which says nothing of which program the
+after its module, `souther:typed-types/customer@0.2.0`, which says nothing of which program the
 module is from: two programs built apart that each declare a `customer` module with types of its
 own offer interfaces of one name that are not one interface. What the typed interfaces are for is
 composing components built from one model; naming a model in them is a question of its own, and
@@ -344,7 +359,7 @@ as `invalid_format` at its place, as text that is no date is, rather than as a s
 where a number goes. What goes back out is written straight into the
 Canonical ABI's layout, a set's members and a map's entries in the order JSON writes them. A call
 the boundary refused answers `err(issues(...))`, and one the runtime ended `err(ended(...))` with
-the reason a core module's abort record holds; a function the program reaches out to that answers
+the whole of a core module's abort record, as the JSON component's `ended` carries it; a function the program reaches out to that answers
 a value breaking its type's rules ends the call with reason 13, its issues as records. An issue's
 `meta` stays JSON text, since what it holds depends on its `code`.
 
@@ -368,7 +383,9 @@ typed component, and one composed with what answers what it reaches out for, wit
     souther compile --target wasm src/ -o program.wasm --component --component-abi typed
 
 Everything after `wasm` is this backend's: the `souther` command line reads none of it, finds the
-backend's jar and runs it as a process of its own. It finds it in `$SOUTHER_HOME/backends`, or where
+backend's jar, loads it beside its own compiler and runs it in its own JVM. So the jar holds this
+backend's classes and no compiler: the Souther that reads the program is the command line's. It
+finds the jar in `$SOUTHER_HOME/backends`, or where
 a package manager installed it, by `META-INF/souther/backend.properties`, which names the target,
 `wasm`, and the Souther the jar was built against. Only a jar built against the Souther that runs it
 is chosen; under another, `souther compile --target wasm` is refused before anything is compiled.
@@ -386,8 +403,8 @@ backend in the shell that exports it and nowhere else:
 A link rather than a copy, so the CLI runs what the last `mvn package` wrote, and a jar since
 cleaned away is refused as a link to nothing rather than an older build run in its place.
 
-`java -jar target/souther-wasm-compiler-*-cli.jar` takes the same arguments, for working on this
-repository. Nothing then checks which Souther it was built against.
+The jar is no program of its own, and `java -jar` does not start it: the command line is what runs
+it, and what checks which Souther it was built against.
 
 `--wit` writes what the program offers and what it has to be given, as a reader of interfaces reads
 them. The same either way: a component carries it and a core module does not, but what a program

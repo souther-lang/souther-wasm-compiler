@@ -28,7 +28,11 @@ public enum WasmFault {
     /** A reset was handed a mark the arena never issued. {@code aux0} is it, {@code aux1} the top. */
     BAD_MARK(2),
 
-    /** What was handed in is not one JSON document. {@code aux0} is where the reading stopped. */
+    /**
+     * What was handed in is not one JSON document: text that is not JSON, a string that is not
+     * UTF-8, an object naming a member twice, or a run that does not lie in memory. {@code aux0}
+     * is where the reading stopped.
+     */
     MALFORMED_JSON(3),
 
     /**
@@ -44,7 +48,8 @@ public enum WasmFault {
      * checker settled it never would: a match or an attempted construction fell through every arm
      * this backend lowered for it, or an ordinal the runtime was handed names no case the two sides
      * agree on (a {@code RoundingMode} ordinal outside what the runtime declares, say). A compiler
-     * bug or an ABI mismatch, never a Souther program's own abort.
+     * bug or an ABI mismatch, never a Souther program's own abort. A panic in the runtime ends a
+     * call so too, with nothing in {@code descriptor} or either word.
      */
     BACKEND_INVARIANT_BROKEN(7),
 

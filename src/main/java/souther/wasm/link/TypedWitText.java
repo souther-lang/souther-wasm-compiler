@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import souther.compiler.abort.AbortKind;
+import souther.wasm.abi.WasmAbortMapping;
 import souther.wasm.abi.WasmFault;
 
 /**
@@ -63,16 +65,18 @@ public final class TypedWitText {
             // its signature names and answers the type it answers, as the ok of a result. Its err
             // is a refusal: issues, where what it was handed is of the right shape and breaks a
             // rule Souther holds the value to, each naming where in the arguments it is; or ended,
-            // a call the runtime ended, with the reason a core module's abort record holds. A
-            // function of souther:typed-decode takes one value of its type and answers it back,
-            // or the same refusal. What a program reaches out for answers its behavior's type, and
-            // an answer that breaks one of the type's rules ends the call with reason %d, whose
-            // invalid-answer names the behavior and says what is wrong as issues.
+            // a call the runtime ended, with what a core module's abort record holds: the reason,
+            // the descriptor and the two words, and for reason %s the words the model wrote as
+            // said. A function of souther:typed-decode takes one value of its type and answers it
+            // back, or the same refusal. What a program reaches out for answers its behavior's
+            // type, and an answer that breaks one of the type's rules ends the call with reason
+            // %s, whose invalid-answer names the behavior and says what is wrong as issues.
             //
             // An amount and a date cross as the text the JSON boundary writes them as, and a map
             // as a list of its entries. An issue's meta is JSON text: what it holds depends on its
             // code.
-            """.formatted(WasmFault.INVALID_HOST_ANSWER.code());
+            """.formatted(WasmAbortMapping.representationOf(AbortKind.UNREACHABLE_REACHED),
+                    WasmFault.INVALID_HOST_ANSWER.code());
 
     /** The whole file: what a caller has to know, then the interfaces. */
     public static String written(TypedOffering offering) {

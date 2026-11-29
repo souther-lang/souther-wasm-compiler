@@ -21,8 +21,12 @@
 //! ```
 //!
 //! An object's entries are pairs: a key cell and a value cell, in the order the document wrote
-//! them. Nothing here sorts or deduplicates them — what a document said is what a decoder is
-//! handed.
+//! them. Nothing here sorts them — what a document said is what a decoder is handed.
+//!
+//! A document from outside is held to what a JSON text is: it lies in memory, its strings are
+//! UTF-8, and no object of it names a member twice. Text that is not is not one document, and is
+//! refused as one, so that every string cell is text and every object's names are its own: a
+//! product, a map and a sum each read a member by its name and never have to choose between two.
 
 use crate::{abort, alloc, REASON_MALFORMED_JSON};
 
@@ -53,7 +57,7 @@ const HEADER: usize = 8;
 /// would answer about bytes nobody wrote.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_json_parse(pointer: u32, length: u32) -> u32 {
-    read(pointer, length, AS_DEEP_AS, Refusal::Document)
+    read(pointer, length, true, Refusal::Document)
 }
 
 /// Parses what a host answered for a behavior it supplies, which the behavior's type is read from.
@@ -63,16 +67,17 @@ pub unsafe extern "C" fn __souther_json_parse(pointer: u32, length: u32) -> u32 
 /// a bad document, so the call ends as an answer outside the behavior's type (see
 /// [`crate::value::refuse_answer`]) rather than as `MALFORMED_JSON`.
 pub unsafe fn parse_answer(pointer: u32, length: u32, descriptor: u32, behavior: u64) -> u32 {
-    read(pointer, length, AS_DEEP_AS, Refusal::Answer { descriptor, behavior })
+    read(pointer, length, true, Refusal::Answer { descriptor, behavior })
 }
 
 /// Reads back a document this runtime wrote itself, to ask something of what it wrote.
 ///
-/// Not a document from outside, so not held to what one from outside is held to: whatever the
-/// writer writes is read here, however deep, since a value written that deep was walked that deep
-/// to write it. What the boundary refuses of a stranger it does not refuse of its own writer.
+/// Not a document from outside, so not held to how deep one from outside may be, nor asked
+/// whether an object names a member twice: whatever the writer writes is read here, however deep,
+/// since a value written that deep was walked that deep to write it, and the writer writes each
+/// name once. What the boundary refuses of a stranger it does not refuse of its own writer.
 pub unsafe fn parse_own(pointer: u32, length: u32) -> u32 {
-    read(pointer, length, u32::MAX, Refusal::Document)
+    read(pointer, length, false, Refusal::Document)
 }
 
 /// What text that is not one document ends the call as, which is a question of who wrote it.
@@ -85,9 +90,24 @@ enum Refusal {
     Answer { descriptor: u32, behavior: u64 },
 }
 
-unsafe fn read(pointer: u32, length: u32, deepest: u32, refusal: Refusal) -> u32 {
-    let mut reader =
-        Reader { at: pointer as usize, end: (pointer + length) as usize, deepest, refusal };
+/// Reads the document at `pointer`, held to what one from outside is held to where `outside` says
+/// it came from there.
+///
+/// A run that does not lie in memory is no document, and is refused before a byte of it is read:
+/// the pointer and the length are the caller's, and nothing here reads past what they say.
+unsafe fn read(pointer: u32, length: u32, outside: bool, refusal: Refusal) -> u32 {
+    let deepest = if outside { AS_DEEP_AS } else { u32::MAX };
+    let mut reader = Reader {
+        at: pointer as usize,
+        end: pointer as usize,
+        deepest,
+        outside,
+        refusal,
+    };
+    if !crate::in_memory(pointer, length) {
+        reader.malformed();
+    }
+    reader.end = pointer as usize + length as usize;
     let value = reader.value(0);
     reader.spaces();
     if reader.at != reader.end {
@@ -300,6 +320,8 @@ struct Reader {
     /// How deep a container it reads, which is the boundary's `AS_DEEP_AS` for a document from
     /// outside and no bound for one this runtime wrote itself.
     deepest: u32,
+    /// Whether the document is from outside, and so held to naming each member of an object once.
+    outside: bool,
     /// What the document not being one ends the call as.
     refusal: Refusal,
 }
@@ -369,6 +391,15 @@ impl Reader {
         // span is this string's and not the rest of the document's: a document of many strings
         // would otherwise take room for the rest of itself once per string.
         let room = self.escaped_span();
+        // A JSON text is UTF-8, so bytes that are not are no document. Asked of the span as it was
+        // written: an escape is ASCII, so a character an escape interrupts is not UTF-8 there
+        // either, and what an escape stands for is written as UTF-8 below.
+        if let Err(broken) =
+            core::str::from_utf8(core::slice::from_raw_parts(self.at as *const u8, room))
+        {
+            self.at += broken.valid_up_to();
+            self.malformed();
+        }
         let out = cell(TAG_STRING, 0);
         let _ = alloc(room as u32);
         let mut written = 0usize;
@@ -557,6 +588,9 @@ impl Reader {
             write_u32(out as usize + HEADER + 4 * i, read_u32(node as usize));
             node = read_u32(node as usize + 4);
         }
+        if self.outside && !names_each_member_once(out, count) {
+            self.malformed();
+        }
         out
     }
 
@@ -591,6 +625,57 @@ impl Reader {
             }
         }
     }
+}
+
+/// Whether no two of an object's `count` member names are the same text.
+///
+/// The names sorted, so that two that are the same stand next to each other: an object is as long
+/// as whoever sent it wanted, and comparing each name with every other costs the square of that.
+/// Merged in runs that double, which is all the sort this asks for and less code in every module
+/// than the library's.
+unsafe fn names_each_member_once(object: u32, count: u32) -> bool {
+    if count < 2 {
+        return true;
+    }
+    let count = count as usize;
+    let mut names = crate::alloc_words(count);
+    let mut room = crate::alloc_words(count);
+    for (i, name) in names.iter_mut().enumerate() {
+        *name = __souther_json_key(object, i as u32);
+    }
+    let mut width = 1;
+    while width < count {
+        let mut at = 0;
+        while at < count {
+            let middle = count.min(at + width);
+            let end = count.min(at + 2 * width);
+            let (mut left, mut right) = (at, middle);
+            for slot in room.iter_mut().take(end).skip(at) {
+                if left < middle && (right == end || text_of(names[left]) <= text_of(names[right]))
+                {
+                    *slot = names[left];
+                    left += 1;
+                } else {
+                    *slot = names[right];
+                    right += 1;
+                }
+            }
+            at += 2 * width;
+        }
+        core::mem::swap(&mut names, &mut room);
+        width *= 2;
+    }
+    names
+        .windows(2)
+        .all(|pair| text_of(pair[0]) != text_of(pair[1]))
+}
+
+/// The bytes a string cell holds.
+unsafe fn text_of(cell: u32) -> &'static [u8] {
+    core::slice::from_raw_parts(
+        (cell as usize + HEADER) as *const u8,
+        read_u32(cell as usize + 4) as usize,
+    )
 }
 
 /// Adds a cell to the end of a list being built in the arena.

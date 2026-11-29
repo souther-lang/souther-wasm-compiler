@@ -45,10 +45,10 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     }
 
     @Test
-    void ignoresAKeyTheTypeDoesNotDeclareAndReadsTheFirstOfAKeyWrittenTwice() {
+    void ignoresAKeyTheTypeDoesNotDeclare() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"x\":1,\"extra\":9,\"y\":2,\"x\":7}]"))
+        assertThat(answerOf(module, "keyed.echoPoint", "[{\"x\":1,\"extra\":9,\"y\":2}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2}}");
     }
 
