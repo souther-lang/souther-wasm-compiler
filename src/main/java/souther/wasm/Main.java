@@ -17,6 +17,7 @@ import souther.compiler.CompilationSources;
 import souther.compiler.CompilationSources.SourceFile;
 import souther.compiler.command.Environment;
 import souther.compiler.command.TargetCommand;
+import souther.compiler.command.Why;
 import souther.compiler.diag.CompileException;
 import souther.compiler.io.Place;
 import souther.compiler.io.WholeFile;
@@ -118,7 +119,7 @@ public final class Main implements TargetCommand {
                                 places.put(held, Place.fileReachedBy(into));
                             } catch (IOException e) {
                                 complaints.add(held + " names " + arguments[i] + ", which is no"
-                                        + " place to write to: " + Said.why(e));
+                                        + " place to write to: " + Why.of(e));
                             }
                         }
                         files.put(held, into);
@@ -183,7 +184,7 @@ public final class Main implements TargetCommand {
         try {
             read = read(sources);
         } catch (IOException | UncheckedIOException e) {
-            problems.println(Said.why(e));
+            problems.println(Why.of(e));
             return WRONG_COMMAND;
         }
         int count = read.texts().size();
@@ -222,12 +223,12 @@ public final class Main implements TargetCommand {
         } catch (IllegalArgumentException e) {
             // A program that compiles but offers two behaviors one name, which is a refusal of
             // the program rather than something this backend has not got round to.
-            problems.println(Said.why(e));
+            problems.println(Why.of(e));
             return REFUSED;
         } catch (NotLowered e) {
             // What this backend does not write yet, which is a different thing from a program the
             // language refuses — so it says which it was rather than one word for both.
-            problems.println("this backend does not write that yet: " + Said.why(e));
+            problems.println("this backend does not write that yet: " + Why.of(e));
             return REFUSED;
         }
 
@@ -251,11 +252,8 @@ public final class Main implements TargetCommand {
             }
         } catch (IOException e) {
             // What was left beside a place where one was not moved is carried by the failure,
-            // and said after it: it changes nothing of what was written or of why it was not.
-            problems.println(Said.why(e));
-            for (Throwable left : e.getSuppressed()) {
-                problems.println(Said.why(left));
-            }
+            // and said after it (Why): it changes nothing of what was written or of why it was not.
+            problems.println(Why.of(e));
             return WRONG_COMMAND;
         }
         out.println("wrote " + into + " from " + count + (count == 1 ? " source" : " sources"));
@@ -271,7 +269,7 @@ public final class Main implements TargetCommand {
         try {
             return environment.path(written);
         } catch (InvalidPathException e) {
-            complaints.add(written + " names no file: " + Said.why(e));
+            complaints.add(written + " names no file: " + Why.of(e));
             return null;
         }
     }
