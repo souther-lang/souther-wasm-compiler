@@ -52,6 +52,30 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
                 (byte) 0x00, (byte) 'a', (byte) 's', (byte) 'm');
     }
 
+    /**
+     * A path is written where the system takes it: a {@code ..} after a link steps out of where the
+     * link leads, and the file its text would name with the {@code ..} dropped is left as it was.
+     */
+    @Test
+    void writesWhereTheSystemTakesThePath(@TempDir Path room) throws IOException {
+        Path source = Files.writeString(room.resolve("counting.sou"), COUNTING);
+        Path work = Files.createDirectories(room.resolve("work"));
+        Path other = Files.createDirectories(room.resolve("other/x"));
+        try {
+            Files.createSymbolicLink(work.resolve("link"), other);
+        } catch (UnsupportedOperationException | IOException e) {
+            assumeTrue(false, "symbolic links cannot be made here: " + e);
+        }
+        Path unnamed = Files.writeString(work.resolve("out.wasm"), "not named");
+
+        Ran ran = run(source.toString(), "-o", work.resolve("link/../out.wasm").toString());
+
+        assertThat(ran.status()).as(ran.complained()).isZero();
+        assertThat(Files.readAllBytes(room.resolve("other/out.wasm"))).startsWith(
+                (byte) 0x00, (byte) 'a', (byte) 's', (byte) 'm');
+        assertThat(unnamed).hasContent("not named");
+    }
+
     @Test
     void readsADirectoryForWhatIsUnderIt(@TempDir Path room) throws IOException {
         Files.createDirectories(room.resolve("deep"));

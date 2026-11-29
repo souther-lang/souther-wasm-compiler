@@ -7,19 +7,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import souther.compiler.CompilationSources;
 import souther.compiler.CompilationSources.SourceFile;
 import souther.compiler.command.Environment;
 import souther.compiler.command.TargetCommand;
 import souther.compiler.diag.CompileException;
+import souther.compiler.io.Place;
+import souther.compiler.io.WholeFile;
 import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
 import souther.wasm.link.TypedComponent;
@@ -89,6 +89,7 @@ public final class Main implements TargetCommand {
         // find which part it was.
         List<Path> sources = new ArrayList<>();
         Map<String, Path> files = new HashMap<>();
+        Map<String, Path> places = new HashMap<>();
         Set<String> asked = new HashSet<>();
         boolean component = false;
         String abi = null;
@@ -110,12 +111,15 @@ public final class Main implements TargetCommand {
                         Path into = named(environment, arguments[++i], complaints);
                         // Written beside where it goes and moved there, so where it goes has a
                         // directory it stands in and a name of its own, which the root of a
-                        // file system has neither of.
-                        Path whole = into == null ? null : into.toAbsolutePath().normalize();
-                        if (whole != null
-                                && (whole.getParent() == null || whole.getFileName() == null)) {
-                            complaints.add(held + " names " + arguments[i] + ", which is no"
-                                    + " place to write to: it has no name in a directory");
+                        // file system has neither of. Where it goes is the place the path reaches
+                        // as the system resolves it, a link and a `..` after it included.
+                        if (into != null) {
+                            try {
+                                places.put(held, Place.fileReachedBy(into));
+                            } catch (IOException e) {
+                                complaints.add(held + " names " + arguments[i] + ", which is no"
+                                        + " place to write to: " + Said.why(e));
+                            }
                         }
                         files.put(held, into);
                     }
@@ -162,10 +166,8 @@ public final class Main implements TargetCommand {
                     + " writes one or what one offers: add --component or --wit");
         }
         // One file cannot be both: the second written would be the only one there, under a line
-        // saying the first was written.
-        if (files.get("-o") != null && files.get("--wit") != null
-                && files.get("-o").toAbsolutePath().normalize()
-                        .equals(files.get("--wit").toAbsolutePath().normalize())) {
+        // saying the first was written. One file is one place, however the two paths spell it.
+        if (places.get("-o") != null && places.get("-o").equals(places.get("--wit"))) {
             complaints.add("-o and --wit name the same file: " + files.get("-o"));
         }
         if (!complaints.isEmpty()) {
@@ -229,39 +231,32 @@ public final class Main implements TargetCommand {
             return REFUSED;
         }
 
-        // Each written whole beside where it goes, and only then moved there, the module last:
-        // written straight onto its path, a write cut short would leave the start of a module
-        // where the last build's whole one was, and a module written before the interfaces it
-        // goes with could be left beside the last build's.
-        Path moduleWritten = null;
-        Path offeringWritten = null;
+        // Each written whole beside the place it goes, in the directory that place is in, and only
+        // then moved there, the module last (WholeFile): written straight onto its path, a write
+        // cut short would leave the start of a module where the last build's whole one was, and a
+        // module written before the interfaces it goes with could be left beside the last build's.
         try {
-            moduleWritten = beside(into);
-            Files.write(moduleWritten, written);
-            if (offering != null) {
-                offeringWritten = beside(offering);
-                Files.writeString(offeringWritten, offers, StandardCharsets.UTF_8);
-                Files.move(offeringWritten, offering, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            }
-            Files.move(moduleWritten, into, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            problems.println(Said.why(e));
-            return WRONG_COMMAND;
-        } finally {
-            // What is left of them where one was not moved. One that will not delete changes
-            // nothing of what was written or of why it was not.
-            for (Path left : new Path[] {moduleWritten, offeringWritten}) {
-                try {
-                    if (left != null) {
-                        Files.deleteIfExists(left);
+            Path modulePlace = places.get("-o");
+            Files.createDirectories(modulePlace.getParent());
+            try (WholeFile.Beside module = WholeFile.beside(modulePlace, written)) {
+                if (offering != null) {
+                    Path offeringPlace = places.get("--wit");
+                    Files.createDirectories(offeringPlace.getParent());
+                    try (WholeFile.Beside interfaces = WholeFile.beside(offeringPlace,
+                            offers.getBytes(StandardCharsets.UTF_8))) {
+                        interfaces.moveIntoPlace();
                     }
-                } catch (IOException e) {
-                    problems.println("left " + left + ", which could not be removed: "
-                            + Said.why(e));
                 }
+                module.moveIntoPlace();
             }
+        } catch (IOException e) {
+            // What was left beside a place where one was not moved is carried by the failure,
+            // and said after it: it changes nothing of what was written or of why it was not.
+            problems.println(Said.why(e));
+            for (Throwable left : e.getSuppressed()) {
+                problems.println(Said.why(left));
+            }
+            return WRONG_COMMAND;
         }
         out.println("wrote " + into + " from " + count + (count == 1 ? " source" : " sources"));
         return NOTHING_WRONG;
@@ -279,16 +274,6 @@ public final class Main implements TargetCommand {
             complaints.add(written + " names no file: " + Said.why(e));
             return null;
         }
-    }
-
-    /**
-     * A path beside {@code target} that is this write's own, in a directory that is there.
-     * {@code target} is a name in a directory, which reading the command line held it to.
-     */
-    private static Path beside(Path target) throws IOException {
-        Path parent = target.toAbsolutePath().normalize().getParent();
-        Files.createDirectories(parent);
-        return parent.resolve("." + target.getFileName() + ".writing-" + UUID.randomUUID());
     }
 
     /** The ABI a component crosses in that takes and answers the model's types. */
