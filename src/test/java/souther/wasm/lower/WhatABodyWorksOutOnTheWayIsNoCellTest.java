@@ -77,14 +77,14 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
 
         for (long a : edges) {
             for (long b : edges) {
-                assertThat(answerOf(module, "working.chosen", "[" + a + "," + b + "]"))
+                assertThat(module.answerOf("working.chosen", "[" + a + "," + b + "]"))
                         .describedAs(a + ", " + b)
                         .isEqualTo(value(Long.toString(a < b ? a - b : a == b ? 0 : b - a)));
                 for (long c = -1; c <= 1; c++) {
                     String arguments = "[" + a + "," + b + "," + c + "]";
-                    assertThat(answerOf(module, "working.worked", arguments)).describedAs(arguments)
+                    assertThat(module.answerOf("working.worked", arguments)).describedAs(arguments)
                             .isEqualTo(value(Long.toString(a * b + c - (a - c) * -b)));
-                    assertThat(answerOf(module, "working.decided", arguments)).describedAs(arguments)
+                    assertThat(module.answerOf("working.decided", arguments)).describedAs(arguments)
                             .isEqualTo(value(Boolean.toString(
                                     a * 2 + 1 > b && (c <= a || -c == b) || a == b)));
                 }
@@ -98,11 +98,11 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
 
         // The least and the greatest, which a comparison without sign would put the other way
         // round. Each answer is the one branch that does not leave the range.
-        assertThat(answerOf(module, "working.chosen", "[-9223372036854775808,-1]"))
+        assertThat(module.answerOf("working.chosen", "[-9223372036854775808,-1]"))
                 .isEqualTo(value("-9223372036854775807"));
-        assertThat(answerOf(module, "working.chosen", "[9223372036854775807,1]"))
+        assertThat(module.answerOf("working.chosen", "[9223372036854775807,1]"))
                 .isEqualTo(value("-9223372036854775806"));
-        assertThat(answerOf(module, "working.decided", "[-4611686018427387904,0,0]"))
+        assertThat(module.answerOf("working.decided", "[-4611686018427387904,0,0]"))
                 .isEqualTo(value("false"));
     }
 
@@ -168,7 +168,7 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
                 / taken(module, "working.tallied", fewer);
         assertThat(grew).isLessThan(6.0);
 
-        assertThat(answerOf(module, "working.tallied", "[[3,1,2,3,10]]"))
+        assertThat(module.answerOf("working.tallied", "[[3,1,2,3,10]]"))
                 .isEqualTo(value("{\"1\":1,\"10\":10,\"2\":2,\"3\":3}"));
     }
 
@@ -195,22 +195,12 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
         return Running.linked(Compiled.module(Compiled.program(List.of(PROGRAM))));
     }
 
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
-    }
 
     private static Optional<FailureCause> abortOf(Running module, String export, String arguments) {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();

@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.dylibso.chicory.wasm.ChicoryException;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -349,15 +348,7 @@ class ADayAndATimeAreWhatACalendarSaysTest {
     }
 
     private static String answerOf(Running module, String export, String arguments) {
-        String written = "[" + arguments + "]";
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(written);
-        long[] answer = module.callWithString(
-                export, address, written.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
+        return module.answerOf(export, "[" + arguments + "]");
     }
 
     /**

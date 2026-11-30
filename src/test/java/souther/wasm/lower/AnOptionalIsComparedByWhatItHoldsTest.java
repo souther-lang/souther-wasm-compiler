@@ -2,12 +2,10 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * Where a value with an optional part stands relative to another.
@@ -81,14 +79,6 @@ class AnOptionalIsComparedByWhatItHoldsTest {
     }
 
     private static String answerOf(Running module, String export, String argument) {
-        String written = "[" + argument + "]";
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(written);
-        long[] answer = module.callWithString(
-                export, address, written.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
+        return module.answerOf(export, "[" + argument + "]");
     }
 }

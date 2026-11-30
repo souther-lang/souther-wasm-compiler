@@ -3,7 +3,6 @@ package souther.wasm.lower;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.dylibso.chicory.wasm.ChicoryException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -105,9 +104,9 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
     void answersWhatTheArithmeticComesTo() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "counting.sum", "[2, 3]")).isEqualTo("{\"value\":5}");
-        assertThat(answerOf(module, "counting.difference", "[2, 3]")).isEqualTo("{\"value\":-1}");
-        assertThat(answerOf(module, "counting.product", "[2, 3]")).isEqualTo("{\"value\":6}");
+        assertThat(module.answerOf("counting.sum", "[2, 3]")).isEqualTo("{\"value\":5}");
+        assertThat(module.answerOf("counting.difference", "[2, 3]")).isEqualTo("{\"value\":-1}");
+        assertThat(module.answerOf("counting.product", "[2, 3]")).isEqualTo("{\"value\":6}");
     }
 
     @Test
@@ -131,9 +130,9 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
         // answerOf itself is the regression: it would throw ChicoryException, uncaught, where
         // this still trapped.
-        assertThat(answerOf(module, "counting.negated", "[-9223372036854775808]"))
+        assertThat(module.answerOf("counting.negated", "[-9223372036854775808]"))
                 .isEqualTo("{\"value\":-9223372036854775808}");
-        assertThat(answerOf(module, "counting.negated", "[5]")).isEqualTo("{\"value\":-5}");
+        assertThat(module.answerOf("counting.negated", "[5]")).isEqualTo("{\"value\":-5}");
     }
 
     /**
@@ -152,7 +151,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
         // answerOf itself is the regression: it would throw ChicoryException, uncaught, where this
         // still trapped.
-        assertThat(answerOf(module, "counting.remainder", "[-9223372036854775808, -1]"))
+        assertThat(module.answerOf("counting.remainder", "[-9223372036854775808, -1]"))
                 .isEqualTo("{\"value\":0}");
     }
 
@@ -165,8 +164,8 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
     void dividesTwoIntsIntoTheirExactQuotient() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "counting.halved", "[7, 2]")).isEqualTo("{\"value\":3.5}");
-        assertThat(answerOf(module, "counting.halved", "[-7, 2]")).isEqualTo("{\"value\":-3.5}");
+        assertThat(module.answerOf("counting.halved", "[7, 2]")).isEqualTo("{\"value\":3.5}");
+        assertThat(module.answerOf("counting.halved", "[-7, 2]")).isEqualTo("{\"value\":-3.5}");
         assertThat(abortOf(module, "counting.halved", "[7, 0]"))
                 .contains(new FailureCause.Language(AbortKind.DIVISION_BY_ZERO));
     }
@@ -175,28 +174,28 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
     void answersWhetherOneValueStandsAsAskedToAnother() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "comparing.same", "[2, 2]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "comparing.same", "[2, 3]")).isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "comparing.under", "[2, 3]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "comparing.under", "[3, 3]")).isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "comparing.atLeast", "[3, 3]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "comparing.atLeast", "[2, 3]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("comparing.same", "[2, 2]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("comparing.same", "[2, 3]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("comparing.under", "[2, 3]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("comparing.under", "[3, 3]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("comparing.atLeast", "[3, 3]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("comparing.atLeast", "[2, 3]")).isEqualTo("{\"value\":false}");
     }
 
     @Test
     void comparesTwoStringsWhereTwoStringsAreCompared() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "wording.same", "[\"a\", \"a\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "wording.before", "[\"a\", \"b\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "wording.before", "[\"b\", \"a\"]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("wording.same", "[\"a\", \"a\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("wording.before", "[\"a\", \"b\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("wording.before", "[\"b\", \"a\"]")).isEqualTo("{\"value\":false}");
     }
 
     @Test
     void joinsTwoStrings() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "wording.joined", "[\"ご\", \"きげん\"]"))
+        assertThat(module.answerOf("wording.joined", "[\"ご\", \"きげん\"]"))
                 .isEqualTo("{\"value\":\"ごきげん\"}");
     }
 
@@ -204,8 +203,8 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
     void takesTheWayTheConditionWent() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "choosing.larger", "[2, 3]")).isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "choosing.larger", "[5, 3]")).isEqualTo("{\"value\":5}");
+        assertThat(module.answerOf("choosing.larger", "[2, 3]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("choosing.larger", "[5, 3]")).isEqualTo("{\"value\":5}");
     }
 
     @Test
@@ -213,17 +212,17 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
         Running module = compiled();
 
         // The floor modulo would end the call if it ran, and the first operand says it does not.
-        assertThat(answerOf(module, "guarding.safe", "[1, 0]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "guarding.both", "[1, 0]")).isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "guarding.safe", "[5, 3]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "guarding.both", "[5, 3]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("guarding.safe", "[1, 0]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("guarding.both", "[1, 0]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("guarding.safe", "[5, 3]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("guarding.both", "[5, 3]")).isEqualTo("{\"value\":true}");
     }
 
     private static Optional<FailureCause> abortOf(Running module, String export, String arguments) {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();
@@ -234,12 +233,5 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(PROGRAM)));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

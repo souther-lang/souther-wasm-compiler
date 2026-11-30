@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.dylibso.chicory.wasm.ChicoryException;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -165,7 +164,7 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
                 if (b == 0) {
                     continue;
                 }
-                assertThat(answerOf(module, "exact.quotient", array(a, b)))
+                assertThat(module.answerOf("exact.quotient", array(a, b)))
                         .describedAs(a + " / " + b)
                         .isEqualTo(written(RationalMath.toDecimal(30, HALF_EVEN.INSTANCE,
                                 RationalMath.divideWholeNumbers(a, b))));
@@ -176,7 +175,7 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
                 if (new BigDecimal(b).signum() == 0) {
                     continue;
                 }
-                assertThat(answerOf(module, "exact.amounts", "[" + a + "," + b + "]"))
+                assertThat(module.answerOf("exact.amounts", "[" + a + "," + b + "]"))
                         .describedAs(a + " / " + b)
                         .isEqualTo(written(RationalMath.toDecimal(30, HALF_EVEN.INSTANCE,
                                 RationalMath.divide(amount(a), amount(b)))));
@@ -200,28 +199,28 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
                                 RationalMath.multiply(RationalMath.add(r, RationalMath.fromInt(c)),
                                         amount(d)),
                                 r);
-                        assertThat(answerOf(module, "exact.mixed",
+                        assertThat(module.answerOf("exact.mixed",
                                 "[" + a + "," + b + "," + c + "," + d + "]"))
                                 .describedAs("(%d / %d + %d) * %s - %d / %d", a, b, c, d, a, b)
                                 .isEqualTo(written(RationalMath.toDecimal(
                                         30, HALF_EVEN.INSTANCE, expected)));
-                        assertThat(answerOf(module, "exact.atLeast",
+                        assertThat(module.answerOf("exact.atLeast",
                                 "[" + a + "," + b + "," + d + "]"))
                                 .describedAs("%d / %d >= %s", a, b, d)
                                 .isEqualTo(truth(RationalMath.compare(r, amount(d)) >= 0));
                     }
-                    assertThat(answerOf(module, "exact.below", array(a, b, c)))
+                    assertThat(module.answerOf("exact.below", array(a, b, c)))
                             .describedAs("%d / %d < %d", a, b, c)
                             .isEqualTo(truth(RationalMath.compare(r, RationalMath.fromInt(c)) < 0));
                 }
-                assertThat(answerOf(module, "exact.opposite", array(a, b)))
+                assertThat(module.answerOf("exact.opposite", array(a, b)))
                         .isEqualTo(written(RationalMath.toDecimal(
                                 30, HALF_EVEN.INSTANCE, RationalMath.negate(r))));
             }
         }
-        assertThat(answerOf(module, "exact.same", array(1, 2, 2, 4))).isEqualTo(truth(true));
-        assertThat(answerOf(module, "exact.same", array(1, 3, 333, 1000))).isEqualTo(truth(false));
-        assertThat(answerOf(module, "exact.same", array(-1, 2, 1, -2))).isEqualTo(truth(true));
+        assertThat(module.answerOf("exact.same", array(1, 2, 2, 4))).isEqualTo(truth(true));
+        assertThat(module.answerOf("exact.same", array(1, 3, 333, 1000))).isEqualTo(truth(false));
+        assertThat(module.answerOf("exact.same", array(-1, 2, 1, -2))).isEqualTo(truth(true));
     }
 
     @Test
@@ -240,11 +239,11 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
                 String modes = java.util.Arrays.stream(MODES)
                         .map(mode -> String.valueOf(RationalMath.toInt(mode, r)))
                         .collect(Collectors.joining(","));
-                assertThat(answerOf(module, "exact.rounded", array(a, b)))
+                assertThat(module.answerOf("exact.rounded", array(a, b)))
                         .describedAs("%d / %d by each mode", a, b)
                         .isEqualTo("{\"value\":[" + modes + "]}");
                 Object whole = RationalMath.toWholeNumber(r);
-                assertThat(answerOf(module, "exact.whole", array(a, b)))
+                assertThat(module.answerOf("exact.whole", array(a, b)))
                         .describedAs("%d / %d as a whole number", a, b)
                         .isEqualTo(whole instanceof Long n
                                 ? "{\"value\":{\"whole\":true,\"n\":" + n + "}}"
@@ -256,7 +255,7 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
             // power of ten, with a sign, and with zeros the canonical form drops.
             for (String b : new String[] {"3", "0.5", "-8", "1E-30", "7.00"}) {
                 Object finite = RationalMath.toFiniteDecimal(RationalMath.divide(amount(a), amount(b)));
-                assertThat(answerOf(module, "exact.finite", "[" + a + "," + b + "]"))
+                assertThat(module.answerOf("exact.finite", "[" + a + "," + b + "]"))
                         .describedAs("%s / %s as a finite decimal", a, b)
                         .isEqualTo(finite instanceof BigDecimal d
                                 ? "{\"value\":{\"finite\":true,\"d\":"
@@ -279,12 +278,12 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
                         .map(r -> String.valueOf(Representations.canonicalNumber(
                                 RationalMath.toDecimal(30, HALF_EVEN.INSTANCE, r))))
                         .collect(Collectors.joining(","));
-                assertThat(answerOf(module, "exact.functions", "[" + a + "," + d + "]"))
+                assertThat(module.answerOf("exact.functions", "[" + a + "," + d + "]"))
                         .describedAs("%d and %s", a, d)
                         .isEqualTo("{\"value\":[" + each + "]}");
-                assertThat(answerOf(module, "exact.compared", "[" + a + "," + d + "]"))
+                assertThat(module.answerOf("exact.compared", "[" + a + "," + d + "]"))
                         .isEqualTo("{\"value\":" + RationalMath.compare(x, y) + "}");
-                assertThat(answerOf(module, "exact.divided", "[" + a + "," + d + "]"))
+                assertThat(module.answerOf("exact.divided", "[" + a + "," + d + "]"))
                         .isEqualTo(written(RationalMath.toDecimal(
                                 30, HALF_EVEN.INSTANCE, RationalMath.divide(x, y))));
             }
@@ -296,9 +295,9 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
         Running module = compiled();
 
         // 2/4 and 4/8 are a half each, as -4/4 and 4/-4 are minus one.
-        assertThat(answerOf(module, "exact.distinct", "[[2,4,8,1,2,-4,4]]"))
+        assertThat(module.answerOf("exact.distinct", "[[2,4,8,1,2,-4,4]]"))
                 .isEqualTo("{\"value\":5}");
-        assertThat(answerOf(module, "exact.keyed", "[[2,4,8,1,2,-4,4]]"))
+        assertThat(module.answerOf("exact.keyed", "[[2,4,8,1,2,-4,4]]"))
                 .isEqualTo("{\"value\":5}");
 
         long[] xs = {7, -3, 2, 1000000007, -1, 12, 3};
@@ -313,16 +312,16 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
         reciprocals.sort(Rational::compareTo);
         String list = "[" + java.util.Arrays.stream(xs).mapToObj(String::valueOf)
                 .collect(Collectors.joining(",")) + "]";
-        assertThat(answerOf(module, "exact.sorted", "[" + list + "]"))
+        assertThat(module.answerOf("exact.sorted", "[" + list + "]"))
                 .isEqualTo("{\"value\":[" + reciprocals.stream()
                         .map(r -> String.valueOf(Representations.canonicalNumber(
                                 RationalMath.toDecimal(5, HALF_EVEN.INSTANCE, r))))
                         .collect(Collectors.joining(",")) + "]}");
-        assertThat(answerOf(module, "exact.harmonic", "[" + list + "]"))
+        assertThat(module.answerOf("exact.harmonic", "[" + list + "]"))
                 .isEqualTo(written(RationalMath.toDecimal(30, HALF_EVEN.INSTANCE, sum)));
-        assertThat(answerOf(module, "exact.product", "[" + list + "]"))
+        assertThat(module.answerOf("exact.product", "[" + list + "]"))
                 .isEqualTo(written(RationalMath.toDecimal(30, HALF_EVEN.INSTANCE, product)));
-        assertThat(answerOf(module, "exact.harmonic", "[[]]")).isEqualTo("{\"value\":0}");
+        assertThat(module.answerOf("exact.harmonic", "[[]]")).isEqualTo("{\"value\":0}");
     }
 
     @Test
@@ -340,7 +339,7 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
         assertThat(abortOf(module, "exact.rounded", array(Long.MIN_VALUE, -1)))
                 .contains(new FailureCause.Language(AbortKind.REQUIRED_FORM_HAS_NO_PLACE));
         // Still answering after both.
-        assertThat(answerOf(module, "exact.quotient", array(1, 3)))
+        assertThat(module.answerOf("exact.quotient", array(1, 3)))
                 .isEqualTo(written(RationalMath.toDecimal(30, HALF_EVEN.INSTANCE,
                         RationalMath.divideWholeNumbers(1, 3))));
     }
@@ -370,23 +369,12 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();
             module.call(RuntimeAbi.ALLOC_RESET, mark);
             return record.describesTrapAfter(snapshot) ? record.cause() : Optional.empty();
         }
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
     }
 }

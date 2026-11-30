@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +11,6 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * A map a body holds is keyed by any value, and two keys are one where {@code ==} says they are
@@ -83,7 +81,7 @@ class AMapIsKeyedByAnyValueABodyHoldsTest {
                 grown.put(x, x * 10 + grown.size());
             }
 
-            assertThat(answerOf(module, "keyed.grown", "[" + json(xs) + "]"))
+            assertThat(module.answerOf("keyed.grown", "[" + json(xs) + "]"))
                     .describedAs(xs.toString()).isEqualTo(value(texts(grown)));
         }
     }
@@ -102,14 +100,14 @@ class AMapIsKeyedByAnyValueABodyHoldsTest {
             xs.forEach(x -> listed.put(x, x * 10));
             listed.remove(gone);
 
-            assertThat(answerOf(module, "keyed.listed", "[" + json(xs) + "," + gone + "]"))
+            assertThat(module.answerOf("keyed.listed", "[" + json(xs) + "," + gone + "]"))
                     .isEqualTo(value(texts(listed)));
             long k = held ? xs.get(random.nextInt(xs.size())) : 40;
-            assertThat(answerOf(module, "keyed.found", "[" + json(xs) + "," + k + "]"))
+            assertThat(module.answerOf("keyed.found", "[" + json(xs) + "," + k + "]"))
                     .isEqualTo(value(Long.toString(xs.contains(k) ? k * 10 : -1)));
-            assertThat(answerOf(module, "keyed.found", "[" + json(xs) + ",1000]"))
+            assertThat(module.answerOf("keyed.found", "[" + json(xs) + ",1000]"))
                     .isEqualTo(value("1"));
-            assertThat(answerOf(module, "keyed.same", "[" + json(xs) + "]")).isEqualTo(value("true"));
+            assertThat(module.answerOf("keyed.same", "[" + json(xs) + "]")).isEqualTo(value("true"));
         }
     }
 
@@ -118,9 +116,9 @@ class AMapIsKeyedByAnyValueABodyHoldsTest {
         Running module = compiled();
 
         // 1.0 and 1.00 are one amount, as == says.
-        assertThat(answerOf(module, "keyed.amounts", "[7]")).isEqualTo(value("2"));
-        assertThat(answerOf(module, "keyed.truths", "[[3,-1,4,-1,5]]")).isEqualTo(value("2"));
-        assertThat(answerOf(module, "keyed.points", "[[3,1,4,1,5,9,2,6,5,3]]")).isEqualTo(value("7"));
+        assertThat(module.answerOf("keyed.amounts", "[7]")).isEqualTo(value("2"));
+        assertThat(module.answerOf("keyed.truths", "[[3,-1,4,-1,5]]")).isEqualTo(value("2"));
+        assertThat(module.answerOf("keyed.points", "[[3,1,4,1,5,9,2,6,5,3]]")).isEqualTo(value("7"));
     }
 
     private static List<Long> numbers(Random random, int many) {
@@ -147,16 +145,5 @@ class AMapIsKeyedByAnyValueABodyHoldsTest {
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(PROGRAM))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
     }
 }

@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -51,9 +50,9 @@ class AWalkOverAListRunsItsStepTest {
                 let doubled (xs) = List.map(x -> x + x, xs)
                 """);
 
-        assertThat(answerOf(module, "counting.doubled", "[[1,2,3]]"))
+        assertThat(module.answerOf("counting.doubled", "[[1,2,3]]"))
                 .isEqualTo("{\"value\":[2,4,6]}");
-        assertThat(answerOf(module, "counting.doubled", "[[]]")).isEqualTo("{\"value\":[]}");
+        assertThat(module.answerOf("counting.doubled", "[[]]")).isEqualTo("{\"value\":[]}");
     }
 
     @Test
@@ -66,7 +65,7 @@ class AWalkOverAListRunsItsStepTest {
                 .mapToObj(Integer::toString)
                 .collect(java.util.stream.Collectors.joining(",", "[[", "]]"));
 
-        assertThat(onAShallowStack(() -> answerOf(module, "counting.total", xs)))
+        assertThat(onAShallowStack(() -> module.answerOf("counting.total", xs)))
                 .isEqualTo("{\"value\":" + ((long) DEEPER * (DEEPER - 1) / 2) + "}");
     }
 
@@ -83,10 +82,10 @@ class AWalkOverAListRunsItsStepTest {
                 let down (n, acc) = countDown(n, acc)
                 """);
 
-        assertThat(onAShallowStack(() -> answerOf(module, "counting.down", "[" + DEEPER + ",0]")))
+        assertThat(onAShallowStack(() -> module.answerOf("counting.down", "[" + DEEPER + ",0]")))
                 .isEqualTo("{\"value\":" + sumTo(DEEPER) + "}");
         // The arguments are all worked out before any is put back: the second reads the first.
-        assertThat(answerOf(module, "counting.down", "[3,0]")).isEqualTo("{\"value\":6}");
+        assertThat(module.answerOf("counting.down", "[3,0]")).isEqualTo("{\"value\":6}");
     }
 
     @Test
@@ -126,11 +125,11 @@ class AWalkOverAListRunsItsStepTest {
                 """);
 
         // From DEEPER + 9 down to 9, the first that is Small: DEEPER steps.
-        assertThat(onAShallowStack(() -> answerOf(module, "counting.down", "[" + DEEPER + ",0]")))
+        assertThat(onAShallowStack(() -> module.answerOf("counting.down", "[" + DEEPER + ",0]")))
                 .isEqualTo("{\"value\":" + sumTo(DEEPER) + "}");
-        assertThat(onAShallowStack(() -> answerOf(module, "counting.named", "[" + (DEEPER + 9) + ",0]")))
+        assertThat(onAShallowStack(() -> module.answerOf("counting.named", "[" + (DEEPER + 9) + ",0]")))
                 .isEqualTo("{\"value\":" + DEEPER + "}");
-        assertThat(onAShallowStack(() -> answerOf(module, "counting.any", "[" + (DEEPER + 9) + ",0]")))
+        assertThat(onAShallowStack(() -> module.answerOf("counting.any", "[" + (DEEPER + 9) + ",0]")))
                 .isEqualTo("{\"value\":" + DEEPER + "}");
     }
 
@@ -144,7 +143,7 @@ class AWalkOverAListRunsItsStepTest {
                 let positives (xs) = List.filter(x -> x > 0, xs)
                 """);
 
-        assertThat(answerOf(module, "counting.positives", "[[1,-2,3,0]]"))
+        assertThat(module.answerOf("counting.positives", "[[1,-2,3,0]]"))
                 .isEqualTo("{\"value\":[1,3]}");
     }
 
@@ -158,7 +157,7 @@ class AWalkOverAListRunsItsStepTest {
                 let raised (by, xs) = List.map(x -> x + by, xs)
                 """);
 
-        assertThat(answerOf(module, "counting.raised", "[10,[1,2]]"))
+        assertThat(module.answerOf("counting.raised", "[10,[1,2]]"))
                 .isEqualTo("{\"value\":[11,12]}");
     }
 
@@ -166,10 +165,10 @@ class AWalkOverAListRunsItsStepTest {
     void foldsToSomethingThatIsNotAList() {
         Running module = compiled(FOLDING);
 
-        assertThat(answerOf(module, "counting.total", "[[1,2,3]]")).isEqualTo("{\"value\":6}");
-        assertThat(answerOf(module, "counting.total", "[[]]")).isEqualTo("{\"value\":0}");
-        assertThat(answerOf(module, "counting.allPositive", "[[1,2]]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "counting.allPositive", "[[1,0]]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("counting.total", "[[1,2,3]]")).isEqualTo("{\"value\":6}");
+        assertThat(module.answerOf("counting.total", "[[]]")).isEqualTo("{\"value\":0}");
+        assertThat(module.answerOf("counting.allPositive", "[[1,2]]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("counting.allPositive", "[[1,0]]")).isEqualTo("{\"value\":false}");
     }
 
     @Test
@@ -189,7 +188,7 @@ class AWalkOverAListRunsItsStepTest {
             expected.append(i > 0 ? "," : "").append(i * 2);
         }
 
-        assertThat(answerOf(module, "counting.doubled", written.append("]]").toString()))
+        assertThat(module.answerOf("counting.doubled", written.append("]]").toString()))
                 .isEqualTo(expected.append("]}").toString());
     }
 
@@ -204,9 +203,9 @@ class AWalkOverAListRunsItsStepTest {
                     (acc, x) -> Map.insert(String.fromInt(x), x, acc), Map.empty, xs)
                 """);
 
-        assertThat(answerOf(module, "counting.byName", "[[2,1]]"))
+        assertThat(module.answerOf("counting.byName", "[[2,1]]"))
                 .isEqualTo("{\"value\":{\"1\":1,\"2\":2}}");
-        assertThat(answerOf(module, "counting.byName", "[[]]")).isEqualTo("{\"value\":{}}");
+        assertThat(module.answerOf("counting.byName", "[[]]")).isEqualTo("{\"value\":{}}");
     }
 
     @Test
@@ -221,8 +220,8 @@ class AWalkOverAListRunsItsStepTest {
                     | None -> -1
                 """);
 
-        assertThat(answerOf(module, "counting.firstOver", "[2,[1,3,4]]")).isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "counting.firstOver", "[9,[1,3,4]]")).isEqualTo("{\"value\":-1}");
+        assertThat(module.answerOf("counting.firstOver", "[2,[1,3,4]]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("counting.firstOver", "[9,[1,3,4]]")).isEqualTo("{\"value\":-1}");
     }
 
     @Test
@@ -237,7 +236,7 @@ class AWalkOverAListRunsItsStepTest {
                 let xs (ps) = List.map(p -> p.x, ps)
                 """);
 
-        assertThat(answerOf(module, "drawing.xs", "[[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]]"))
+        assertThat(module.answerOf("drawing.xs", "[[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]]"))
                 .isEqualTo("{\"value\":[1,3]}");
     }
 
@@ -271,12 +270,5 @@ class AWalkOverAListRunsItsStepTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.dylibso.chicory.wasm.ChicoryException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -82,11 +81,11 @@ class AMapAWalkGrowsIsWhatItsStepsSayTest {
             }
             String arguments = "[" + quoted(keys) + "]";
 
-            assertThat(answerOf(module, "growing.put", arguments)).isEqualTo(value(object(put)));
-            assertThat(answerOf(module, "growing.counted", arguments))
+            assertThat(module.answerOf("growing.put", arguments)).isEqualTo(value(object(put)));
+            assertThat(module.answerOf("growing.counted", arguments))
                     .isEqualTo(value(object(counted)));
-            assertThat(answerOf(module, "growing.sized", arguments)).isEqualTo(value(object(sized)));
-            assertThat(answerOf(module, "growing.seen", arguments)).isEqualTo(value(object(seen)));
+            assertThat(module.answerOf("growing.sized", arguments)).isEqualTo(value(object(sized)));
+            assertThat(module.answerOf("growing.seen", arguments)).isEqualTo(value(object(seen)));
         }
     }
 
@@ -95,7 +94,7 @@ class AMapAWalkGrowsIsWhatItsStepsSayTest {
         Running module = compiled();
 
         // One moment written to three places and to one: the second put finds the first.
-        assertThat(answerOf(module, "growing.moments",
+        assertThat(module.answerOf("growing.moments",
                         "[[\"2026-09-04T09:30:15.500Z\",\"2026-01-01T00:00:00Z\","
                                 + "\"2026-09-04T09:30:15.5Z\"]]"))
                 .isEqualTo(value("{\"2026-01-01T00:00:00Z\":1,\"2026-09-04T09:30:15.500Z\":2}"));
@@ -105,7 +104,7 @@ class AMapAWalkGrowsIsWhatItsStepsSayTest {
     void growsNothingIntoAnEmptyMap() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "growing.put", "[[]]")).isEqualTo(value("{}"));
+        assertThat(module.answerOf("growing.put", "[[]]")).isEqualTo(value("{}"));
     }
 
     @Test
@@ -145,16 +144,5 @@ class AMapAWalkGrowsIsWhatItsStepsSayTest {
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(PROGRAM))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
     }
 }

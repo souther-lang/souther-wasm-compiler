@@ -40,7 +40,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     void readsFieldsWhateverOrderTheKeysAreWrittenIn() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"label\":\"a\",\"y\":2,\"x\":1}]"))
+        assertThat(module.answerOf("keyed.echoPoint", "[{\"label\":\"a\",\"y\":2,\"x\":1}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2,\"label\":\"a\"}}");
     }
 
@@ -48,7 +48,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     void ignoresAKeyTheTypeDoesNotDeclare() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"x\":1,\"extra\":9,\"y\":2}]"))
+        assertThat(module.answerOf("keyed.echoPoint", "[{\"x\":1,\"extra\":9,\"y\":2}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2}}");
     }
 
@@ -57,7 +57,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         Running module = compiled();
 
         // Whatever order the keys came in, y is reported missing, and x is read.
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"label\":\"a\",\"x\":1}]"))
+        assertThat(module.answerOf("keyed.echoPoint", "[{\"label\":\"a\",\"x\":1}]"))
                 .contains("/y").doesNotContain("/x");
     }
 
@@ -65,12 +65,12 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     void telsACaseByItsNameAndNotByAnotherThatBeginsAsItDoes() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoLight", "[\"Amber\"]")).isEqualTo("{\"value\":\"Amber\"}");
-        assertThat(answerOf(module, "keyed.echoLight", "[\"Ambers\"]")).isEqualTo("{\"value\":\"Ambers\"}");
-        assertThat(answerOf(module, "keyed.echoLight", "[\"Ambe\"]")).doesNotContain("\"value\"");
-        assertThat(answerOf(module, "keyed.echoShape", "[{\"type\":\"Circle\",\"radius\":3}]"))
+        assertThat(module.answerOf("keyed.echoLight", "[\"Amber\"]")).isEqualTo("{\"value\":\"Amber\"}");
+        assertThat(module.answerOf("keyed.echoLight", "[\"Ambers\"]")).isEqualTo("{\"value\":\"Ambers\"}");
+        assertThat(module.answerOf("keyed.echoLight", "[\"Ambe\"]")).doesNotContain("\"value\"");
+        assertThat(module.answerOf("keyed.echoShape", "[{\"type\":\"Circle\",\"radius\":3}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Circle\",\"radius\":3}}");
-        assertThat(answerOf(module, "keyed.echoShape", "[{\"type\":\"Squar\"}]"))
+        assertThat(module.answerOf("keyed.echoShape", "[{\"type\":\"Squar\"}]"))
                 .doesNotContain("\"value\"");
     }
 
@@ -86,7 +86,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         String inOrder = "{" + IntStream.range(0, fields).mapToObj(i -> "\"f" + i + "\":" + i)
                 .collect(Collectors.joining(",")) + "}";
 
-        assertThat(answerOf(module, "wide.echo", "[" + reversed + "]"))
+        assertThat(module.answerOf("wide.echo", "[" + reversed + "]"))
                 .isEqualTo("{\"value\":" + inOrder + "}");
     }
 
@@ -108,9 +108,9 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         String body = IntStream.range(0, fields).mapToObj(i -> "\"f" + i + "\":" + (100 + i))
                 .collect(Collectors.joining(","));
 
-        assertThat(answerOf(module, "spread.last", "[{\"type\":\"P\"," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
-        assertThat(answerOf(module, "spread.last", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
-        assertThat(answerOf(module, "spread.first", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":100}");
+        assertThat(module.answerOf("spread.last", "[{\"type\":\"P\"," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
+        assertThat(module.answerOf("spread.last", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
+        assertThat(module.answerOf("spread.first", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":100}");
     }
 
     /**
@@ -139,8 +139,8 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
                 }
                 """))));
 
-        assertThat(answerOf(module, "held.total", "[3]")).isEqualTo("{\"value\":1}");
-        assertThat(answerOf(module, "held.total", "[0]")).isEqualTo("{\"value\":2}");
+        assertThat(module.answerOf("held.total", "[3]")).isEqualTo("{\"value\":1}");
+        assertThat(module.answerOf("held.total", "[0]")).isEqualTo("{\"value\":2}");
     }
 
     /**
@@ -167,10 +167,10 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
                 let 色を写す (c) = c
                 """))));
 
-        assertThat(answerOf(module, "jp.写す", "[\"青\",{\"年齢\":7,\"名前\":\"a\"}]"))
+        assertThat(module.answerOf("jp.写す", "[\"青\",{\"年齢\":7,\"名前\":\"a\"}]"))
                 .isEqualTo("{\"value\":{\"名前\":\"a\",\"年齢\":7}}");
-        assertThat(answerOf(module, "jp.色を写す", "[\"赤\"]")).isEqualTo("{\"value\":\"赤\"}");
-        assertThat(answerOf(module, "jp.色を写す", "[\"青\"]")).isEqualTo("{\"value\":\"青\"}");
+        assertThat(module.answerOf("jp.色を写す", "[\"赤\"]")).isEqualTo("{\"value\":\"赤\"}");
+        assertThat(module.answerOf("jp.色を写す", "[\"青\"]")).isEqualTo("{\"value\":\"青\"}");
     }
 
     /**
@@ -203,10 +203,10 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         String inOrder = IntStream.range(0, fields).mapToObj(i -> "\"n" + i + "\":\"v" + i + "\"")
                 .collect(Collectors.joining(","));
 
-        assertThat(answerOf(module, "many.echo", "[{" + shuffled + "}]"))
+        assertThat(module.answerOf("many.echo", "[{" + shuffled + "}]"))
                 .isEqualTo("{\"value\":{" + inOrder + "}}");
         for (int i = 0; i < tags; i++) {
-            assertThat(answerOf(module, "many.kind", "[\"Cn" + i + "\"]"))
+            assertThat(module.answerOf("many.kind", "[\"Cn" + i + "\"]"))
                     .isEqualTo("{\"value\":\"Cn" + i + "\"}");
         }
     }
@@ -242,12 +242,5 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(SOURCE))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

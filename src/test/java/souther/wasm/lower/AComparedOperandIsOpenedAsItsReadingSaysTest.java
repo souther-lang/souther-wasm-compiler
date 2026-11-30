@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -55,11 +54,11 @@ class AComparedOperandIsOpenedAsItsReadingSaysTest {
     void aNewtypeCaseBesideItsSumIsTheValueOfTheSumItIs() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.inKey", "[{\"type\":\"Name\",\"value\":\"a\"}]"))
+        assertThat(module.answerOf("reading.inKey", "[{\"type\":\"Name\",\"value\":\"a\"}]"))
                 .isEqualTo("{\"value\":[true,true,false,false,false]}");
-        assertThat(answerOf(module, "reading.inKey", "[{\"type\":\"Code\",\"value\":7}]"))
+        assertThat(module.answerOf("reading.inKey", "[{\"type\":\"Code\",\"value\":7}]"))
                 .isEqualTo("{\"value\":[false,false,true,true,true]}");
-        assertThat(answerOf(module, "reading.inKey", "[{\"type\":\"Name\",\"value\":\"b\"}]"))
+        assertThat(module.answerOf("reading.inKey", "[{\"type\":\"Name\",\"value\":\"b\"}]"))
                 .isEqualTo("{\"value\":[false,false,true,false,false]}");
     }
 
@@ -67,9 +66,9 @@ class AComparedOperandIsOpenedAsItsReadingSaysTest {
     void aNewtypeBesideALiteralIsOpenedOnWhicheverSideItIsWritten() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.besideALiteral", "[7, \"a\"]"))
+        assertThat(module.answerOf("reading.besideALiteral", "[7, \"a\"]"))
                 .isEqualTo("{\"value\":[true,true,true,true,true,true]}");
-        assertThat(answerOf(module, "reading.besideALiteral", "[9, \"b\"]"))
+        assertThat(module.answerOf("reading.besideALiteral", "[9, \"b\"]"))
                 .isEqualTo("{\"value\":[false,false,false,false,false,false]}");
     }
 
@@ -77,20 +76,13 @@ class AComparedOperandIsOpenedAsItsReadingSaysTest {
     void twoOfOneTypeAreOpenedThroughEveryNameTheyWear() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.asTheyStand", "[3, 4, \"Low\", \"High\"]"))
+        assertThat(module.answerOf("reading.asTheyStand", "[3, 4, \"Low\", \"High\"]"))
                 .isEqualTo("{\"value\":[false,true,true,false]}");
-        assertThat(answerOf(module, "reading.asTheyStand", "[4, 4, \"High\", \"High\"]"))
+        assertThat(module.answerOf("reading.asTheyStand", "[4, 4, \"High\", \"High\"]"))
                 .isEqualTo("{\"value\":[true,false,false,true]}");
     }
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(SOURCE))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

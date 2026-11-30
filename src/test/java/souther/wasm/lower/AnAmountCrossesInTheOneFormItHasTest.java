@@ -3,7 +3,6 @@ package souther.wasm.lower;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.runtime.Representations;
@@ -30,7 +29,7 @@ class AnAmountCrossesInTheOneFormItHasTest {
         Running module = compiled();
 
         for (String written : AMOUNTS) {
-            assertThat(answerOf(module, "pricing.same", "[" + written + "]"))
+            assertThat(module.answerOf("pricing.same", "[" + written + "]"))
                     .describedAs(written)
                     .isEqualTo("{\"value\":" + canonical(written) + "}");
         }
@@ -40,17 +39,17 @@ class AnAmountCrossesInTheOneFormItHasTest {
     void putsTwoWaysOfWritingOneAmountThroughAsOneDocument() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "pricing.same", "[1.00]"))
-                .isEqualTo(answerOf(module, "pricing.same", "[1.0]"));
-        assertThat(answerOf(module, "pricing.same", "[1.0E+6]"))
-                .isEqualTo(answerOf(module, "pricing.same", "[1000000]"));
+        assertThat(module.answerOf("pricing.same", "[1.00]"))
+                .isEqualTo(module.answerOf("pricing.same", "[1.0]"));
+        assertThat(module.answerOf("pricing.same", "[1.0E+6]"))
+                .isEqualTo(module.answerOf("pricing.same", "[1000000]"));
     }
 
     @Test
     void carriesAnAmountInsideAShape() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "pricing.held", "[{\"amount\":2.50}]"))
+        assertThat(module.answerOf("pricing.held", "[{\"amount\":2.50}]"))
                 .isEqualTo("{\"value\":{\"amount\":2.5}}");
     }
 
@@ -58,7 +57,7 @@ class AnAmountCrossesInTheOneFormItHasTest {
     void saysSoWhereWhatWasWrittenIsNotANumber() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "pricing.same", "[\"1\"]"))
+        assertThat(module.answerOf("pricing.same", "[\"1\"]"))
                 .contains("\"expected\":\"number\"", "\"actual\":\"string\"");
     }
 
@@ -75,12 +74,12 @@ class AnAmountCrossesInTheOneFormItHasTest {
         Running module = compiled();
 
         for (String written : List.of("1E+2147483648", "1E-2147483647", "1.5E+2147483649")) {
-            assertThat(answerOf(module, "pricing.same", "[" + written + "]"))
+            assertThat(module.answerOf("pricing.same", "[" + written + "]"))
                     .describedAs(written)
                     .isEqualTo("{\"value\":" + canonical(written) + "}");
         }
         for (String written : List.of("1E+2147483649", "1E-2147483648")) {
-            assertThat(answerOf(module, "pricing.same", "[" + written + "]"))
+            assertThat(module.answerOf("pricing.same", "[" + written + "]"))
                     .describedAs(written)
                     .isEqualTo("{\"issues\":[{\"path\":\"/0\",\"code\":\"type_mismatch\","
                             + "\"messageKey\":\"type_mismatch.numeric_range\","
@@ -92,7 +91,7 @@ class AnAmountCrossesInTheOneFormItHasTest {
     void ordersAmountsBySizeAndThenByTheWayTheyAreWritten() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "pricing.sorted", "[[2, 1.5, 10, -1]]"))
+        assertThat(module.answerOf("pricing.sorted", "[[2, 1.5, 10, -1]]"))
                 .isEqualTo("{\"value\":[-1,1.5,2,10]}");
     }
 
@@ -119,12 +118,5 @@ class AnAmountCrossesInTheOneFormItHasTest {
 
                 let sorted (ds) = List.sort(ds)
                 """))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

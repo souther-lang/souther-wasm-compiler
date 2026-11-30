@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -86,11 +85,11 @@ class ASetAndAMapAnswerWhatTheyHoldTest {
     void keepsASetInItsOwnOrderThroughEveryChange() {
         Running module = compiled(SETS);
 
-        assertThat(answerOf(module, "wording.including", "[{\"all\":[\"b\"]},\"a\"]"))
+        assertThat(module.answerOf("wording.including", "[{\"all\":[\"b\"]},\"a\"]"))
                 .isEqualTo("{\"value\":{\"all\":[\"a\",\"b\"]}}");
-        assertThat(answerOf(module, "wording.including", "[{\"all\":[\"a\",\"b\"]},\"a\"]"))
+        assertThat(module.answerOf("wording.including", "[{\"all\":[\"a\",\"b\"]},\"a\"]"))
                 .isEqualTo("{\"value\":{\"all\":[\"a\",\"b\"]}}");
-        assertThat(answerOf(module, "wording.without", "[{\"all\":[\"a\",\"b\"]},\"a\"]"))
+        assertThat(module.answerOf("wording.without", "[{\"all\":[\"a\",\"b\"]},\"a\"]"))
                 .isEqualTo("{\"value\":{\"all\":[\"b\"]}}");
     }
 
@@ -98,13 +97,13 @@ class ASetAndAMapAnswerWhatTheyHoldTest {
     void answersWhatASetHoldsAndHowMany() {
         Running module = compiled(SETS);
 
-        assertThat(answerOf(module, "wording.holds", "[{\"all\":[\"a\"]},\"a\"]"))
+        assertThat(module.answerOf("wording.holds", "[{\"all\":[\"a\"]},\"a\"]"))
                 .isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "wording.holds", "[{\"all\":[\"a\"]},\"b\"]"))
+        assertThat(module.answerOf("wording.holds", "[{\"all\":[\"a\"]},\"b\"]"))
                 .isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "wording.counted", "[{\"all\":[\"a\",\"b\"]}]"))
+        assertThat(module.answerOf("wording.counted", "[{\"all\":[\"a\",\"b\"]}]"))
                 .isEqualTo("{\"value\":2}");
-        assertThat(answerOf(module, "wording.listed", "[{\"all\":[\"b\",\"a\"]}]"))
+        assertThat(module.answerOf("wording.listed", "[{\"all\":[\"b\",\"a\"]}]"))
                 .isEqualTo("{\"value\":[\"a\",\"b\"]}");
     }
 
@@ -112,9 +111,9 @@ class ASetAndAMapAnswerWhatTheyHoldTest {
     void putsTwoSetsTogetherAndTakesWhatTheyShare() {
         Running module = compiled(SETS);
 
-        assertThat(answerOf(module, "wording.bothOf", "[{\"all\":[\"a\"]},{\"all\":[\"b\"]}]"))
+        assertThat(module.answerOf("wording.bothOf", "[{\"all\":[\"a\"]},{\"all\":[\"b\"]}]"))
                 .isEqualTo("{\"value\":{\"all\":[\"a\",\"b\"]}}");
-        assertThat(answerOf(module, "wording.sharedBy",
+        assertThat(module.answerOf("wording.sharedBy",
                 "[{\"all\":[\"a\",\"b\"]},{\"all\":[\"b\",\"c\"]}]"))
                 .isEqualTo("{\"value\":{\"all\":[\"b\"]}}");
     }
@@ -123,11 +122,11 @@ class ASetAndAMapAnswerWhatTheyHoldTest {
     void keepsAMapInKeyOrderThroughEveryChange() {
         Running module = compiled(MAPS);
 
-        assertThat(answerOf(module, "counting.recorded", "[{\"by\":{\"b\":2}},\"a\",1]"))
+        assertThat(module.answerOf("counting.recorded", "[{\"by\":{\"b\":2}},\"a\",1]"))
                 .isEqualTo("{\"value\":{\"by\":{\"a\":1,\"b\":2}}}");
-        assertThat(answerOf(module, "counting.recorded", "[{\"by\":{\"a\":1}},\"a\",9]"))
+        assertThat(module.answerOf("counting.recorded", "[{\"by\":{\"a\":1}},\"a\",9]"))
                 .isEqualTo("{\"value\":{\"by\":{\"a\":9}}}");
-        assertThat(answerOf(module, "counting.dropped", "[{\"by\":{\"a\":1,\"b\":2}},\"a\"]"))
+        assertThat(module.answerOf("counting.dropped", "[{\"by\":{\"a\":1,\"b\":2}},\"a\"]"))
                 .isEqualTo("{\"value\":{\"by\":{\"b\":2}}}");
     }
 
@@ -156,9 +155,9 @@ class ASetAndAMapAnswerWhatTheyHoldTest {
                     | None -> ""
                 """);
 
-        assertThat(answerOf(module, "counting.halved", "[{\"by\":{\"b\":2,\"a\":1}}]"))
+        assertThat(module.answerOf("counting.halved", "[{\"by\":{\"b\":2,\"a\":1}}]"))
                 .isEqualTo("{\"value\":{\"by\":{\"a\":2,\"b\":4}}}");
-        assertThat(answerOf(module, "counting.first", "[{\"by\":{\"b\":2,\"a\":1}}]"))
+        assertThat(module.answerOf("counting.first", "[{\"by\":{\"b\":2,\"a\":1}}]"))
                 .isEqualTo("{\"value\":\"a\"}");
     }
 
@@ -166,26 +165,19 @@ class ASetAndAMapAnswerWhatTheyHoldTest {
     void answersWhatAMapHoldsAtAKey() {
         Running module = compiled(MAPS);
 
-        assertThat(answerOf(module, "counting.orZero", "[{\"by\":{\"a\":7}},\"a\"]"))
+        assertThat(module.answerOf("counting.orZero", "[{\"by\":{\"a\":7}},\"a\"]"))
                 .isEqualTo("{\"value\":7}");
-        assertThat(answerOf(module, "counting.orZero", "[{\"by\":{\"a\":7}},\"b\"]"))
+        assertThat(module.answerOf("counting.orZero", "[{\"by\":{\"a\":7}},\"b\"]"))
                 .isEqualTo("{\"value\":0}");
-        assertThat(answerOf(module, "counting.holds", "[{\"by\":{\"a\":7}},\"a\"]"))
+        assertThat(module.answerOf("counting.holds", "[{\"by\":{\"a\":7}},\"a\"]"))
                 .isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "counting.counted", "[{\"by\":{\"a\":1,\"b\":2}}]"))
+        assertThat(module.answerOf("counting.counted", "[{\"by\":{\"a\":1,\"b\":2}}]"))
                 .isEqualTo("{\"value\":2}");
-        assertThat(answerOf(module, "counting.names", "[{\"by\":{\"b\":2,\"a\":1}}]"))
+        assertThat(module.answerOf("counting.names", "[{\"by\":{\"b\":2,\"a\":1}}]"))
                 .isEqualTo("{\"value\":[\"a\",\"b\"]}");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

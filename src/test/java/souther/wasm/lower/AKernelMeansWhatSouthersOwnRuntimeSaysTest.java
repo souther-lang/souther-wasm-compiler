@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.compiler.abort.AbortKind;
@@ -72,7 +71,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 let sized (xs) = List.map(s -> String.length(s), xs)
                 """);
 
-        assertThat(answerOf(module, "wording.sized", array(ALL)))
+        assertThat(module.answerOf("wording.sized", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> Long.toString(Strings.length(text)))));
     }
 
@@ -98,7 +97,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                     if (to < from) {
                         continue;
                     }
-                    assertThat(answerOf(module, "wording.part",
+                    assertThat(module.answerOf("wording.part",
                             array(quoted(text), Long.toString(from), Long.toString(to))))
                             .describedAs(text + " " + from + ".." + to)
                             .isEqualTo(value(quoted(Strings.slice(text, from, to))));
@@ -117,7 +116,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 let turned (xs) = List.map(s -> String.reverse(s), xs)
                 """);
 
-        assertThat(answerOf(module, "wording.turned", array(ALL)))
+        assertThat(module.answerOf("wording.turned", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> quoted(Strings.reverse(text)))));
     }
 
@@ -140,13 +139,13 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 """);
 
         for (long times : new long[] {-1, 0, 1, 3}) {
-            assertThat(answerOf(module, "wording.many", array(Long.toString(times), SOME)))
+            assertThat(module.answerOf("wording.many", array(Long.toString(times), SOME)))
                     .describedAs("x" + times)
                     .isEqualTo(value(each(PARAMETERED, text -> quoted(Strings.repeat(text, times)))));
         }
-        assertThat(answerOf(module, "wording.tidied", array(ALL)))
+        assertThat(module.answerOf("wording.tidied", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> quoted(Strings.trim(text)))));
-        assertThat(answerOf(module, "wording.joined",
+        assertThat(module.answerOf("wording.joined",
                 array(quoted("-"), "[\"a\",\"b\",\"c\"]")))
                 .isEqualTo(value(quoted(Strings.join(List.of("a", "b", "c"), "-"))));
     }
@@ -166,11 +165,11 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 """);
 
         for (String separator : new String[] {",", "a", "", "aa"}) {
-            assertThat(answerOf(module, "wording.pieces", array(quoted(separator), SOME)))
+            assertThat(module.answerOf("wording.pieces", array(quoted(separator), SOME)))
                     .describedAs("on " + separator)
                     .isEqualTo(value(each(PARAMETERED,
                             text -> written(Strings.split(text, separator)))));
-            assertThat(answerOf(module, "wording.swapped",
+            assertThat(module.answerOf("wording.swapped",
                     array(quoted(separator), quoted("X"), SOME)))
                     .describedAs(separator + "->X")
                     .isEqualTo(value(each(PARAMETERED,
@@ -192,9 +191,9 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 let points (xs) = List.map(s -> String.codePoints(s), xs)
                 """);
 
-        assertThat(answerOf(module, "wording.letters", array(ALL)))
+        assertThat(module.answerOf("wording.letters", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> written(Strings.characters(text)))));
-        assertThat(answerOf(module, "wording.points", array(ALL)))
+        assertThat(module.answerOf("wording.points", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> Strings.codePoints(text).toString().replace(" ", ""))));
     }
 
@@ -228,22 +227,22 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 let lengthened (n, p, xs) = List.map(s -> String.padRight(n, p, s), xs)
                 """);
 
-        assertThat(answerOf(module, "wording.quiet", array(ALL)))
+        assertThat(module.answerOf("wording.quiet", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> quoted(Strings.lowercase(text)))));
-        assertThat(answerOf(module, "wording.loud", array(ALL)))
+        assertThat(module.answerOf("wording.loud", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> quoted(Strings.uppercase(text)))));
-        assertThat(answerOf(module, "wording.spoken", array(ALL)))
+        assertThat(module.answerOf("wording.spoken", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> written(Strings.words(text)))));
-        assertThat(answerOf(module, "wording.rows", array(ALL)))
+        assertThat(module.answerOf("wording.rows", array(ALL)))
                 .isEqualTo(value(each(TEXTS, text -> written(Strings.lines(text)))));
         for (long width : new long[] {0, 3, 8}) {
             for (String pad : new String[] {"-", "ab", ""}) {
-                assertThat(answerOf(module, "wording.widened",
+                assertThat(module.answerOf("wording.widened",
                         array(Long.toString(width), quoted(pad), SOME)))
                         .describedAs("left " + width + " " + pad)
                         .isEqualTo(value(each(PARAMETERED,
                                 text -> quoted(Strings.padLeft(text, width, pad)))));
-                assertThat(answerOf(module, "wording.lengthened",
+                assertThat(module.answerOf("wording.lengthened",
                         array(Long.toString(width), quoted(pad), SOME)))
                         .describedAs("right " + width + " " + pad)
                         .isEqualTo(value(each(PARAMETERED,
@@ -315,7 +314,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                     .describedAs(description)
                     .isEqualTo(new FailureCause.Language(expectedKind));
         } else {
-            assertThat(answerOf(module, export, arguments))
+            assertThat(module.answerOf(export, arguments))
                     .describedAs(description)
                     .isEqualTo(value(quoted(expected)));
         }
@@ -342,13 +341,13 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         long[] numbers = {-7, -1, 0, 3, 7};
         for (long a : numbers) {
             for (long b : numbers) {
-                assertThat(answerOf(module, "counting.compared", array(a, b)))
+                assertThat(module.answerOf("counting.compared", array(a, b)))
                         .describedAs(a + " " + b)
                         .isEqualTo(value(Long.toString(IntMath.compare(a, b))));
                 if (b == 0) {
                     continue;
                 }
-                assertThat(answerOf(module, "counting.modulo", array(a, b)))
+                assertThat(module.answerOf("counting.modulo", array(a, b)))
                         .describedAs(a + " mod " + b)
                         .isEqualTo(value(Long.toString(IntMath.floorMod(a, b))));
             }
@@ -413,7 +412,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         };
 
         for (long a : boundaries) {
-            assertThat(answerOf(module, "edges.negated", array(a)))
+            assertThat(module.answerOf("edges.negated", array(a)))
                     .describedAs("-(" + a + ")")
                     .isEqualTo(value(Long.toString(-a)));
 
@@ -427,7 +426,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 if (b == 0) {
                     continue;
                 }
-                assertThat(answerOf(module, "edges.remainder", array(a, b)))
+                assertThat(module.answerOf("edges.remainder", array(a, b)))
                         .describedAs(a + " truncatingRemainder " + b)
                         .isEqualTo(value(Long.toString(a % b)));
                 agrees(module, "edges.halved", expectedHalved, a, b,
@@ -462,7 +461,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                     .describedAs(description)
                     .isEqualTo(new FailureCause.Language(expectedKind));
         } else {
-            assertThat(answerOf(module, export, array(a, b)))
+            assertThat(module.answerOf(export, array(a, b)))
                     .describedAs(description)
                     .isEqualTo(value(Long.toString(expected)));
         }
@@ -487,7 +486,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (com.dylibso.chicory.wasm.ChicoryException trapped) {
             var record = module.failureRecord();
@@ -519,12 +518,12 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 let span (from, to) = List.rangeInclusive(from, to)
                 """);
 
-        assertThat(answerOf(module, "counting.sized", "[[1,2,3]]")).isEqualTo(value("3"));
-        assertThat(answerOf(module, "counting.turned", "[[1,2,3]]")).isEqualTo(value("[3,2,1]"));
-        assertThat(answerOf(module, "counting.total", "[[1,2,3]]")).isEqualTo(value("6"));
-        assertThat(answerOf(module, "counting.total", "[[]]")).isEqualTo(value("0"));
-        assertThat(answerOf(module, "counting.span", "[2,5]")).isEqualTo(value("[2,3,4,5]"));
-        assertThat(answerOf(module, "counting.span", "[5,2]")).isEqualTo(value("[]"));
+        assertThat(module.answerOf("counting.sized", "[[1,2,3]]")).isEqualTo(value("3"));
+        assertThat(module.answerOf("counting.turned", "[[1,2,3]]")).isEqualTo(value("[3,2,1]"));
+        assertThat(module.answerOf("counting.total", "[[1,2,3]]")).isEqualTo(value("6"));
+        assertThat(module.answerOf("counting.total", "[[]]")).isEqualTo(value("0"));
+        assertThat(module.answerOf("counting.span", "[2,5]")).isEqualTo(value("[2,3,4,5]"));
+        assertThat(module.answerOf("counting.span", "[5,2]")).isEqualTo(value("[]"));
     }
 
     @Test
@@ -545,11 +544,11 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                     | NotANumber -> -1
                 """);
 
-        assertThat(answerOf(module, "counting.halved", "[7,2]")).isEqualTo(value("3"));
-        assertThat(answerOf(module, "counting.halved", "[7,0]")).isEqualTo(value("0"));
+        assertThat(module.answerOf("counting.halved", "[7,2]")).isEqualTo(value("3"));
+        assertThat(module.answerOf("counting.halved", "[7,0]")).isEqualTo(value("0"));
         for (String text : new String[] {"12", "-12", "+12", "", "x", "1x", "-", "999999999999999999999"}) {
             Object parsed = Strings.toInt(text);
-            assertThat(answerOf(module, "counting.read", array(quoted(text))))
+            assertThat(module.answerOf("counting.read", array(quoted(text))))
                     .describedAs(text)
                     .isEqualTo(value(parsed instanceof Long held ? held.toString() : "-1"));
         }
@@ -623,16 +622,5 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String written = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return written;
     }
 }

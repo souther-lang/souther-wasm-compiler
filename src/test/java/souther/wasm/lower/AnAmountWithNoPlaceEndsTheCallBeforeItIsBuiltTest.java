@@ -3,7 +3,6 @@ package souther.wasm.lower;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.dylibso.chicory.wasm.ChicoryException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -59,7 +58,7 @@ class AnAmountWithNoPlaceEndsTheCallBeforeItIsBuiltTest {
                 .contains(new FailureCause.Wasm(WasmFault.OUT_OF_MEMORY));
         assertThat(abortOf(module, "amounts.shared", "[1,1,2000000000]"))
                 .contains(new FailureCause.Wasm(WasmFault.OUT_OF_MEMORY));
-        assertThat(answerOf(module, "amounts.rounded", "[1,3]")).isEqualTo("{\"value\":1}");
+        assertThat(module.answerOf("amounts.rounded", "[1,3]")).isEqualTo("{\"value\":1}");
     }
 
     @Test
@@ -69,7 +68,7 @@ class AnAmountWithNoPlaceEndsTheCallBeforeItIsBuiltTest {
         // The sum is at the larger scale, so the one is spelt out seven hundred million places.
         assertThat(abortOf(module, "amounts.sum", "[1e-700000000,1]"))
                 .contains(new FailureCause.Wasm(WasmFault.OUT_OF_MEMORY));
-        assertThat(answerOf(module, "amounts.sum", "[1e-3,1]")).isEqualTo("{\"value\":1.001}");
+        assertThat(module.answerOf("amounts.sum", "[1e-3,1]")).isEqualTo("{\"value\":1.001}");
     }
 
     @Test
@@ -78,7 +77,7 @@ class AnAmountWithNoPlaceEndsTheCallBeforeItIsBuiltTest {
 
         assertThat(abortOf(module, "amounts.shown", "[1e-300000000]"))
                 .contains(new FailureCause.Language(AbortKind.REQUIRED_FORM_HAS_NO_PLACE));
-        assertThat(answerOf(module, "amounts.shown", "[1e-3]")).isEqualTo("{\"value\":\"0.001\"}");
+        assertThat(module.answerOf("amounts.shown", "[1e-3]")).isEqualTo("{\"value\":\"0.001\"}");
     }
 
     private static Running compiled() {
@@ -89,23 +88,12 @@ class AnAmountWithNoPlaceEndsTheCallBeforeItIsBuiltTest {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();
             module.call(RuntimeAbi.ALLOC_RESET, mark);
             return record.describesTrapAfter(snapshot) ? record.cause() : Optional.empty();
         }
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
     }
 }

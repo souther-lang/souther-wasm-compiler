@@ -182,11 +182,17 @@ public final class Running {
         });
     }
 
-    /** What a behavior's export answers for {@code arguments}, a JSON array, as text. */
+    /**
+     * What a behavior's export answers for {@code arguments}, a JSON array, as text, with the arena
+     * the call took handed back: the one way a test calls an export and reads what it answered.
+     */
     public String answerOf(String export, String arguments) {
+        int mark = call(RuntimeAbi.ALLOC_MARK);
         byte[] utf8 = arguments.getBytes(StandardCharsets.UTF_8);
         long[] answer = callWithString(export, staged(arguments), utf8.length);
-        return new String(read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
+        String answered = new String(read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
+        call(RuntimeAbi.ALLOC_RESET, mark);
+        return answered;
     }
 
     /**

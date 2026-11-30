@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -42,8 +41,8 @@ class ACallReachesWhatTheCheckerSaidItDoesTest {
                 let twice (n) = doubled(n)
                 """);
 
-        assertThat(answerOf(module, "counting.thrice", "[5]")).isEqualTo("{\"value\":15}");
-        assertThat(answerOf(module, "counting.twice", "[5]")).isEqualTo("{\"value\":10}");
+        assertThat(module.answerOf("counting.thrice", "[5]")).isEqualTo("{\"value\":15}");
+        assertThat(module.answerOf("counting.twice", "[5]")).isEqualTo("{\"value\":10}");
     }
 
     @Test
@@ -60,7 +59,7 @@ class ACallReachesWhatTheCheckerSaidItDoesTest {
                 let remaining (a, b) = without(a, b)
                 """);
 
-        assertThat(answerOf(module, "counting.remaining", "[10, 3]")).isEqualTo("{\"value\":7}");
+        assertThat(module.answerOf("counting.remaining", "[10, 3]")).isEqualTo("{\"value\":7}");
     }
 
     @Test
@@ -77,7 +76,7 @@ class ACallReachesWhatTheCheckerSaidItDoesTest {
                 let doubled (n) = n + n
                 """);
 
-        assertThat(answerOf(module, "counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
+        assertThat(module.answerOf("counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
     }
 
     @Test
@@ -98,7 +97,7 @@ class ACallReachesWhatTheCheckerSaidItDoesTest {
                 let quadrupled (n) = doubled(doubled(n))
                 """);
 
-        assertThat(answerOf(module, "counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
+        assertThat(module.answerOf("counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
     }
 
     @Test
@@ -117,7 +116,7 @@ class ACallReachesWhatTheCheckerSaidItDoesTest {
                 let twice (p) = flipped(flipped(p))
                 """);
 
-        assertThat(answerOf(module, "drawing.twice", "[{\"x\": 1, \"y\": 2}]"))
+        assertThat(module.answerOf("drawing.twice", "[{\"x\": 1, \"y\": 2}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2}}");
     }
 
@@ -133,17 +132,10 @@ class ACallReachesWhatTheCheckerSaidItDoesTest {
                 let quadrupled (n) = doubled(doubled(n))
                 """);
 
-        assertThat(answerOf(module, "counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
+        assertThat(module.answerOf("counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }
