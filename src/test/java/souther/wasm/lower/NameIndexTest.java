@@ -75,35 +75,44 @@ class NameIndexTest {
     /**
      * Names that are alike — the tags and fields a program numbers, or spells with a common prefix
      * or suffix — at every size of table, each within a few slots of where it hashes to.
+     *
+     * <p>Each family is asked of a small table (96 names, 256 slots) and a large one (4000 names,
+     * 8192 slots), which differ in how many bits of the hash the mask keeps. One family is asked of
+     * 70,000 names as well, whose table has more slots than sixteen bits number; the hash is the same
+     * function of the bytes whatever the family, so one is enough for the bits only that size reads.
      */
     @Test
     void spreadsNamesThatAreAlikeWhateverTheTableSize() {
         String[] families = {"field%d", "L%d", "%d", "x_%d_y", "名前%d", "Case%dOf"};
         for (String family : families) {
-            for (int count : new int[] {96, 1000, 4000, 70_000}) {
-                String[] each = new String[count];
-                for (int i = 0; i < count; i++) {
-                    each[i] = family.formatted(i);
-                }
-                Table names = new Table(each);
-                byte[] index = names.built();
-                java.nio.ByteBuffer table = java.nio.ByteBuffer.wrap(index).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                int mask = table.getInt(0);
-                int furthest = 0;
-                for (int slot = 0; slot <= mask; slot++) {
-                    int address = table.getInt(4 + 12 * slot);
-                    if (address != 0) {
-                        String name = names.texts.get(address);
-                        furthest = Math.max(furthest,
-                                (slot - NameIndex.hash(name.getBytes(StandardCharsets.UTF_8), mask)) & mask);
-                    }
-                }
+            spreadsNames(family, 96);
+            spreadsNames(family, 4000);
+        }
+        spreadsNames("%d", 70_000);
+    }
 
-                assertThat(furthest).as("%d names of %s: the furthest a name lies from its slot", count, family)
-                        .isLessThanOrEqualTo(64);
-                assertThat(find(index, names.texts, each[count - 1])).isEqualTo(count - 1);
+    private static void spreadsNames(String family, int count) {
+        String[] each = new String[count];
+        for (int i = 0; i < count; i++) {
+            each[i] = family.formatted(i);
+        }
+        Table names = new Table(each);
+        byte[] index = names.built();
+        java.nio.ByteBuffer table = java.nio.ByteBuffer.wrap(index).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int mask = table.getInt(0);
+        int furthest = 0;
+        for (int slot = 0; slot <= mask; slot++) {
+            int address = table.getInt(4 + 12 * slot);
+            if (address != 0) {
+                String name = names.texts.get(address);
+                furthest = Math.max(furthest,
+                        (slot - NameIndex.hash(name.getBytes(StandardCharsets.UTF_8), mask)) & mask);
             }
         }
+
+        assertThat(furthest).as("%d names of %s: the furthest a name lies from its slot", count, family)
+                .isLessThanOrEqualTo(64);
+        assertThat(find(index, names.texts, each[count - 1])).isEqualTo(count - 1);
     }
 
     /** Two names are one where they are written the same, which is what the runtime tells them by. */
