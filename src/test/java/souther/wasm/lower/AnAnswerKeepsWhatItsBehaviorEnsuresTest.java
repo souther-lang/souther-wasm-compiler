@@ -2,32 +2,48 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.dylibso.chicory.wasm.Parser;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import souther.compiler.abort.AbortKind;
+import souther.wasm.BehaviorCases;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
 import souther.wasm.abi.FailureCause;
 import souther.wasm.abi.FailureRecord;
 import souther.wasm.abi.WasmFault;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
- * What a behavior declares of its answer with {@code ensures} is held of every answer it gives,
- * whichever way the answer comes about and whichever way it is asked for.
+ * What this backend writes to hold a behavior's answer to what it ensures, past what every
+ * backend is held to ({@code EveryBackendHoldsWhatABehaviorEnsuresTest}).
  *
- * <p>An answer that keeps it is answered; one that does not ends the call as
- * {@link AbortKind#ENSURES_NOT_HELD}. Each ending here stands beside a run of the same module
- * that answers, so what ends it is the answer and not the module.
+ * <p>Which answer ends a call and which is answered is the language's, and is stated once in the
+ * conformance fixture, made through every way a call crosses into a module. What is here is this
+ * backend's own: a call straight to the export of a behavior a host implements, which only a
+ * module that exports one has; which leaf an answer is told however this compile tells it, and past
+ * the rules one word says of; what a host's answer is held to first; and what the surface says of
+ * each behavior's rules.
  *
- * <p>The answers that break a rule come from a host. A body Souther can see breaking its own rule
- * may be refused before it runs, and a host's answer is the one nothing before the run can know.
+ * <p>An answer that keeps every rule is held once for each call by construction: the entry
+ * {@code reached} holds for the behavior is the one function that holds it, and it calls what comes
+ * to the answer once. What is asked here of that is that the host is.
  */
 class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
+
+    /** A call straight to a host's behavior, through every way a call crosses in. */
+    @TestFactory
+    Stream<DynamicNode> holdsAHostsAnswerWhereItsOwnExportIsCalled() {
+        return BehaviorCases.in(Path.of("src/test/resources/souther/wasm/lower/ensures"));
+    }
 
     private static final String INJECTED = """
             module ensured
@@ -41,21 +57,7 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
             """;
 
     @Test
-    void holdsWhatAHostAnswersWhereTheBehaviorIsCalledFromOutside() {
-        assertThat(answering(INJECTED, arguments -> "4").answerOf("ensured.next", "[3]"))
-                .isEqualTo("{\"value\":4}");
-        assertEndedUnheld(answering(INJECTED, arguments -> "3"), "ensured.next", "[3]");
-    }
-
-    @Test
-    void holdsWhatAHostAnswersWhereABodyCallsTheBehavior() {
-        assertThat(answering(INJECTED, arguments -> "4").answerOf("ensured.asked", "[3]"))
-                .isEqualTo("{\"value\":4}");
-        assertEndedUnheld(answering(INJECTED, arguments -> "2"), "ensured.asked", "[3]");
-    }
-
-    @Test
-    void holdsAHostsAnswerOnceForEachTimeItIsAskedFor() {
+    void callsTheHostOnceEachTimeTheBehaviorIsCalled() {
         List<String> asked = new ArrayList<>();
         Running host = answering(INJECTED, arguments -> {
             asked.add(arguments);
@@ -66,101 +68,13 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
         assertThat(asked).containsExactly("[3]");
     }
 
+    /** An answer outside its type is the host breaking what it owes, and no rule is asked of it. */
     @Test
     void holdsTheTypeOfAHostsAnswerBeforeWhatItEnsures() {
         Running host = answering(INJECTED, arguments -> "\"three\"");
 
         assertThat(host.endingOf("ensured.next", "[3]", FailureRecord::cause))
                 .contains(new FailureCause.Wasm(WasmFault.INVALID_HOST_ANSWER));
-    }
-
-    @Test
-    void answersTheNextCallAfterOneThatEnded() {
-        String[] answer = {"1"};
-        Running host = answering(INJECTED, arguments -> answer[0]);
-
-        assertEndedUnheld(host, "ensured.next", "[3]");
-        answer[0] = "5";
-
-        assertThat(host.answerOf("ensured.next", "[3]")).isEqualTo("{\"value\":5}");
-    }
-
-    private static final String BODY = """
-            module bodied
-
-            behavior source : (n: Int) -> Int
-
-            behavior raised : (n: Int) -> Int depends on source
-                ensures larger = value > n
-
-            let raised (n, source) = source(n)
-
-            behavior twice : (n: Int) -> Int depends on raised
-
-            let twice (n, raised) = raised(n) + raised(n)
-            """;
-
-    @Test
-    void holdsWhatABodyAnswersWhereTheBehaviorIsCalledFromOutside() {
-        assertThat(answering(BODY, arguments -> "4").answerOf("bodied.raised", "[3]"))
-                .isEqualTo("{\"value\":4}");
-        assertEndedUnheld(answering(BODY, arguments -> "3"), "bodied.raised", "[3]");
-    }
-
-    @Test
-    void holdsWhatABodyAnswersWhereAnotherBodyCallsIt() {
-        assertThat(answering(BODY, arguments -> "4").answerOf("bodied.twice", "[3]"))
-                .isEqualTo("{\"value\":8}");
-        assertEndedUnheld(answering(BODY, arguments -> "3"), "bodied.twice", "[3]");
-    }
-
-    private static final String STAGED = """
-            module staged
-
-            data Order   = { total: Int }
-            data Priced  = { total: Int }
-            data Refused = { total: Int }
-            data Shipped = { total: Int }
-
-            behavior priceIt : (o: Order) -> Priced | Refused
-                ensures Priced -> value.total > o.total
-                ensures Refused -> value.total == o.total
-
-            behavior shipIt : (p: Priced) -> Shipped constructs Shipped
-
-            let shipIt (p) = Shipped { total = p.total + 1 }
-
-            behavior process = priceIt >-> shipIt
-            """;
-
-    @Test
-    void holdsAStageAHostImplementsBeforeTheNextStageIsOfferedIt() {
-        assertThat(answering(STAGED, arguments -> "{\"type\":\"Priced\",\"total\":20}")
-                .answerOf("staged.process", "[{\"total\":10}]"))
-                .isEqualTo("{\"value\":{\"type\":\"Shipped\",\"total\":21}}");
-        assertEndedUnheld(answering(STAGED, arguments -> "{\"type\":\"Priced\",\"total\":5}"),
-                "staged.process", "[{\"total\":10}]");
-    }
-
-    @Test
-    void holdsAStageWhoseAnswerLeavesTheMainLine() {
-        assertThat(answering(STAGED, arguments -> "{\"type\":\"Refused\",\"total\":10}")
-                .answerOf("staged.process", "[{\"total\":10}]"))
-                .isEqualTo("{\"value\":{\"type\":\"Refused\",\"total\":10}}");
-        assertEndedUnheld(
-                answering(STAGED, arguments -> "{\"type\":\"Refused\",\"total\":11}"),
-                "staged.process", "[{\"total\":10}]");
-    }
-
-    @Test
-    void holdsARuleOnlyOfAnAnswerThatIsItsCase() {
-        // A Priced total of 11 breaks the Refused rule, and a Refused total of 20 the Priced one:
-        // each is answered, being held only to the rule of its own case.
-        assertThat(answering(STAGED, arguments -> "{\"type\":\"Priced\",\"total\":11}")
-                .answerOf("staged.priceIt", "[{\"total\":10}]"))
-                .isEqualTo("{\"value\":{\"type\":\"Priced\",\"total\":11}}");
-        assertEndedUnheld(answering(STAGED, arguments -> "{\"type\":\"Refused\",\"total\":20}"),
-                "staged.priceIt", "[{\"total\":10}]");
     }
 
     private static final String OVERLAPPING = """
@@ -179,7 +93,7 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
 
     @ParameterizedTest
     @EnumSource(LeafTelling.class)
-    void holdsEveryRuleAnAnswerIsTheCaseOfAndNotTheFirst(LeafTelling telling) {
+    void holdsEveryRuleAnAnswerIsTheCaseOfHoweverItsLeafIsTold(LeafTelling telling) {
         Function<String, Running> answering =
                 answer -> answering(OVERLAPPING, telling, arguments -> answer);
 
@@ -198,42 +112,6 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
                 .isEqualTo("{\"value\":{\"type\":\"Gone\",\"id\":5}}");
         assertEndedUnheld(answering.apply("{\"type\":\"Found\",\"id\":4}"),
                 "overlapping.find", "[3]");
-    }
-
-    private static final String SEVERAL = """
-            module several
-
-            behavior measured : (n: Int) -> Int
-                ensures larger = value > n
-                ensures near = value < n + 10
-            """;
-
-    @Test
-    void holdsTheRulesAfterTheFirst() {
-        assertThat(answering(SEVERAL, arguments -> "5").answerOf("several.measured", "[3]"))
-                .isEqualTo("{\"value\":5}");
-        assertEndedUnheld(answering(SEVERAL, arguments -> "20"), "several.measured", "[3]");
-    }
-
-    /**
-     * A typed compile writes the same entry: the function a typed crossing lifts calls what
-     * `reached` holds, and the typed call out is what that entry calls. What is run above is the
-     * JSON one; this holds that the typed one is written and is a module.
-     */
-    @Test
-    void writesTheSameEntryWhereTheModuleCrossesTyped() {
-        for (String source : List.of(INJECTED, BODY, STAGED, OVERLAPPING, SEVERAL)) {
-            byte[] core = Compiled.typedCore(Compiled.program(List.of(source)));
-
-            assertThat(Parser.parse(core).exportSection().exportCount())
-                    .describedAs(source.lines().findFirst().orElseThrow()).isPositive();
-        }
-    }
-
-    private static void assertEndedUnheld(Running host, String export, String arguments) {
-        assertThat(host.endingOf(export, arguments, FailureRecord::cause))
-                .describedAs(export + " " + arguments)
-                .contains(new FailureCause.Language(AbortKind.ENSURES_NOT_HELD));
     }
 
     /**
@@ -264,6 +142,60 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
         assertThat(answering.apply("{\"type\":\"Found\",\"id\":4}")
                 .answerOf("overlapping.find", "[3]"))
                 .isEqualTo("{\"value\":{\"type\":\"Found\",\"id\":4}}");
+    }
+
+    /**
+     * What the surface says of each behavior's rules: where the module holds them, which Souther
+     * decides, and each rule's name and case, in the order the declaration has them; and nothing
+     * of a behavior that declares none.
+     */
+    @Test
+    void saysWhereEachBehaviorsRulesAreHeldAndOfWhichCase() {
+        JsonNode surface = new ObjectMapper().readTree(Running.customSection(
+                Compiled.module(Compiled.program(List.of(OVERLAPPING, INJECTED, """
+                        module bodied
+
+                        behavior source : (n: Int) -> Int
+
+                        behavior raised : (n: Int) -> Int depends on source
+                            ensures larger = value > n
+
+                        let raised (n, source) = source(n)
+                        """))), "souther:surface"));
+
+        assertThat(ensuresOf(surface, "overlapping", "find")).isEqualTo(new ObjectMapper().readTree("""
+                {"held":"crossing","rules":[
+                  {"name":null,"case":{"is":"declared","module":"overlapping","name":"Found"}},
+                  {"name":null,"case":{"is":"declared","module":"overlapping","name":"Errors"}},
+                  {"name":null,"case":{"is":"declared","module":"overlapping","name":"NotFound"}}]}
+                """));
+        assertThat(ensuresOf(surface, "ensured", "next")).isEqualTo(new ObjectMapper().readTree("""
+                {"held":"crossing","rules":[{"name":"larger","case":null}]}
+                """));
+        assertThat(ensuresOf(surface, "bodied", "raised")).isEqualTo(new ObjectMapper().readTree("""
+                {"held":"callee","rules":[{"name":"larger","case":null}]}
+                """));
+        assertThat(ensuresOf(surface, "ensured", "asked")).isNull();
+        assertThat(ensuresOf(surface, "bodied", "source")).isNull();
+    }
+
+    private static JsonNode ensuresOf(JsonNode surface, String module, String behavior) {
+        for (JsonNode declared : surface.get("modules")) {
+            if (declared.get("name").asString().equals(module)) {
+                for (JsonNode each : declared.get("behaviors")) {
+                    if (each.get("name").asString().equals(behavior)) {
+                        return each.get("ensures");
+                    }
+                }
+            }
+        }
+        throw new AssertionError(module + "." + behavior + " is not on the surface");
+    }
+
+    private static void assertEndedUnheld(Running host, String export, String arguments) {
+        assertThat(host.endingOf(export, arguments, FailureRecord::cause))
+                .describedAs(export + " " + arguments)
+                .contains(new FailureCause.Language(AbortKind.ENSURES_NOT_HELD));
     }
 
     /** A module with something outside standing behind the behaviors the model did not write. */
