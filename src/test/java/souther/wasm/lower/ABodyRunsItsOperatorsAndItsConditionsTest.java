@@ -22,23 +22,88 @@ import souther.wasm.abi.RuntimeAbi;
  */
 class ABodyRunsItsOperatorsAndItsConditionsTest {
 
+    /**
+     * Every body the tests below ask of, as one program: each test asks only its own behaviors, and
+     * what it asks is the same whatever else the program holds, so the program is checked and
+     * compiled once rather than once for each test.
+     */
+    private static final List<String> PROGRAM = List.of("""
+            module counting
+
+            behavior sum : (a: Int, b: Int) -> Int
+
+            let sum (a, b) = a + b
+
+            behavior product : (a: Int, b: Int) -> Int
+
+            let product (a, b) = a * b
+
+            behavior difference : (a: Int, b: Int) -> Int
+
+            let difference (a, b) = a - b
+
+            behavior negated : (a: Int) -> Int
+
+            let negated (a) = -a
+
+            behavior remainder : (a: Int, b: Int) -> Int
+
+            let remainder (a, b) = match Int.truncatingRemainder(a, b) with
+                | Int as r -> r
+                | DivisionByZero -> 0
+
+            behavior halved : (a: Int, b: Int) -> Decimal
+
+            let halved (a, b) = Rational.toDecimal(1, HALF_EVEN, a / b)
+            """, """
+            module comparing
+
+            behavior same : (a: Int, b: Int) -> Bool
+
+            let same (a, b) = a == b
+
+            behavior under : (a: Int, b: Int) -> Bool
+
+            let under (a, b) = a < b
+
+            behavior atLeast : (a: Int, b: Int) -> Bool
+
+            let atLeast (a, b) = a >= b
+            """, """
+            module wording
+
+            behavior same : (a: String, b: String) -> Bool
+
+            let same (a, b) = a == b
+
+            behavior before : (a: String, b: String) -> Bool
+
+            let before (a, b) = a < b
+
+            behavior joined : (a: String, b: String) -> String
+
+            let joined (a, b) = a ++ b
+            """, """
+            module choosing
+
+            behavior larger : (a: Int, b: Int) -> Int
+
+            let larger (a, b) = if a > b then a else b
+            """, """
+            module guarding
+
+            behavior safe : (a: Int, b: Int) -> Bool
+
+            let safe (a, b) = b == 0 || Int.floorMod(a, b) > 1
+
+            behavior both : (a: Int, b: Int) -> Bool
+
+            let both (a, b) = b /= 0 && Int.floorMod(a, b) > 1
+            """);
+
     @Test
     void answersWhatTheArithmeticComesTo() {
-        Running module = compiled("""
-                module counting
-
-                behavior sum : (a: Int, b: Int) -> Int
-
-                let sum (a, b) = a + b
-
-                behavior product : (a: Int, b: Int) -> Int
-
-                let product (a, b) = a * b
-
-                behavior difference : (a: Int, b: Int) -> Int
-
-                let difference (a, b) = a - b
-                """);
+        Running module = compiled();
 
         assertThat(answerOf(module, "counting.sum", "[2, 3]")).isEqualTo("{\"value\":5}");
         assertThat(answerOf(module, "counting.difference", "[2, 3]")).isEqualTo("{\"value\":-1}");
@@ -47,13 +112,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     @Test
     void endsTheCallWhereTheAnswerIsNotANumberAnIntHolds() {
-        Running module = compiled("""
-                module counting
-
-                behavior sum : (a: Int, b: Int) -> Int
-
-                let sum (a, b) = a + b
-                """);
+        Running module = compiled();
 
         assertThat(abortOf(module, "counting.sum", "[9223372036854775807, 1]"))
                 .contains(new FailureCause.Language(AbortKind.REQUIRED_FORM_HAS_NO_PLACE));
@@ -68,13 +127,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
      */
     @Test
     void negatesTheOneIntWhoseOppositeIsItself() {
-        Running module = compiled("""
-                module counting
-
-                behavior negated : (a: Int) -> Int
-
-                let negated (a) = -a
-                """);
+        Running module = compiled();
 
         // answerOf itself is the regression: it would throw ChicoryException, uncaught, where
         // this still trapped.
@@ -95,15 +148,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
      */
     @Test
     void aTruncatingRemainderNeverOverflowsEvenWhereItsQuotientWould() {
-        Running module = compiled("""
-                module counting
-
-                behavior remainder : (a: Int, b: Int) -> Int
-
-                let remainder (a, b) = match Int.truncatingRemainder(a, b) with
-                    | Int as r -> r
-                    | DivisionByZero -> 0
-                """);
+        Running module = compiled();
 
         // answerOf itself is the regression: it would throw ChicoryException, uncaught, where this
         // still trapped.
@@ -118,13 +163,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
      */
     @Test
     void dividesTwoIntsIntoTheirExactQuotient() {
-        Running module = compiled("""
-                module counting
-
-                behavior halved : (a: Int, b: Int) -> Decimal
-
-                let halved (a, b) = Rational.toDecimal(1, HALF_EVEN, a / b)
-                """);
+        Running module = compiled();
 
         assertThat(answerOf(module, "counting.halved", "[7, 2]")).isEqualTo("{\"value\":3.5}");
         assertThat(answerOf(module, "counting.halved", "[-7, 2]")).isEqualTo("{\"value\":-3.5}");
@@ -134,21 +173,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     @Test
     void answersWhetherOneValueStandsAsAskedToAnother() {
-        Running module = compiled("""
-                module comparing
-
-                behavior same : (a: Int, b: Int) -> Bool
-
-                let same (a, b) = a == b
-
-                behavior under : (a: Int, b: Int) -> Bool
-
-                let under (a, b) = a < b
-
-                behavior atLeast : (a: Int, b: Int) -> Bool
-
-                let atLeast (a, b) = a >= b
-                """);
+        Running module = compiled();
 
         assertThat(answerOf(module, "comparing.same", "[2, 2]")).isEqualTo("{\"value\":true}");
         assertThat(answerOf(module, "comparing.same", "[2, 3]")).isEqualTo("{\"value\":false}");
@@ -160,17 +185,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     @Test
     void comparesTwoStringsWhereTwoStringsAreCompared() {
-        Running module = compiled("""
-                module wording
-
-                behavior same : (a: String, b: String) -> Bool
-
-                let same (a, b) = a == b
-
-                behavior before : (a: String, b: String) -> Bool
-
-                let before (a, b) = a < b
-                """);
+        Running module = compiled();
 
         assertThat(answerOf(module, "wording.same", "[\"a\", \"a\"]")).isEqualTo("{\"value\":true}");
         assertThat(answerOf(module, "wording.before", "[\"a\", \"b\"]")).isEqualTo("{\"value\":true}");
@@ -179,13 +194,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     @Test
     void joinsTwoStrings() {
-        Running module = compiled("""
-                module wording
-
-                behavior joined : (a: String, b: String) -> String
-
-                let joined (a, b) = a ++ b
-                """);
+        Running module = compiled();
 
         assertThat(answerOf(module, "wording.joined", "[\"ご\", \"きげん\"]"))
                 .isEqualTo("{\"value\":\"ごきげん\"}");
@@ -193,13 +202,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     @Test
     void takesTheWayTheConditionWent() {
-        Running module = compiled("""
-                module choosing
-
-                behavior larger : (a: Int, b: Int) -> Int
-
-                let larger (a, b) = if a > b then a else b
-                """);
+        Running module = compiled();
 
         assertThat(answerOf(module, "choosing.larger", "[2, 3]")).isEqualTo("{\"value\":3}");
         assertThat(answerOf(module, "choosing.larger", "[5, 3]")).isEqualTo("{\"value\":5}");
@@ -207,17 +210,7 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
 
     @Test
     void leavesTheSecondOperandOfAConditionUnrunWhereTheFirstSettlesIt() {
-        Running module = compiled("""
-                module guarding
-
-                behavior safe : (a: Int, b: Int) -> Bool
-
-                let safe (a, b) = b == 0 || Int.floorMod(a, b) > 1
-
-                behavior both : (a: Int, b: Int) -> Bool
-
-                let both (a, b) = b /= 0 && Int.floorMod(a, b) > 1
-                """);
+        Running module = compiled();
 
         // The floor modulo would end the call if it ran, and the first operand says it does not.
         assertThat(answerOf(module, "guarding.safe", "[1, 0]")).isEqualTo("{\"value\":true}");
@@ -239,8 +232,8 @@ class ABodyRunsItsOperatorsAndItsConditionsTest {
         }
     }
 
-    private static Running compiled(String... sources) {
-        return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
+    private static Running compiled() {
+        return Running.linked(Compiled.module(Compiled.program(PROGRAM)));
     }
 
     private static String answerOf(Running module, String export, String arguments) {
