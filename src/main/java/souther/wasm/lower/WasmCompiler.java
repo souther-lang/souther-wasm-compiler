@@ -1268,30 +1268,18 @@ public final class WasmCompiler {
             out.call(held.implementation()).localSet(answer);
 
             int notHeld = WasmAbortMapping.representationOf(onlyKindOf(behavior.ensures()));
-            int made = contract.rules().stream()
-                    .map(Contract.Rule::guard)
-                    .anyMatch(guard -> guard instanceof Contract.Guard.Case selected
-                            && selected.selected().refinement() instanceof Refinement.Direct
-                            && asksWhatItWasMadeAs(selected.selected().atoms()))
-                    ? madeAs(out, answer) : -1;
-            for (Contract.Rule rule : contract.rules()) {
-                Refinement refinement = null;
-                if (rule.guard() instanceof Contract.Guard.Case selected) {
-                    refinement = selected.selected().refinement();
-                    applies(out, selected.selected(), answer, made);
-                    out.ifNotZero();
+            List<Contract.Rule> rules = contract.rules();
+            int[] applying = applying(out, answer, rules);
+            for (int i = 0; i < rules.size(); i++) {
+                Contract.Rule rule = rules.get(i);
+                boolean guarded = rule.guard() instanceof Contract.Guard.Case;
+                if (guarded) {
+                    out.localGet(applying[i / RULES_A_WORD]).constant(1 << (i % RULES_A_WORD))
+                            .and().ifNotZero();
                 }
-                if (!(refinement instanceof Refinement.OptionAbsent)) {
-                    // What the case holds is what `value` is read as, and where it holds nothing
-                    // the rule refers to the answer only through its guard.
-                    int value = scratch();
-                    out.localGet(answer);
-                    if (refinement instanceof Refinement.OptionPresent) {
-                        out.call(calls.of(RuntimeAbi.HELD));
-                    }
-                    out.localSet(value);
-                    locals.put(rule.value(), value);
-                }
+                // What the case holds is the answer itself, every case a rule is guarded by being
+                // a leaf or a sum of them (`casesOf`), so `value` is read where the answer is.
+                locals.put(rule.value(), answer);
                 truth(out, rule.condition());
                 out.ifZero()
                         .constant(notHeld)
@@ -1301,29 +1289,96 @@ public final class WasmCompiler {
                         .call(calls.of(RuntimeAbi.ABORT))
                         .unreachable()
                         .end();
-                if (refinement != null) {
+                if (guarded) {
                     out.end();
                 }
             }
             return out.localGet(answer).body();
         }
 
-        /** Leaves on the stack whether an answer is the case a rule is guarded by. */
-        private void applies(BodyWriter out, ResolvedCase selected, int answer, int made) {
-            switch (selected.refinement()) {
-                case Refinement.OptionPresent _ ->
-                        out.localGet(answer).call(calls.of(RuntimeAbi.IS_SOME));
-                case Refinement.OptionAbsent _ ->
-                        out.localGet(answer).call(calls.of(RuntimeAbi.IS_SOME)).constant(0)
-                                .compares(BodyWriter.Comparison.EQUAL);
-                case Refinement.Direct _ -> {
-                    if (selected.atoms().isEmpty()) {
-                        throw new NotLowered(writing
-                                + " declares a rule of a case this backend can tell no value by");
+        /** How many rules one word of {@link #applying} says of: a bit each, and the sign bit left
+         *  clear, which is what a lookup of a leaf the table does not hold answers. */
+        private static final int RULES_A_WORD = 31;
+
+        /**
+         * Puts in locals which of the rules are of the case the answer is: bit {@code i} of word
+         * {@code w} for rule {@code 31w + i}, set where the rule is guarded by a case the answer is
+         * a leaf of.
+         *
+         * <p>Which leaf the answer is, is asked once for every rule and not once for each. The
+         * rules of one answer are all asked about the same value, and the leaf it is says which of
+         * them apply; asked again for each rule, a declaration of a few rules over a sum of many
+         * leaves cost a lookup or a run of comparisons a rule. So this is a match's question
+         * ({@link #armsOf}) with every arm the leaf is in answered rather than the first, told the
+         * same way: a comparison with each leaf where those are few, one lookup in a table of them
+         * where they are not.
+         */
+        private int[] applying(BodyWriter out, int answer, List<Contract.Rule> rules) {
+            // Each word's rules, by the leaves their cases cover.
+            List<Map<TypeSymbol, Integer>> rulesOf = new ArrayList<>();
+            for (int i = 0; i < rules.size(); i++) {
+                if (i % RULES_A_WORD == 0) {
+                    rulesOf.add(new LinkedHashMap<>());
+                }
+                if (rules.get(i).guard() instanceof Contract.Guard.Case selected) {
+                    int bit = 1 << (i % RULES_A_WORD);
+                    for (TypeSymbol leaf : casesOf(selected.selected())) {
+                        rulesOf.getLast().merge(leaf, bit, (one, other) -> one | other);
                     }
-                    isOneOf(out, answer, made, selected.atoms());
                 }
             }
+            int[] words = new int[rulesOf.size()];
+            int made = -1;
+            for (int w = 0; w < words.length; w++) {
+                int word = scratch();
+                words[w] = word;
+                Map<TypeSymbol, Integer> covering = rulesOf.get(w);
+                List<TypeSymbol> leaves = List.copyOf(covering.keySet());
+                if (leaves.isEmpty()) {
+                    continue;
+                }
+                if (comparing(leaves.size(), 1, false)) {
+                    if (made < 0 && asksWhatItWasMadeAs(leaves)) {
+                        made = madeAs(out, answer);
+                    }
+                    // The answer is one leaf, so the comparisons stop at the one it is.
+                    out.block();
+                    int told = out.depth();
+                    for (TypeSymbol leaf : leaves) {
+                        isLeaf(out, answer, made, leaf);
+                        out.ifNotZero().constant(covering.get(leaf)).localSet(word)
+                                .leave(out.depth() - told).end();
+                    }
+                    out.end();
+                } else {
+                    Map<Integer, Integer> table = new LinkedHashMap<>();
+                    covering.forEach((leaf, bits) -> table.put(leafDescriptor(leaf), bits));
+                    // A leaf no rule here is of is looked up as minus one, every bit set, so what
+                    // is not a word of bits is none of them.
+                    out.constant(0)
+                            .localGet(answer).constant(shapes.indexing(table))
+                            .call(calls.of(RuntimeAbi.CLASSIFY)).localSet(word)
+                            .localGet(word)
+                            .localGet(word).constant(0).compares(BodyWriter.Comparison.LESS)
+                            .select().localSet(word);
+                }
+            }
+            return words;
+        }
+
+        /**
+         * The leaves a rule's case covers, as the checker settled them.
+         *
+         * <p>A case of a behavior's answer, and so a leaf or a sum of them: an answer is not
+         * written as an option (E1402), so a case that reads the answer as what an option holds is
+         * none a rule is guarded by, and is refused rather than told by a test nothing reaches.
+         */
+        private List<TypeSymbol> casesOf(ResolvedCase selected) {
+            if (!(selected.refinement() instanceof Refinement.Direct) || selected.atoms().isEmpty()) {
+                throw new NotLowered(writing + " declares a rule of " + selected
+                        + ", which this backend tells no answer by");
+            }
+            return selected.atoms();
         }
 
         /** Leaves on the stack whether the running value is one of the cases a stage accepts. */
@@ -2711,19 +2766,26 @@ public final class WasmCompiler {
                 return;
             }
             for (int i = 0; i < leaves.size(); i++) {
-                TypeSymbol leaf = leaves.get(i);
-                if (leaf instanceof TypeSymbol.Primitive scalar) {
-                    // A scalar holds no descriptor: it is what its tag says.
-                    out.localGet(cell).load(0).constant(tagOf(scalar))
-                            .compares(BodyWriter.Comparison.EQUAL);
-                } else {
-                    out.localGet(made).constant(leafDescriptor(leaf))
-                            .compares(BodyWriter.Comparison.EQUAL);
-                }
+                isLeaf(out, cell, made, leaves.get(i));
                 if (i > 0) {
                     // Either of them: a case answers for each of the leaves it covers.
                     out.or();
                 }
+            }
+        }
+
+        /**
+         * Leaves on the stack whether a value is one leaf, by comparing: a scalar by its tag, a
+         * declared leaf by what {@link #madeAs} put in {@code made}.
+         */
+        private void isLeaf(BodyWriter out, int cell, int made, TypeSymbol leaf) {
+            if (leaf instanceof TypeSymbol.Primitive scalar) {
+                // A scalar holds no descriptor: it is what its tag says.
+                out.localGet(cell).load(0).constant(tagOf(scalar))
+                        .compares(BodyWriter.Comparison.EQUAL);
+            } else {
+                out.localGet(made).constant(leafDescriptor(leaf))
+                        .compares(BodyWriter.Comparison.EQUAL);
             }
         }
 
