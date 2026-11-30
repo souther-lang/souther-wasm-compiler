@@ -2,6 +2,8 @@ package souther.wasm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.dylibso.chicory.runtime.Memory;
+import com.dylibso.chicory.wasm.ChicoryException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +17,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.DynamicTest;
+import souther.compiler.program.CheckedData;
+import souther.compiler.program.CheckedModule;
 import souther.compiler.program.CheckedProgram;
 import souther.wasm.abi.FailureCause;
 import souther.wasm.abi.FailureRecord;
@@ -40,6 +44,12 @@ import tools.jackson.databind.json.JsonMapper;
  * the ways in are listed here once ({@link Crossing}), so every case is made through every way in
  * and a way in added is one every case is made through: none is a pair someone remembered to
  * write.
+ *
+ * <p>Every way in is held to the same thing. A call comes to an {@link Outcome}, which is either
+ * the value it answered, read back as the document a case states it as, or what it ended with, and
+ * nothing in between; a way in says which, and the case is held to it whichever way it came. What
+ * a call took of the arena is handed back by this and not by each way in, and is asked to be all of
+ * it, so a case after one that ended is a call made as the first one was.
  *
  * <p>The cases of a fixture are made in order on one instance for each way in, so a case after
  * one that ended is also a call answered after a call ended.
@@ -80,28 +90,37 @@ public final class BehaviorCases {
 
     /** One case made through one way in, held to what it states. */
     private static void held(Calling calling, JsonNode each) {
+        Running running = calling.running();
         calling.answering(each.get("host"));
         String export = each.get("call").asString();
         JsonNode expected = each.get("expect");
-        int snapshot = calling.running().call(RuntimeAbi.FAILURE_GENERATION);
-        Outcome outcome = calling.call(export, each.get("arguments"));
-        if (!expected.has("abort")) {
-            assertThat(outcome.ended()).describedAs("%s ended rather than answered", export)
-                    .isNull();
-            if (outcome.answer() != null) {
-                assertThat(outcome.answer()).isEqualTo(expected);
-            }
-            return;
+        int snapshot = running.call(RuntimeAbi.FAILURE_GENERATION);
+        int mark = running.call(RuntimeAbi.ALLOC_MARK);
+        Outcome outcome;
+        try {
+            outcome = calling.call(export, each.get("arguments"));
+        } finally {
+            running.call(RuntimeAbi.ALLOC_RESET, mark);
         }
-        assertThat(outcome.ended()).describedAs("%s answered %s", export, outcome.answer())
-                .isNotNull();
-        FailureRecord record = calling.running().failureRecord();
-        assertThat(record.describesTrapAfter(snapshot)).describedAs("a record of this call")
-                .isTrue();
-        assertThat(nameOf(record)).isEqualTo(expected.get("abort").asString());
-        // What a host is handed where the call ended is the record, whichever way it came in.
-        assertThat(outcome.ended()).isEqualTo(new CanonicalValues.Ended(record.reason(),
-                record.descriptor(), record.aux0(), record.aux1()));
+        assertThat(running.call(RuntimeAbi.ALLOC_MARK)).describedAs("the arena handed back")
+                .isEqualTo(mark);
+        switch (outcome) {
+            case Outcome.Answered answered -> assertThat(answered.document())
+                    .describedAs("%s answered", export).isEqualTo(expected);
+            case Outcome.Ended ended -> {
+                assertThat(expected.has("abort"))
+                        .describedAs("%s ended with %s, where %s was expected", export, ended,
+                                expected)
+                        .isTrue();
+                FailureRecord record = running.failureRecord();
+                assertThat(record.describesTrapAfter(snapshot)).describedAs("a record of this call")
+                        .isTrue();
+                assertThat(nameOf(record)).isEqualTo(expected.get("abort").asString());
+                // What a host is handed where the call ended is the record, whichever way it came.
+                assertThat(ended.record()).isEqualTo(new CanonicalValues.Ended(record.reason(),
+                        record.descriptor(), record.aux0(), record.aux1()));
+            }
+        }
     }
 
     private static String nameOf(FailureRecord record) {
@@ -113,11 +132,16 @@ public final class BehaviorCases {
                 .orElse("reason " + record.reason());
     }
 
-    /**
-     * What a call came to: the document it answered, where the way in answers one, and what it
-     * ended with, where it ended.
-     */
-    private record Outcome(JsonNode answer, CanonicalValues.Ended ended) {
+    /** What a call came to: the value it answered, or what it ended with. */
+    private sealed interface Outcome {
+
+        /** The document a JSON export answers, {@code {"value": ...}} or the issues. */
+        record Answered(JsonNode document) implements Outcome {
+        }
+
+        /** The record of a call that ended, as the way in hands it to a host. */
+        record Ended(CanonicalValues.Ended record) implements Outcome {
+        }
     }
 
     /** A module written for one way in, with a host behind it answering what a case says. */
@@ -127,6 +151,7 @@ public final class BehaviorCases {
 
         void answering(JsonNode host);
 
+        /** The call made, and what it came to read before its arena is handed back. */
         Outcome call(String export, JsonNode arguments);
     }
 
@@ -142,12 +167,18 @@ public final class BehaviorCases {
                 return new JsonHost(Compiled.module(program)) {
                     @Override
                     public Outcome call(String export, JsonNode arguments) {
+                        Running running = running();
+                        String written = arguments.toString();
                         try {
-                            return new Outcome(JSON.readTree(
-                                    running().answerOf(export, arguments.toString())), null);
-                        } catch (com.dylibso.chicory.wasm.ChicoryException ended) {
-                            FailureRecord record = running().failureRecord();
-                            return new Outcome(null, new CanonicalValues.Ended(record.reason(),
+                            long[] answer = running.callWithString(export,
+                                    running.staged(written),
+                                    written.getBytes(StandardCharsets.UTF_8).length);
+                            return new Outcome.Answered(JSON.readTree(new String(
+                                    running.read((int) answer[0], (int) answer[1]),
+                                    StandardCharsets.UTF_8)));
+                        } catch (ChicoryException ended) {
+                            FailureRecord record = running.failureRecord();
+                            return new Outcome.Ended(new CanonicalValues.Ended(record.reason(),
                                     record.descriptor(), record.aux0(), record.aux1()));
                         }
                     }
@@ -162,15 +193,16 @@ public final class BehaviorCases {
                     @Override
                     public Outcome call(String export, JsonNode arguments) {
                         Running running = running();
-                        byte[] utf8 = arguments.toString().getBytes(StandardCharsets.UTF_8);
+                        String written = arguments.toString();
                         int area = running.call(Component.Lifted.wrapping(export),
-                                running.staged(arguments.toString()), utf8.length);
+                                running.staged(written),
+                                written.getBytes(StandardCharsets.UTF_8).length);
                         // result<string, ended>: the case byte, and at eight what it holds.
-                        var memory = running.instance().memory();
+                        Memory memory = running.instance().memory();
                         Outcome outcome = memory.read(area) == 0
-                                ? new Outcome(JSON.readTree(memory.readString(
-                                        memory.readInt(area + 8), memory.readInt(area + 12))), null)
-                                : new Outcome(null, new CanonicalValues.Ended(
+                                ? new Outcome.Answered(JSON.readTree(memory.readString(
+                                        memory.readInt(area + 8), memory.readInt(area + 12))))
+                                : new Outcome.Ended(new CanonicalValues.Ended(
                                         memory.readInt(area + 8), memory.readInt(area + 12),
                                         memory.readLong(area + 16), memory.readLong(area + 24)));
                         running.run(Component.Lifted.POST_RETURN);
@@ -185,7 +217,7 @@ public final class BehaviorCases {
             Calling calling(CheckedProgram program) {
                 WasmCompiler.TypedCompiled compiled = Compiled.typed(program);
                 TypedOffering offering = compiled.build().offering();
-                CanonicalValues values = new CanonicalValues(offering);
+                CanonicalValues values = new CanonicalValues(offering, namesIn(program));
                 CanonicalAbi abi = values.abi();
                 Map<Integer, String> reached = reachedIn(compiled.core());
                 JsonNode[] host = new JsonNode[1];
@@ -226,16 +258,39 @@ public final class BehaviorCases {
                                 flat.stream().mapToLong(Long::longValue).toArray())[0];
                         CanonicalValues.Ended ended = values.endedAt(running.instance(),
                                 function.refusing(), area);
+                        // Its ok read back as the document a JSON export answers it as, so the
+                        // case is held to one thing whichever way it came in.
+                        Outcome outcome = ended != null ? new Outcome.Ended(ended)
+                                : new Outcome.Answered(JSON.readTree("{\"value\":"
+                                        + values.read(running.instance(), function.answers(),
+                                                area + abi.payloadOffset(function.refusing()))
+                                        + "}"));
                         running.run(Component.Lifted.POST_RETURN);
-                        // What it answered is read as the type it is, which the JSON ways in
-                        // compare; whether it answered at all is what this way in is asked.
-                        return new Outcome(null, ended);
+                        return outcome;
                     }
                 };
             }
         };
 
         abstract Calling calling(CheckedProgram program);
+    }
+
+    /**
+     * What each name WIT writes stands for in the model: every declaration's and every field's,
+     * which is what a value read back is written with.
+     */
+    private static Map<String, String> namesIn(CheckedProgram program) {
+        Map<String, String> names = new HashMap<>();
+        for (CheckedModule module : program.modules()) {
+            for (CheckedData data : module.data()) {
+                names.put(Component.interfaceName(data.name().name()), data.name().name());
+                if (data instanceof CheckedData.Product product) {
+                    product.fields().forEach(field ->
+                            names.put(Component.interfaceName(field.name()), field.name()));
+                }
+            }
+        }
+        return names;
     }
 
     /** A way in whose host answers the document a case states for the behavior reached. */

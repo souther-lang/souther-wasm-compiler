@@ -1,12 +1,14 @@
 package souther.wasm;
 
 import com.dylibso.chicory.runtime.Instance;
+import com.dylibso.chicory.runtime.Memory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 import souther.wasm.abi.RuntimeAbi;
 import souther.wasm.link.CanonicalAbi;
 import souther.wasm.link.Component;
@@ -21,17 +23,25 @@ import tools.jackson.databind.JsonNode;
  * <p>Where each part lies is {@link CanonicalAbi}'s answer, the one the module is compiled with,
  * and not worked out again here; what this adds is which part of the document goes there. A
  * product's field is its key, by the name WIT gives it; a case of a sum is the {@code type} its
- * document is tagged with and carries the rest of it. A form this does not write is refused by
- * name rather than laid out as something else.
+ * document is tagged with and carries the rest of it. A value is read back the same way into the
+ * document a JSON export writes for it. A form this does not lay out or read is refused by name
+ * rather than taken for something else.
  */
 public final class CanonicalValues {
 
     private final TypedOffering offering;
     private final CanonicalAbi abi;
+    /** What each name WIT writes is in the model, which a value read back is written with. */
+    private final Map<String, String> names;
 
-    public CanonicalValues(TypedOffering offering) {
+    /**
+     * @param names each name WIT writes for a declaration or a field, to the model's own name for
+     *     it
+     */
+    public CanonicalValues(TypedOffering offering, Map<String, String> names) {
         this.offering = offering;
         this.abi = CanonicalAbi.of(offering);
+        this.names = Map.copyOf(names);
     }
 
     public CanonicalAbi abi() {
@@ -120,6 +130,74 @@ public final class CanonicalValues {
             throw new IllegalArgumentException(type + " is said to answer in one core value");
         }
         write(in, at, little(8).putLong(flat.getFirst()));
+    }
+
+    /**
+     * The document a JSON export writes for the value of {@code type} that lies at {@code at}: a
+     * product as an object of its fields, a case of a sum as the object of what it carries tagged
+     * with its {@code type}, a case of an enumeration as its name.
+     */
+    public String read(Instance in, WitType type, int at) {
+        Memory memory = in.memory();
+        return switch (resolved(type)) {
+            case WitType.Primitive primitive -> switch (primitive.name()) {
+                case "s64", "u64" -> String.valueOf(memory.readLong(at));
+                case "s32", "u32" -> String.valueOf(memory.readInt(at));
+                case "bool" -> String.valueOf(memory.read(at) != 0);
+                case "string" -> quoted(memory.readString(memory.readInt(at),
+                        memory.readInt(at + 4)));
+                default -> throw unwritten(primitive);
+            };
+            case WitType.Record record -> {
+                List<Integer> offsets = abi.offsets(type);
+                StringJoiner fields = new StringJoiner(",", "{", "}");
+                for (int i = 0; i < record.fields().size(); i++) {
+                    WitType.Field field = record.fields().get(i);
+                    fields.add(quoted(named(field.name())) + ":"
+                            + read(in, field.type(), at + offsets.get(i)));
+                }
+                yield fields.toString();
+            }
+            case WitType.Variant variant -> {
+                WitType.Case taken = variant.cases().get(discriminantAt(in, type, at));
+                String tag = "{\"type\":" + quoted(named(taken.name()));
+                if (taken.carries() == null) {
+                    yield tag + "}";
+                }
+                if (!(resolved(taken.carries()) instanceof WitType.Record)) {
+                    throw unwritten(taken);
+                }
+                String carried = read(in, taken.carries(), at + abi.payloadOffset(type));
+                yield carried.equals("{}") ? tag + "}" : tag + "," + carried.substring(1);
+            }
+            case WitType.Enumeration enumeration ->
+                    quoted(named(enumeration.cases().get(discriminantAt(in, type, at))));
+            case Object other -> throw unwritten(other);
+        };
+    }
+
+    private String named(String wit) {
+        String named = names.get(wit);
+        if (named == null) {
+            throw new IllegalArgumentException("nothing in the model is named " + wit + " in WIT");
+        }
+        return named;
+    }
+
+    private int discriminantAt(Instance in, WitType type, int at) {
+        Memory memory = in.memory();
+        return switch (abi.discriminantSize(type)) {
+            case 1 -> memory.read(at) & 0xff;
+            case 2 -> memory.readShort(at) & 0xffff;
+            default -> memory.readInt(at);
+        };
+    }
+
+    private static final tools.jackson.databind.ObjectMapper JSON =
+            tools.jackson.databind.json.JsonMapper.builder().build();
+
+    private static String quoted(String text) {
+        return JSON.writeValueAsString(text);
     }
 
     /**
