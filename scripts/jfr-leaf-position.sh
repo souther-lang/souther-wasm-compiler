@@ -12,7 +12,9 @@ set -eu
 
 checkout=${1:-.}
 seconds=${2:-6}
-java_home=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}
+# Where the JVM on the PATH lives, as it says itself: following the link to `java` finds the JDK on
+# Linux and only the launcher stub in /usr/bin on macOS, which has no `jfr` beside it.
+java_home=${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | awk -F' = ' '/java.home/ {print $2}')}
 recording=$(mktemp -d)/bench.jfr
 classpath="$checkout/target/classes:$checkout/target/test-classes:$(cat "$checkout/target/classpath.txt")"
 
