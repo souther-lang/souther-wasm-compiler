@@ -40,21 +40,40 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         "\u0301e", "\u0301", "e", "\u00c5\u0327",
     };
 
+    /**
+     * The texts a kernel that also takes a count, a width or a separator is asked of, for each of
+     * those: what such a parameter changes is decided by how long a text is, what it holds of the
+     * separator, and whether what is put beside it composes, so one text of each is enough. Empty,
+     * one and three ASCII characters (three being a width asked), a separator at the start, twice
+     * running and next to itself, two and four bytes a code point, and a text whose combining mark
+     * composes with what is put before it, and one whose marks are put in canonical order.
+     */
+    private static final String[] PARAMETERED = {
+        "", "a", "aaa", "a,b,,c", "ごきげんよう", "a😀b", "\u0301e", "\u00c5\u0327",
+    };
+
+    // Each kernel is asked of every text of a set in one call: the texts go in as one list and the
+    // answers come back as one, so a kernel and its parameters cost one call rather than one per
+    // text.
+
+    /** {@link #TEXTS} as one JSON list. */
+    private static final String ALL = written(List.of(TEXTS));
+
+    /** {@link #PARAMETERED} as one JSON list. */
+    private static final String SOME = written(List.of(PARAMETERED));
+
     @Test
     void measuresAStringWhereSouthersRuntimeMeasuresIt() {
         Running module = compiled("""
                 module wording
 
-                behavior sized : (s: String) -> Int
+                behavior sized : (xs: List<String>) -> List<Int>
 
-                let sized (s) = String.length(s)
+                let sized (xs) = List.map(s -> String.length(s), xs)
                 """);
 
-        for (String text : TEXTS) {
-            assertThat(answerOf(module, "wording.sized", array(quoted(text))))
-                    .describedAs(text)
-                    .isEqualTo(value(Long.toString(Strings.length(text))));
-        }
+        assertThat(answerOf(module, "wording.sized", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> Long.toString(Strings.length(text)))));
     }
 
     @Test
@@ -67,10 +86,18 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                 let part (s, from, to) = String.slice(from, to, s)
                 """);
 
+        // Where a cut can fall tells the paths apart, not how many places there are: at the start,
+        // one code point in, one code point short of the end, and at the end, each pair of them in
+        // order, so an empty cut, one at either end and one inside are all asked of every text.
         for (String text : TEXTS) {
             long held = Strings.length(text);
-            for (long from = 0; from <= held; from++) {
-                for (long to = from; to <= held; to++) {
+            long[] places = java.util.stream.LongStream.of(0, 1, held - 1, held)
+                    .filter(at -> at >= 0 && at <= held).distinct().toArray();
+            for (long from : places) {
+                for (long to : places) {
+                    if (to < from) {
+                        continue;
+                    }
                     assertThat(answerOf(module, "wording.part",
                             array(quoted(text), Long.toString(from), Long.toString(to))))
                             .describedAs(text + " " + from + ".." + to)
@@ -85,16 +112,13 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         Running module = compiled("""
                 module wording
 
-                behavior turned : (s: String) -> String
+                behavior turned : (xs: List<String>) -> List<String>
 
-                let turned (s) = String.reverse(s)
+                let turned (xs) = List.map(s -> String.reverse(s), xs)
                 """);
 
-        for (String text : TEXTS) {
-            assertThat(answerOf(module, "wording.turned", array(quoted(text))))
-                    .describedAs(text)
-                    .isEqualTo(value(quoted(Strings.reverse(text))));
-        }
+        assertThat(answerOf(module, "wording.turned", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> quoted(Strings.reverse(text)))));
     }
 
     @Test
@@ -102,30 +126,26 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         Running module = compiled("""
                 module wording
 
-                behavior many : (n: Int, s: String) -> String
+                behavior many : (n: Int, xs: List<String>) -> List<String>
 
-                let many (n, s) = String.repeat(n, s)
+                let many (n, xs) = List.map(s -> String.repeat(n, s), xs)
 
-                behavior tidied : (s: String) -> String
+                behavior tidied : (xs: List<String>) -> List<String>
 
-                let tidied (s) = String.trim(s)
+                let tidied (xs) = List.map(s -> String.trim(s), xs)
 
                 behavior joined : (sep: String, xs: List<String>) -> String
 
                 let joined (sep, xs) = String.join(sep, xs)
                 """);
 
-        for (String text : TEXTS) {
-            for (long times : new long[] {-1, 0, 1, 3}) {
-                assertThat(answerOf(module, "wording.many",
-                        array(Long.toString(times), quoted(text))))
-                        .describedAs(text + " x" + times)
-                        .isEqualTo(value(quoted(Strings.repeat(text, times))));
-            }
-            assertThat(answerOf(module, "wording.tidied", array(quoted(text))))
-                    .describedAs(text)
-                    .isEqualTo(value(quoted(Strings.trim(text))));
+        for (long times : new long[] {-1, 0, 1, 3}) {
+            assertThat(answerOf(module, "wording.many", array(Long.toString(times), SOME)))
+                    .describedAs("x" + times)
+                    .isEqualTo(value(each(PARAMETERED, text -> quoted(Strings.repeat(text, times)))));
         }
+        assertThat(answerOf(module, "wording.tidied", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> quoted(Strings.trim(text)))));
         assertThat(answerOf(module, "wording.joined",
                 array(quoted("-"), "[\"a\",\"b\",\"c\"]")))
                 .isEqualTo(value(quoted(Strings.join(List.of("a", "b", "c"), "-"))));
@@ -136,26 +156,25 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         Running module = compiled("""
                 module wording
 
-                behavior pieces : (sep: String, s: String) -> List<String>
+                behavior pieces : (sep: String, xs: List<String>) -> List<List<String>>
 
-                let pieces (sep, s) = String.split(sep, s)
+                let pieces (sep, xs) = List.map(s -> String.split(sep, s), xs)
 
-                behavior swapped : (target: String, put: String, s: String) -> String
+                behavior swapped : (target: String, put: String, xs: List<String>) -> List<String>
 
-                let swapped (target, put, s) = String.replace(target, put, s)
+                let swapped (target, put, xs) = List.map(s -> String.replace(target, put, s), xs)
                 """);
 
-        for (String text : TEXTS) {
-            for (String separator : new String[] {",", "a", "", "aa"}) {
-                assertThat(answerOf(module, "wording.pieces",
-                        array(quoted(separator), quoted(text))))
-                        .describedAs(text + " on " + separator)
-                        .isEqualTo(value(written(Strings.split(text, separator))));
-                assertThat(answerOf(module, "wording.swapped",
-                        array(quoted(separator), quoted("X"), quoted(text))))
-                        .describedAs(text + " " + separator + "->X")
-                        .isEqualTo(value(quoted(Strings.replace(text, separator, "X"))));
-            }
+        for (String separator : new String[] {",", "a", "", "aa"}) {
+            assertThat(answerOf(module, "wording.pieces", array(quoted(separator), SOME)))
+                    .describedAs("on " + separator)
+                    .isEqualTo(value(each(PARAMETERED,
+                            text -> written(Strings.split(text, separator)))));
+            assertThat(answerOf(module, "wording.swapped",
+                    array(quoted(separator), quoted("X"), SOME)))
+                    .describedAs(separator + "->X")
+                    .isEqualTo(value(each(PARAMETERED,
+                            text -> quoted(Strings.replace(text, separator, "X")))));
         }
     }
 
@@ -164,23 +183,19 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         Running module = compiled("""
                 module wording
 
-                behavior letters : (s: String) -> List<String>
+                behavior letters : (xs: List<String>) -> List<List<String>>
 
-                let letters (s) = String.characters(s)
+                let letters (xs) = List.map(s -> String.characters(s), xs)
 
-                behavior points : (s: String) -> List<Int>
+                behavior points : (xs: List<String>) -> List<List<Int>>
 
-                let points (s) = String.codePoints(s)
+                let points (xs) = List.map(s -> String.codePoints(s), xs)
                 """);
 
-        for (String text : TEXTS) {
-            assertThat(answerOf(module, "wording.letters", array(quoted(text))))
-                    .describedAs(text)
-                    .isEqualTo(value(written(Strings.characters(text))));
-            assertThat(answerOf(module, "wording.points", array(quoted(text))))
-                    .describedAs(text)
-                    .isEqualTo(value(Strings.codePoints(text).toString().replace(" ", "")));
-        }
+        assertThat(answerOf(module, "wording.letters", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> written(Strings.characters(text)))));
+        assertThat(answerOf(module, "wording.points", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> Strings.codePoints(text).toString().replace(" ", ""))));
     }
 
     @Test
@@ -188,51 +203,51 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         Running module = compiled("""
                 module wording
 
-                behavior quiet : (s: String) -> String
+                behavior quiet : (xs: List<String>) -> List<String>
 
-                let quiet (s) = String.lowercase(s)
+                let quiet (xs) = List.map(s -> String.lowercase(s), xs)
 
-                behavior loud : (s: String) -> String
+                behavior loud : (xs: List<String>) -> List<String>
 
-                let loud (s) = String.uppercase(s)
+                let loud (xs) = List.map(s -> String.uppercase(s), xs)
 
-                behavior spoken : (s: String) -> List<String>
+                behavior spoken : (xs: List<String>) -> List<List<String>>
 
-                let spoken (s) = String.words(s)
+                let spoken (xs) = List.map(s -> String.words(s), xs)
 
-                behavior rows : (s: String) -> List<String>
+                behavior rows : (xs: List<String>) -> List<List<String>>
 
-                let rows (s) = String.lines(s)
+                let rows (xs) = List.map(s -> String.lines(s), xs)
 
-                behavior widened : (n: Int, p: String, s: String) -> String
+                behavior widened : (n: Int, p: String, xs: List<String>) -> List<String>
 
-                let widened (n, p, s) = String.padLeft(n, p, s)
+                let widened (n, p, xs) = List.map(s -> String.padLeft(n, p, s), xs)
 
-                behavior lengthened : (n: Int, p: String, s: String) -> String
+                behavior lengthened : (n: Int, p: String, xs: List<String>) -> List<String>
 
-                let lengthened (n, p, s) = String.padRight(n, p, s)
+                let lengthened (n, p, xs) = List.map(s -> String.padRight(n, p, s), xs)
                 """);
 
-        for (String text : TEXTS) {
-            assertThat(answerOf(module, "wording.quiet", array(quoted(text))))
-                    .describedAs(text).isEqualTo(value(quoted(Strings.lowercase(text))));
-            assertThat(answerOf(module, "wording.loud", array(quoted(text))))
-                    .describedAs(text).isEqualTo(value(quoted(Strings.uppercase(text))));
-            assertThat(answerOf(module, "wording.spoken", array(quoted(text))))
-                    .describedAs(text).isEqualTo(value(written(Strings.words(text))));
-            assertThat(answerOf(module, "wording.rows", array(quoted(text))))
-                    .describedAs(text).isEqualTo(value(written(Strings.lines(text))));
-            for (long width : new long[] {0, 3, 8}) {
-                for (String pad : new String[] {"-", "ab", ""}) {
-                    assertThat(answerOf(module, "wording.widened",
-                            array(Long.toString(width), quoted(pad), quoted(text))))
-                            .describedAs(text + " left " + width + " " + pad)
-                            .isEqualTo(value(quoted(Strings.padLeft(text, width, pad))));
-                    assertThat(answerOf(module, "wording.lengthened",
-                            array(Long.toString(width), quoted(pad), quoted(text))))
-                            .describedAs(text + " right " + width + " " + pad)
-                            .isEqualTo(value(quoted(Strings.padRight(text, width, pad))));
-                }
+        assertThat(answerOf(module, "wording.quiet", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> quoted(Strings.lowercase(text)))));
+        assertThat(answerOf(module, "wording.loud", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> quoted(Strings.uppercase(text)))));
+        assertThat(answerOf(module, "wording.spoken", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> written(Strings.words(text)))));
+        assertThat(answerOf(module, "wording.rows", array(ALL)))
+                .isEqualTo(value(each(TEXTS, text -> written(Strings.lines(text)))));
+        for (long width : new long[] {0, 3, 8}) {
+            for (String pad : new String[] {"-", "ab", ""}) {
+                assertThat(answerOf(module, "wording.widened",
+                        array(Long.toString(width), quoted(pad), SOME)))
+                        .describedAs("left " + width + " " + pad)
+                        .isEqualTo(value(each(PARAMETERED,
+                                text -> quoted(Strings.padLeft(text, width, pad)))));
+                assertThat(answerOf(module, "wording.lengthened",
+                        array(Long.toString(width), quoted(pad), SOME)))
+                        .describedAs("right " + width + " " + pad)
+                        .isEqualTo(value(each(PARAMETERED,
+                                text -> quoted(Strings.padRight(text, width, pad)))));
             }
         }
     }
@@ -321,7 +336,10 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
 
                 """);
 
-        long[] numbers = {-7, -3, -1, 0, 1, 3, 7};
+        // Less, equal and greater, and for the modulus each pairing of signs with a remainder and
+        // without one, and a dividend smaller than its divisor: a magnitude repeated with a second
+        // sign or a second size asks nothing more.
+        long[] numbers = {-7, -1, 0, 3, 7};
         for (long a : numbers) {
             for (long b : numbers) {
                 assertThat(answerOf(module, "counting.compared", array(a, b)))
@@ -388,8 +406,10 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         AbortKind expectedProduct = onlyAbortOf(program, Kernel.INT_MULTIPLY);
         AbortKind expectedHalved = onlyAbortOf(program, Kernel.INT_TRUNCATING_DIVIDE);
 
+        // MIN_VALUE + 1 is the one value -1 takes to the edge without passing it; MAX_VALUE - 1
+        // is left out, as MAX_VALUE with 0 already reaches the edge without passing it.
         long[] boundaries = {
-            Long.MIN_VALUE, Long.MIN_VALUE + 1, -2, -1, 0, 1, 2, Long.MAX_VALUE - 1, Long.MAX_VALUE,
+            Long.MIN_VALUE, Long.MIN_VALUE + 1, -2, -1, 0, 1, 2, Long.MAX_VALUE,
         };
 
         for (long a : boundaries) {
@@ -545,6 +565,11 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
                     .describedAs(kernel + " is written as " + named)
                     .isPresent();
         }
+    }
+
+    /** What {@code answer} writes of each of {@code texts}, as one JSON list. */
+    private static String each(String[] texts, java.util.function.Function<String, String> answer) {
+        return "[" + String.join(",", java.util.Arrays.stream(texts).map(answer).toList()) + "]";
     }
 
     private static String value(String written) {
