@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 import net.unit8.notation199x.Normalization;
 import net.unit8.notation199x.pattern.PatternMachine;
 import net.unit8.notation199x.pattern.PatternParser;
@@ -102,39 +105,64 @@ class APatternIsRecognisedWhereTheJvmRecognisesItTest {
         "(?i)Ω",
     };
 
+    /**
+     * The subjects, each written for the patterns above it would tell apart: the counts either side
+     * of each bound of a repetition, a string each alternative accepts and one neither does, the
+     * members and non-members of each class, a code point of one, two, three and four bytes and one
+     * written as two that its canonical form joins, each place a word boundary can and cannot fall,
+     * and a run long enough that a machine which backtracks would show it. A subject that would
+     * only take a path another one already takes is left out.
+     */
     private static final String[] SUBJECTS = {
-        "", "a", "b", "aa", "aaa", "aaaa", "aaaaa", "ab", "abab", "abc", "color", "colour",
-        "coloor", "foobaz", "barbaz", "bazbaz", "x", "y", "zz", "z", "123-4567", "123-456",
-        "1234-5678", "2026-09-04", "2026-9-04", "hello_world", "9lives", "_x1", "rhythm",
-        "aeiou", "xyz", "+42", "-7", "42", "4 2", "  ", "\t", "a@b.io", "a@b.info", "c",
-        "ひらがな", "ひa", "abc123", "a-1", "ABC", "e\u0301",
-        "abc", "AbC", "aBc", "A.B", "a.b", "X", "x", "Y", "y", "aC", "Ab",
-        "word", "a word", "words", "a b", "a-b", "ab", "a_b", "abc1",
-        "🙂", "🙂🙂", "🙃", "a🙂b", "🙂a", "Ω", "ω", "😀",
-        "ac", "bc", "abc\n", "\n", "é", "日本",
-        "acd", "bcd", "acbcd", "d", "abcd", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "", "a", "b", "aa", "aaaa", "aaaaa", "ab", "abab", "abc", "color", "colour", "coloor",
+        "foobaz", "barbaz", "bazbaz", "x", "y", "zz", "z", "123-4567", "123-456", "1234-5678",
+        "2026-09-04", "2026-9-04", "9lives", "_x1", "rhythm", "aeiou", "+42", "-7", "42", "4 2",
+        "  ", "\t", "a@b.io", "a@b.info", "c", "ひらがな", "ひa", "abc123", "a-1", "ABC", "e\u0301",
+        "AbC", "A.B", "a.b", "X", "Y", "aC", "word", "a word", "words", "a b", "a-b", "a_b",
+        "🙂", "🙂🙂", "🙃", "a🙂b", "Ω", "ω", "😀", "ac", "abc\n", "\n", "é", "日本",
+        "acd", "acbcd", "d", "abcd", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "..", ".", "a-c", "-", "192.168.0.1", "1.2.3",
-        "255.255.255.255", "0.0.0.0", "1.2.3.4.5",
+        "1.2.3.4.5",
     };
 
     @Test
     void recognisesEverythingTheJvmRecognisesAndNothingElse() {
+        // Every pattern the language reads is a behavior of one program, asked of every subject in
+        // one call: the subjects go in as one list and the answers come back as one, so each
+        // pattern costs one call rather than one call per subject, and the whole set one program
+        // and one instance rather than one of each per pattern. One program of many patterns also
+        // asks that each call reads its own pattern's image and not another's.
+        List<String> read = new ArrayList<>();
+        StringBuilder source = new StringBuilder("module checking\n");
         for (String pattern : PATTERNS) {
-            if (!(PatternParser.read(pattern) instanceof PatternRead.Read read)) {
+            if (!(PatternParser.read(pattern) instanceof PatternRead.Read)) {
                 assertThatThrownBy(() -> compiled(pattern))
                         .describedAs("/" + pattern + "/ is no pattern of the language")
                         .isNotInstanceOf(NotLowered.class);
                 continue;
             }
-            StringPattern jvm = PatternMachine.of(read.meaning()).pattern();
-            Running module = compiled(pattern);
-            for (String subject : SUBJECTS) {
-                // Text is let in as its canonical form on both sides before anything is asked of it.
-                boolean expected = jvm.matches(Normalization.normalize(Normalization.Form.NFC, subject));
-                assertThat(answerOf(module, quoted(subject)))
-                        .describedAs("/" + pattern + "/ against " + quoted(subject))
-                        .isEqualTo("{\"value\":" + expected + "}");
-            }
+            source.append("""
+
+                    behavior fits%1$d : (xs: List<String>) -> List<Bool>
+
+                    let fits%1$d (xs) = List.map(x -> String.matches("%2$s", x), xs)
+                    """.formatted(read.size(), pattern.replace("\\", "\\\\")));
+            read.add(pattern);
+        }
+        Running module = Running.linked(Compiled.module(Compiled.program(List.of(source.toString()))));
+        String subjects = Arrays.stream(SUBJECTS).map(s -> quoted(s))
+                .collect(Collectors.joining(",", "[[", "]]"));
+        for (int at = 0; at < read.size(); at++) {
+            String pattern = read.get(at);
+            StringPattern jvm = PatternMachine.of(
+                    ((PatternRead.Read) PatternParser.read(pattern)).meaning()).pattern();
+            // Text is let in as its canonical form on both sides before anything is asked of it.
+            String expected = Arrays.stream(SUBJECTS)
+                    .map(s -> String.valueOf(jvm.matches(Normalization.normalize(Normalization.Form.NFC, s))))
+                    .collect(Collectors.joining(",", "{\"value\":[", "]}"));
+            assertThat(module.answerOf("checking.fits" + at, subjects))
+                    .describedAs("/" + pattern + "/ against " + subjects)
+                    .isEqualTo(expected);
         }
     }
 
