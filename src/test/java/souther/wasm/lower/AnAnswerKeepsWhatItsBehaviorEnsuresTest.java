@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.Test;
@@ -54,6 +56,11 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
             behavior asked : (n: Int) -> Int depends on next
 
             let asked (n, next) = next(n) + 0
+
+            behavior raised : (n: Int) -> Int depends on next
+                ensures kept = value > n
+
+            let raised (n, next) = next(n)
             """;
 
     @Test
@@ -77,6 +84,11 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
                 .contains(new FailureCause.Wasm(WasmFault.INVALID_HOST_ANSWER));
     }
 
+    /**
+     * A sum of two sums' leaves, a rule for each case the answer may be, and more rules than one
+     * word says which apply: the rule of Found is the first, the 32 of Errors after it, and those
+     * of Errors and NotFound past them in the second word.
+     */
     private static final String OVERLAPPING = """
             module overlapping
 
@@ -87,15 +99,26 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
 
             behavior find : (id: Int) -> Found | Errors
                 ensures Found -> value.id == id
-                ensures Errors -> id >= 0
+            %s    ensures Errors -> id >= 0
                 ensures NotFound -> value.id == id
-            """;
+            """.formatted(IntStream.range(0, 32)
+                    .mapToObj(i -> "    ensures r" + i + " = Errors -> id >= " + (-i) + "\n")
+                    .collect(Collectors.joining()));
 
+    /**
+     * Every rule an answer is the case of and none it is not, told by comparing with each leaf and
+     * by one lookup of it, the two ways which rules apply is told; the other ways of telling a leaf
+     * come to one of these here. On one instance, each answer the host gives after the last.
+     */
     @ParameterizedTest
-    @EnumSource(LeafTelling.class)
-    void holdsEveryRuleAnAnswerIsTheCaseOfHoweverItsLeafIsTold(LeafTelling telling) {
-        Function<String, Running> answering =
-                answer -> answering(OVERLAPPING, telling, arguments -> answer);
+    @EnumSource(value = LeafTelling.class, names = {"COMPARING", "LOOKING_UP"})
+    void holdsEveryRuleAnAnswerIsTheCaseOfAndNoOther(LeafTelling telling) {
+        String[] answer = new String[1];
+        Running host = answering(OVERLAPPING, telling, arguments -> answer[0]);
+        Function<String, Running> answering = given -> {
+            answer[0] = given;
+            return host;
+        };
 
         assertThat(answering.apply("{\"type\":\"NotFound\",\"id\":3}")
                 .answerOf("overlapping.find", "[3]"))
@@ -110,38 +133,14 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
         assertThat(answering.apply("{\"type\":\"Gone\",\"id\":5}")
                 .answerOf("overlapping.find", "[3]"))
                 .isEqualTo("{\"value\":{\"type\":\"Gone\",\"id\":5}}");
+        // The first word's rule, of Found.
         assertEndedUnheld(answering.apply("{\"type\":\"Found\",\"id\":4}"),
                 "overlapping.find", "[3]");
-    }
-
-    /**
-     * Rules past the 31 one word of them says which apply, and an answer of a case no rule is
-     * of: the rules of NotFound and of Errors are in the second word, and a Found is held to
-     * nothing, where the rule of Found is taken out.
-     */
-    @ParameterizedTest
-    @EnumSource(LeafTelling.class)
-    void holdsEveryRuleOfADeclarationOfMoreRulesThanAWordSays(LeafTelling telling) {
-        StringBuilder rules = new StringBuilder();
-        for (int i = 0; i < 32; i++) {
-            rules.append("    ensures r").append(i).append(" = Errors -> id >= ").append(-i)
-                    .append('\n');
-        }
-        String source = OVERLAPPING.replace("    ensures Found -> value.id == id\n",
-                rules.toString());
-        Function<String, Running> answering =
-                answer -> answering(source, telling, arguments -> answer);
-
-        assertThat(answering.apply("{\"type\":\"NotFound\",\"id\":3}")
-                .answerOf("overlapping.find", "[3]"))
-                .isEqualTo("{\"value\":{\"type\":\"NotFound\",\"id\":3}}");
-        assertEndedUnheld(answering.apply("{\"type\":\"NotFound\",\"id\":5}"),
-                "overlapping.find", "[3]");
-        assertEndedUnheld(answering.apply("{\"type\":\"Gone\",\"id\":5}"),
-                "overlapping.find", "[-1]");
-        assertThat(answering.apply("{\"type\":\"Found\",\"id\":4}")
-                .answerOf("overlapping.find", "[3]"))
-                .isEqualTo("{\"value\":{\"type\":\"Found\",\"id\":4}}");
+        // A Found is of no rule in the second word, whose lookup finds no leaf for it: the rule of
+        // Errors, which -1 breaks, is not held of it.
+        assertThat(answering.apply("{\"type\":\"Found\",\"id\":-1}")
+                .answerOf("overlapping.find", "[-1]"))
+                .isEqualTo("{\"value\":{\"type\":\"Found\",\"id\":-1}}");
     }
 
     /**
@@ -151,32 +150,31 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
      */
     @Test
     void saysWhereEachBehaviorsRulesAreHeldAndOfWhichCase() {
-        JsonNode surface = new ObjectMapper().readTree(Running.customSection(
-                Compiled.module(Compiled.program(List.of(OVERLAPPING, INJECTED, """
-                        module bodied
+        JsonNode overlapping = surfaceOf(OVERLAPPING);
+        JsonNode surface = surfaceOf(INJECTED);
 
-                        behavior source : (n: Int) -> Int
-
-                        behavior raised : (n: Int) -> Int depends on source
-                            ensures larger = value > n
-
-                        let raised (n, source) = source(n)
-                        """))), "souther:surface"));
-
-        assertThat(ensuresOf(surface, "overlapping", "find")).isEqualTo(new ObjectMapper().readTree("""
-                {"held":"crossing","rules":[
-                  {"name":null,"case":{"is":"declared","module":"overlapping","name":"Found"}},
-                  {"name":null,"case":{"is":"declared","module":"overlapping","name":"Errors"}},
-                  {"name":null,"case":{"is":"declared","module":"overlapping","name":"NotFound"}}]}
-                """));
+        JsonNode rules = ensuresOf(overlapping, "overlapping", "find").get("rules");
+        assertThat(ensuresOf(overlapping, "overlapping", "find").get("held").asString())
+                .isEqualTo("crossing");
+        assertThat(rules.get(0)).isEqualTo(new ObjectMapper().readTree("""
+                {"name":null,"case":{"is":"declared","module":"overlapping","name":"Found"}}"""));
+        assertThat(rules.get(1)).isEqualTo(new ObjectMapper().readTree("""
+                {"name":"r0","case":{"is":"declared","module":"overlapping","name":"Errors"}}"""));
+        assertThat(rules.get(rules.size() - 1)).isEqualTo(new ObjectMapper().readTree("""
+                {"name":null,"case":{"is":"declared","module":"overlapping","name":"NotFound"}}"""));
         assertThat(ensuresOf(surface, "ensured", "next")).isEqualTo(new ObjectMapper().readTree("""
                 {"held":"crossing","rules":[{"name":"larger","case":null}]}
                 """));
-        assertThat(ensuresOf(surface, "bodied", "raised")).isEqualTo(new ObjectMapper().readTree("""
-                {"held":"callee","rules":[{"name":"larger","case":null}]}
+        assertThat(ensuresOf(surface, "ensured", "raised")).isEqualTo(new ObjectMapper().readTree("""
+                {"held":"callee","rules":[{"name":"kept","case":null}]}
                 """));
         assertThat(ensuresOf(surface, "ensured", "asked")).isNull();
-        assertThat(ensuresOf(surface, "bodied", "source")).isNull();
+    }
+
+    /** What the module {@link #answering} runs for {@code source} says of itself. */
+    private static JsonNode surfaceOf(String source) {
+        return new ObjectMapper().readTree(Running.customSection(Compiled.module(
+                Compiled.program(List.of(source)), LeafTelling.BY_COST), "souther:surface"));
     }
 
     private static JsonNode ensuresOf(JsonNode surface, String module, String behavior) {
