@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
@@ -26,9 +27,15 @@ import souther.wasm.abi.RuntimeAbi;
  */
 class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
+    /**
+     * One instance for every case here: each call hands back the arena it took, and nothing here
+     * ends a call, so no case leaves anything behind for another to read.
+     */
+    private static final Running MODULE = compiled();
+
     @Test
     void readsAndWritesADayKeyedMapAsTheDaysItNames() {
-        Running module = compiled();
+        Running module = MODULE;
 
         assertThat(answerOf(module, "keyed.days", "{\"2026-09-04\":2,\"1970-01-01\":1}"))
                 .isEqualTo(value("{\"1970-01-01\":1,\"2026-09-04\":2}"));
@@ -36,7 +43,7 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
     @Test
     void putsTheEntriesInTheOrderTheirNamesSort() {
-        Running module = compiled();
+        Running module = MODULE;
 
         // The order a document's members stand in, which is the order their names sort — not the
         // order the values stand in, and for a set of alternatives those are two different orders.
@@ -46,10 +53,11 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
     @Test
     void findsAnEntryByWhatItsKeyIsWrittenAsRatherThanHowItWasSpelt() {
-        Running module = compiled();
+        Running module = MODULE;
 
-        // Every entry of a map with many of them, and one key that is in none of them. One entry
-        // would be found by any way of looking at all, including a wrong one.
+        // Every entry of a map with many of them, and keys that are in none of them, one past each
+        // end. One entry would be found by any way of looking at all, including a wrong one. All
+        // are looked for in one call, so the map is read once.
         List<String> moments = new ArrayList<>();
         for (int i = 0; i < 64; i++) {
             moments.add(Instant.EPOCH.plusSeconds(i * 3607L).toString());
@@ -57,23 +65,20 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
         String written = "{" + moments.stream()
                 .map(at -> "\"" + at + "\":" + moments.indexOf(at))
                 .collect(Collectors.joining(",")) + "}";
+        List<String> sought = new ArrayList<>(moments);
+        // The same moment as the second, spelt another way.
+        sought.addAll(List.of("2999-01-01T00:00:00Z", "1900-01-01T00:00:00Z",
+                "1970-01-01T01:00:07.000Z"));
+        String found = IntStream.range(0, moments.size()).mapToObj(Integer::toString)
+                .collect(Collectors.joining(",", "[", ",-1,-1,1]"));
 
-        for (int i = 0; i < moments.size(); i++) {
-            assertThat(answerOf(module, "keyed.at", written + ",\"" + moments.get(i) + "\""))
-                    .describedAs(moments.get(i)).isEqualTo(value(Integer.toString(i)));
-        }
-        assertThat(answerOf(module, "keyed.at", written + ",\"2999-01-01T00:00:00Z\""))
-                .isEqualTo(value("-1"));
-        assertThat(answerOf(module, "keyed.at", written + ",\"1900-01-01T00:00:00Z\""))
-                .isEqualTo(value("-1"));
-        // The same moment, spelt another way.
-        assertThat(answerOf(module, "keyed.at", written + ",\"1970-01-01T01:00:07.000Z\""))
-                .isEqualTo(value("1"));
+        assertThat(answerOf(module, "keyed.at", written + "," + quoted(sought)))
+                .isEqualTo(value(found));
     }
 
     @Test
     void keepsAnEntryPutInUnderTheKeyItWasPutInWith() {
-        Running module = compiled();
+        Running module = MODULE;
 
         assertThat(answerOf(module, "keyed.plus", "{\"2026-09-04\":1},\"1970-01-01\""))
                 .isEqualTo(value("{\"1970-01-01\":99,\"2026-09-04\":1}"));
@@ -83,7 +88,7 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
     @Test
     void saysSoForAMemberNameThatIsNoKeyOfThatType() {
-        Running module = compiled();
+        Running module = MODULE;
 
         assertThat(answerOf(module, "keyed.days", "{\"2026-02-30\":1}"))
                 .contains("\"code\":\"invalid_format\"");
@@ -97,7 +102,7 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
     @Test
     void answersTheKeysAsValuesOfTheirOwnTypeRatherThanAsText() {
-        Running module = compiled();
+        Running module = MODULE;
 
         // Map.keys of a day-keyed map is a list of days, so what comes back is a list of the text
         // a calendar writes and not the member names the document happened to carry.
@@ -107,10 +112,14 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
     @Test
     void putsManyEntriesInOrderWhateverOrderTheyWereWrittenIn() {
-        Running module = compiled();
+        Running module = MODULE;
 
         // Enough entries, in enough orders, that a sort which merely looks sorted on three of them
-        // does not. Every run is the same set of days, so every answer is the same string.
+        // does not. Every run is the same set of days, so every answer is the same string. The
+        // sort merges runs of one, two, four and so on, and two hundred is no power of two, so the
+        // last run of each width is short; one order at random and one that is the sorted order
+        // turned around, where every merge takes from its second run first, are each order
+        // apart, and further shuffles take those same merges again.
         List<String> days = new ArrayList<>();
         for (int i = 0; i < 200; i++) {
             days.add(LocalDate.of(1970, 1, 1).plusDays(i * 37L).toString());
@@ -118,20 +127,22 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
         String expected = value("{" + days.stream().sorted()
                 .map(day -> "\"" + day + "\":1").collect(Collectors.joining(",")) + "}");
 
-        for (long seed : new long[] {1, 2, 3, 4, 5}) {
-            List<String> shuffled = new ArrayList<>(days);
-            Collections.shuffle(shuffled, new Random(seed));
-            String written = "{" + shuffled.stream()
+        List<String> shuffled = new ArrayList<>(days);
+        Collections.shuffle(shuffled, new Random(1));
+        List<String> turned = new ArrayList<>(days);
+        Collections.reverse(turned);
+        for (List<String> order : List.of(shuffled, turned)) {
+            String written = "{" + order.stream()
                     .map(day -> "\"" + day + "\":1").collect(Collectors.joining(",")) + "}";
 
             assertThat(answerOf(module, "keyed.days", written))
-                    .describedAs("shuffled with " + seed).isEqualTo(expected);
+                    .describedAs(order.toString()).isEqualTo(expected);
         }
     }
 
     @Test
     void ordersDaysAsTheirTextsSortWhereSomeYearsAreNotWrittenInFourDigits() {
-        Running module = compiled();
+        Running module = MODULE;
 
         // A day in a year written with four digits is compared by which day it is, and one in a
         // year written with a sign by its text. The two have to land in the one order the texts
@@ -152,17 +163,16 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
                         .map(day -> "\"" + day + "\":" + days.indexOf(day))
                         .collect(Collectors.joining(","))
                 + "}"));
-        for (String day : days) {
-            assertThat(answerOf(module, "keyed.on", written + ",\"" + day + "\""))
-                    .describedAs(day).isEqualTo(value(Integer.toString(days.indexOf(day))));
-        }
-        assertThat(answerOf(module, "keyed.on", written + ",\"2026-06-15\""))
-                .isEqualTo(value("-1"));
+        List<String> sought = new ArrayList<>(days);
+        sought.add("2026-06-15");
+        assertThat(answerOf(module, "keyed.on", written + "," + quoted(sought)))
+                .isEqualTo(value(IntStream.range(0, days.size()).mapToObj(Integer::toString)
+                        .collect(Collectors.joining(",", "[", ",-1]"))));
     }
 
     @Test
     void ordersTimesAndDayTimesAsTheirTextsSort() {
-        Running module = compiled();
+        Running module = MODULE;
 
         // A time written without its seconds stands before the same minute written with them.
         assertThat(answerOf(module, "keyed.times",
@@ -177,7 +187,7 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
     @Test
     void refusesEachNameThatSpellsAKeyANameWrittenBeforeItSpelt() {
-        Running module = compiled();
+        Running module = MODULE;
 
         // Three names for one moment, another moment between them: the first of the three is the
         // entry's, and each after it is refused at its own name, as the JVM's boundary refuses it.
@@ -189,6 +199,10 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
                 .isEqualTo("{\"issues\":["
                         + "{\"path\":\"/0/2026-09-04T09:30:15.500Z\"," + duplicate + ","
                         + "{\"path\":\"/0/2026-09-04T09:30:15.500000Z\"," + duplicate + "]}");
+    }
+
+    private static String quoted(List<String> texts) {
+        return texts.stream().map(text -> "\"" + text + "\"").collect(Collectors.joining(",", "[", "]"));
     }
 
     private static String value(String written) {
@@ -213,13 +227,13 @@ class AMapIsKeyedByWhateverIsWrittenAsAStringTest {
 
                 let moments (m) = m
 
-                behavior at : (m: Map<Instant, Int>, k: Instant) -> Int
+                behavior at : (m: Map<Instant, Int>, ks: List<Instant>) -> List<Int>
 
-                let at (m, k) = Option.withDefault(-1, Map.get(k, m))
+                let at (m, ks) = List.map(k -> Option.withDefault(-1, Map.get(k, m)), ks)
 
-                behavior on : (m: Map<Date, Int>, k: Date) -> Int
+                behavior on : (m: Map<Date, Int>, ks: List<Date>) -> List<Int>
 
-                let on (m, k) = Option.withDefault(-1, Map.get(k, m))
+                let on (m, ks) = List.map(k -> Option.withDefault(-1, Map.get(k, m)), ks)
 
                 behavior times : (m: Map<Time, Int>) -> Map<Time, Int>
 
