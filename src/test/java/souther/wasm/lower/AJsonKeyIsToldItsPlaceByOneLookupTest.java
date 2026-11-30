@@ -174,41 +174,57 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     }
 
     /**
-     * Past what a handful of names show: fields read by their keys in an order that is neither the
-     * declared one nor its reverse, and tags, each in a table that has names lying beside the slot
-     * they hash to, and tags one of which lies past the last slot, in the first — which this
-     * requires, so that it cannot stop being so. Every name is looked up whatever the table's size,
-     * so the sizes are the fewest names that give a table both: sixteen field names put four beside
-     * their slot, and twenty-six tags put five, one of them round to the first slot.
+     * Names in a table that has names lying beside the slot they hash to, and a tag past the last
+     * slot, in the first — which this requires, so that it cannot stop being so. Sixteen fields and
+     * twenty-six tags are the fewest names that give a table both.
      */
     @Test
-    void manyNamesAreEachFoundInATableWithCollisions() {
-        int fields = 16;
-        int tags = 26;
-        assertThat(probed("n", fields)[0]).as("field names not at the slot they hash to").isPositive();
-        assertThat(probed("Cn", tags)[0]).as("tags not at the slot they hash to").isPositive();
-        assertThat(probed("Cn", tags)[1]).as("tags past the last slot, in the first").isPositive();
+    void namesBesideTheirSlotAndPastTheLastAreEachFound() {
+        assertThat(probed("n", 16)[0]).as("field names not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", 26)[0]).as("tags not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", 26)[1]).as("tags past the last slot, in the first").isPositive();
 
+        everyNameIsFound(16, 26);
+    }
+
+    /**
+     * Two hundred and fifty fields, the most a shape may have, and three hundred tags, more than a
+     * byte numbers: what a name's place or a table's size written narrower than it is would come
+     * apart at. The same path as a few names, and not the same thing to get wrong.
+     */
+    @Test
+    void theMostFieldsAShapeHasAndMoreTagsThanAByteNumbersAreEachFound() {
+        assertThat(probed("n", 250)[0]).as("field names not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", 300)[0]).as("tags not at the slot they hash to").isPositive();
+
+        everyNameIsFound(250, 300);
+    }
+
+    /**
+     * A shape of {@code fields} fields read by its keys in an order that is neither the declared
+     * one nor its reverse, and every one of {@code tags} tags, in one list.
+     */
+    private static void everyNameIsFound(int fields, int tags) {
         String declared = IntStream.range(0, fields).mapToObj(i -> "n" + i + ": String")
                 .collect(Collectors.joining(", "));
         String cases = IntStream.range(0, tags).mapToObj(i -> "Cn" + i).collect(Collectors.joining(" | "));
         String types = IntStream.range(0, tags).mapToObj(i -> "data Cn" + i).collect(Collectors.joining("\n"));
         String source = "module many\n\ndata W = { " + declared + " }\n\n" + types + "\n\ndata K = " + cases
                 + "\n\nbehavior echo : (w: W) -> W\n\nlet echo (w) = w\n\n"
-                + "behavior kind : (k: K) -> K\n\nlet kind (k) = k\n";
+                + "behavior kinds : (ks: List<K>) -> List<K>\n\nlet kinds (ks) = ks\n";
         Running module = Running.linked(Compiled.module(Compiled.program(List.of(source))));
         List<Integer> order = new java.util.ArrayList<>(IntStream.range(0, fields).boxed().toList());
         java.util.Collections.shuffle(order, new java.util.Random(5));
         String shuffled = order.stream().map(i -> "\"n" + i + "\":\"v" + i + "\"").collect(Collectors.joining(","));
         String inOrder = IntStream.range(0, fields).mapToObj(i -> "\"n" + i + "\":\"v" + i + "\"")
                 .collect(Collectors.joining(","));
+        String every = IntStream.range(0, tags).mapToObj(i -> "\"Cn" + i + "\"")
+                .collect(Collectors.joining(",", "[", "]"));
 
         assertThat(module.answerOf("many.echo", "[{" + shuffled + "}]"))
                 .isEqualTo("{\"value\":{" + inOrder + "}}");
-        for (int i = 0; i < tags; i++) {
-            assertThat(module.answerOf("many.kind", "[\"Cn" + i + "\"]"))
-                    .isEqualTo("{\"value\":\"Cn" + i + "\"}");
-        }
+        assertThat(module.answerOf("many.kinds", "[" + every + "]"))
+                .isEqualTo("{\"value\":" + every + "}");
     }
 
     /**
