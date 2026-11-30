@@ -43,6 +43,11 @@ public final class Running {
         this.slots = slots;
     }
 
+    /** The instance itself, for what lays values out in its memory ({@link CanonicalValues}). */
+    public Instance instance() {
+        return instance;
+    }
+
     /** The slot each function {@link #runtimeWithSlots} was asked to put in the table went to. */
     private final java.util.Map<String, Integer> slots;
 
@@ -188,6 +193,16 @@ public final class Running {
      * @throws AssertionError where the module carries no such section
      */
     public static String customSection(byte[] module, String name) {
+        return section(module, name)
+                .orElseThrow(() -> new AssertionError("the module carries no " + name));
+    }
+
+    /** Whether a module carries a custom section of that name. */
+    public static boolean carries(byte[] module, String name) {
+        return section(module, name).isPresent();
+    }
+
+    private static java.util.Optional<String> section(byte[] module, String name) {
         int at = 8;
         while (at < module.length) {
             int id = module[at++] & 0xff;
@@ -199,12 +214,13 @@ public final class Running {
                 int nameAt = (int) length[1];
                 int from = nameAt + (int) length[0];
                 if (new String(module, nameAt, (int) length[0], StandardCharsets.UTF_8).equals(name)) {
-                    return new String(module, from, end - from, StandardCharsets.UTF_8);
+                    return java.util.Optional.of(
+                            new String(module, from, end - from, StandardCharsets.UTF_8));
                 }
             }
             at = end;
         }
-        throw new AssertionError("the module carries no " + name);
+        return java.util.Optional.empty();
     }
 
     /** An unsigned LEB128 at {@code at}: the value, and where what follows it starts. */
