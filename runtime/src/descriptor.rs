@@ -98,9 +98,10 @@
 //!   table's, at 144 or 2584 — so that a lookup read as many slots as there were keys. The hash of a
 //!   key is `mixed` (the finalizer of 32-bit MurmurHash3, which carries each bit of its input into
 //!   the whole of its result) masked to the slots, and the compiler computes the same thing
-//!   (`IndexHash`). Tested at every 4-aligned stride up to 4096 and tables of up to 4000 keys, no key
-//!   lies more than a few dozen slots from where it hashes to and the mean is under one. That is
-//!   what was looked at and not a guarantee about every set of keys: the worst case of linear
+//!   (`IndexHash`). At the strides a weak hash piles keys up at (each power of two up to 4096,
+//!   multiples of Fibonacci numbers, a descriptor's own sizes) and tables of up to 4000 keys, no key
+//!   lies more than a few dozen slots from where it hashes to and the mean is under one
+//!   (`CaseIndexTest`). That is what is looked at and not a guarantee about every set of keys: the worst case of linear
 //!   probing is as many slots as there are, which is what the reader's stop above bounds.
 //! * The hash of a name is FNV-1a over its bytes, then `mixed`, masked to the slots; the table's
 //!   slots hold where a name is written, how long it is and its place, and a name is found where
