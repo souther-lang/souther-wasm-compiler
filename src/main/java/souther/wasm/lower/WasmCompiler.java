@@ -1342,15 +1342,18 @@ public final class WasmCompiler {
                     if (made < 0 && asksWhatItWasMadeAs(leaves)) {
                         made = madeAs(out, answer);
                     }
-                    // The answer is one leaf, so the comparisons stop at the one it is.
-                    out.block();
-                    int told = out.depth();
-                    for (TypeSymbol leaf : leaves) {
-                        isLeaf(out, answer, made, leaf);
-                        out.ifNotZero().constant(covering.get(leaf)).localSet(word)
-                                .leave(out.depth() - told).end();
+                    // The leaves that set the same rules are asked together, as a case's leaves are
+                    // ({@link #comparedWithEach}): every leaf compared, and no branch for each,
+                    // which is what comparing is costed as. The answer is one leaf, so at most
+                    // one of these holds, and the word is the rules of that one.
+                    Map<Integer, List<TypeSymbol>> byRules = new LinkedHashMap<>();
+                    covering.forEach((leaf, bits) ->
+                            byRules.computeIfAbsent(bits, ignored -> new ArrayList<>()).add(leaf));
+                    for (Map.Entry<Integer, List<TypeSymbol>> each : byRules.entrySet()) {
+                        out.constant(each.getKey()).localGet(word);
+                        comparedWithEach(out, answer, made, each.getValue());
+                        out.select().localSet(word);
                     }
-                    out.end();
                 } else {
                     Map<Integer, Integer> table = new LinkedHashMap<>();
                     covering.forEach((leaf, bits) -> table.put(leafDescriptor(leaf), bits));
@@ -2766,27 +2769,29 @@ public final class WasmCompiler {
                         .constant(-1).compares(BodyWriter.Comparison.UNEQUAL);
                 return;
             }
+            comparedWithEach(out, cell, made, leaves);
+        }
+
+        /**
+         * Leaves on the stack whether a value is one of some leaves by comparing it with each: a
+         * scalar by its tag, a declared leaf by what {@link #madeAs} put in {@code made}. Every
+         * leaf is compared, without a branch for each.
+         */
+        private void comparedWithEach(BodyWriter out, int cell, int made, List<TypeSymbol> leaves) {
             for (int i = 0; i < leaves.size(); i++) {
-                isLeaf(out, cell, made, leaves.get(i));
+                TypeSymbol leaf = leaves.get(i);
+                if (leaf instanceof TypeSymbol.Primitive scalar) {
+                    // A scalar holds no descriptor: it is what its tag says.
+                    out.localGet(cell).load(0).constant(tagOf(scalar))
+                            .compares(BodyWriter.Comparison.EQUAL);
+                } else {
+                    out.localGet(made).constant(leafDescriptor(leaf))
+                            .compares(BodyWriter.Comparison.EQUAL);
+                }
                 if (i > 0) {
                     // Either of them: a case answers for each of the leaves it covers.
                     out.or();
                 }
-            }
-        }
-
-        /**
-         * Leaves on the stack whether a value is one leaf, by comparing: a scalar by its tag, a
-         * declared leaf by what {@link #madeAs} put in {@code made}.
-         */
-        private void isLeaf(BodyWriter out, int cell, int made, TypeSymbol leaf) {
-            if (leaf instanceof TypeSymbol.Primitive scalar) {
-                // A scalar holds no descriptor: it is what its tag says.
-                out.localGet(cell).load(0).constant(tagOf(scalar))
-                        .compares(BodyWriter.Comparison.EQUAL);
-            } else {
-                out.localGet(made).constant(leafDescriptor(leaf))
-                        .compares(BodyWriter.Comparison.EQUAL);
             }
         }
 
