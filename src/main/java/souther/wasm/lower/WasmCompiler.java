@@ -1305,10 +1305,11 @@ public final class WasmCompiler {
          * {@code w} for rule {@code 31w + i}, set where the rule is guarded by a case the answer is
          * a leaf of.
          *
-         * <p>Which leaf the answer is, is asked once for every rule and not once for each. The
-         * rules of one answer are all asked about the same value, and the leaf it is says which of
-         * them apply; asked again for each rule, a declaration of a few rules over a sum of many
-         * leaves cost a lookup or a run of comparisons a rule. So this is a match's question
+         * <p>Which leaf the answer is, is asked once for each word of rules and not once for each
+         * rule, which is once for a declaration of up to 31 rules. The rules
+         * of one answer are all asked about the same value, and the leaf it is says which of them
+         * apply; asked again for each rule, a declaration of a few rules over a sum of many leaves
+         * cost a lookup or a run of comparisons a rule. So this is a match's question
          * ({@link #armsOf}) with every arm the leaf is in answered rather than the first, told the
          * same way: a comparison with each leaf where those are few, one lookup in a table of them
          * where they are not.
