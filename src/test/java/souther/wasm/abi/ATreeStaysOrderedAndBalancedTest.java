@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -18,12 +20,18 @@ import souther.wasm.Running;
  * <p>What a set holds can be right while its tree is not: a rotation that keeps the order and gets a
  * size wrong, or a removal that leaves one side more than three times the other, answers every
  * question correctly and is only slower — until a later change reads the wrong size and puts a
- * member in the wrong place. So this does not ask the set what it holds. It walks the tree and holds
+ * member in the wrong place. So this does not ask the set what it holds. It reads the tree and holds
  * every node to the three things the tree is: its members in ascending order, its size the sizes
  * of its sides and one, and neither side more than three times the other where the two hold more
- * than one between them. After every change of a long run of them, in an order no tree grows
- * balanced from, putting in and then taking out; and the tree a set was before the run is still the
- * tree it was after it.
+ * than one between them; and to holding what was put in. After every change of a long run of them,
+ * in an order no tree grows balanced from, putting in and then taking out; and the tree a set was
+ * before the run is still the tree it was after it.
+ *
+ * <p>A node is written once, when a change makes it, and never after: a change makes new nodes
+ * along its path and shares the rest with the tree it was made from. So a node can break the rules
+ * only when it is made, and after each change only the nodes new to the tree are read and held to
+ * them; a node already held is not read again. At the end of each run the whole tree is held afresh,
+ * which is also what says a shared node was not written over.
  */
 class ATreeStaysOrderedAndBalancedTest {
 
@@ -33,37 +41,47 @@ class ATreeStaysOrderedAndBalancedTest {
     private static final int KIND_MAP = 9;
     /** Where a set's or a map's cell says which tree it is held as. */
     private static final int TREE = 16;
+    /** How many bytes a node is: key, value, the side before, the side after, size. */
+    private static final int NODE = 20;
 
     private final Running runtime = Running.runtimeWithSlots(RuntimeAbi.Operations.ORDER_INT);
+    /** What each {@code Int} cell this made holds, so that a key is told without asking the runtime. */
+    private final Map<Integer, Long> ints = new HashMap<>();
+    /** The nodes already held to the rules, and what each subtree is. */
+    private final Map<Integer, Subtree> held = new HashMap<>();
+
+    /** How many a subtree holds, and its first and last key. */
+    private record Subtree(int size, long first, long last) {
+    }
 
     @Test
     void keepsASetsTreeOrderedSizedAndBalancedThroughEveryChange() {
         int ints = descriptor(KIND_INT);
         int sets = descriptor(KIND_SET, ints);
         int set = made(RuntimeAbi.Kernels.SET_EMPTY, sets);
-        List<Integer> held = new ArrayList<>();
+        Map<Long, Long> members = new TreeMap<>();
 
         for (int x : scrambled(400, 7919)) {
             set = made(RuntimeAbi.Kernels.SET_INSERT, integer(x), set, sets);
-            held.add(x);
-            assertThat(walked(tree(set), false)).describedAs("after putting in %d", x)
-                    .isEqualTo(sortedKeys(held));
+            members.put((long) x, null);
+            check(tree(set), members, false, "after putting in " + x);
         }
         int before = set;
-        List<Long> all = walked(tree(before), false);
+        Map<Long, Long> all = new TreeMap<>(members);
+        checkAfresh(tree(before), all, false, "after putting in all");
 
         for (int x : scrambled(400, 104729)) {
             if (x % 3 == 0) {
                 continue;
             }
             set = made(RuntimeAbi.Kernels.SET_REMOVE, integer(x), set, sets);
-            held.remove(Integer.valueOf(x));
-            assertThat(walked(tree(set), false)).describedAs("after taking out %d", x)
-                    .isEqualTo(sortedKeys(held));
+            members.remove((long) x);
+            check(tree(set), members, false, "after taking out " + x);
         }
+        checkAfresh(tree(set), members, false, "after taking out all");
 
         // What every change since was made from is still what it was.
-        assertThat(walked(tree(before), false)).isEqualTo(all);
+        checkAfresh(tree(before), all, false, "the tree before the removals");
     }
 
     @Test
@@ -71,58 +89,78 @@ class ATreeStaysOrderedAndBalancedTest {
         int ints = descriptor(KIND_INT);
         int maps = descriptor(KIND_MAP, ints, ints);
         int map = made(RuntimeAbi.Kernels.MAP_EMPTY, maps);
-        TreeMap<Long, Long> held = new TreeMap<>();
+        Map<Long, Long> entries = new TreeMap<>();
 
         for (int x : scrambled(300, 7919)) {
             map = made(RuntimeAbi.Kernels.MAP_INSERT, integer(x), integer(10L * x), map, maps);
-            held.put((long) x, 10L * x);
+            entries.put((long) x, 10L * x);
         }
+        checkAfresh(tree(map), entries, true, "after putting in all");
         // A key put in again stands over its new value, and the tree keeps its shape.
         for (int x : scrambled(300, 104729)) {
             if (x % 2 == 0) {
                 map = made(RuntimeAbi.Kernels.MAP_INSERT, integer(x), integer(-x), map, maps);
-                held.put((long) x, (long) -x);
+                entries.put((long) x, (long) -x);
             } else if (x % 5 == 0) {
                 map = made(RuntimeAbi.Kernels.MAP_REMOVE, integer(x), map, maps);
-                held.remove((long) x);
+                entries.remove((long) x);
             }
-            assertThat(walked(tree(map), true)).describedAs("after changing %d", x)
-                    .isEqualTo(entries(held));
+            check(tree(map), entries, true, "after changing " + x);
         }
+        checkAfresh(tree(map), entries, true, "after changing all");
+    }
+
+    /** The whole tree held to the rules, none of its nodes taken as held already. */
+    private void checkAfresh(int tree, Map<Long, Long> members, boolean valued, String when) {
+        held.clear();
+        check(tree, members, valued, when);
     }
 
     /**
-     * The members a tree holds in the order it holds them, each key followed by its value where
-     * {@code valued}, having held every node to what the tree is.
+     * The tree's nodes not held yet held to the rules and to {@code members} — each key one of
+     * them, and where {@code valued} standing over its value — and the tree holding as many.
      */
-    private List<Long> walked(int node, boolean valued) {
-        List<Long> out = new ArrayList<>();
-        size(node, valued, out);
-        for (int i = valued ? 2 : 1; i < out.size(); i += valued ? 2 : 1) {
-            assertThat(out.get(i)).describedAs("in ascending order").isGreaterThan(out.get(i - (valued ? 2 : 1)));
+    private void check(int tree, Map<Long, Long> members, boolean valued, String when) {
+        List<String> broken = new ArrayList<>();
+        Subtree whole = subtree(tree, members, valued, broken);
+        int size = whole == null ? 0 : whole.size();
+        if (size != members.size()) {
+            broken.add("holds " + size + " where " + members.size() + " were put in");
         }
-        return out;
+        assertThat(broken).describedAs(when).isEmpty();
     }
 
-    /** How many a subtree holds, checked against what it says, and walked into {@code out}. */
-    private int size(int node, boolean valued, List<Long> out) {
+    /** What a subtree is, each node of it not held yet read once and held to the rules. */
+    private Subtree subtree(int node, Map<Long, Long> members, boolean valued, List<String> broken) {
         if (node == 0) {
-            return 0;
+            return null;
         }
-        int before = size(word(node + 8), valued, out);
-        out.add(intOf(word(node)));
-        if (valued) {
-            out.add(intOf(word(node + 4)));
+        Subtree known = held.get(node);
+        if (known != null) {
+            return known;
         }
-        int after = size(word(node + 12), valued, out);
-        assertThat(word(node + 16)).describedAs("the size a node says").isEqualTo(before + after + 1);
-        if (before + after > 1) {
-            assertThat(after).describedAs("the side after, beside the side before")
-                    .isLessThanOrEqualTo(DELTA * before);
-            assertThat(before).describedAs("the side before, beside the side after")
-                    .isLessThanOrEqualTo(DELTA * after);
+        ByteBuffer words = ByteBuffer.wrap(runtime.read(node, NODE)).order(ByteOrder.LITTLE_ENDIAN);
+        long key = intOf(words.getInt(0));
+        Subtree before = subtree(words.getInt(8), members, valued, broken);
+        Subtree after = subtree(words.getInt(12), members, valued, broken);
+        int b = before == null ? 0 : before.size();
+        int a = after == null ? 0 : after.size();
+        if (before != null && before.last() >= key || after != null && after.first() <= key) {
+            broken.add("the node of " + key + " is not in ascending order with its sides");
         }
-        return before + after + 1;
+        if (words.getInt(16) != b + a + 1) {
+            broken.add("the node of " + key + " says it holds " + words.getInt(16) + ", not " + (b + a + 1));
+        }
+        if (b + a > 1 && (a > DELTA * b || b > DELTA * a)) {
+            broken.add("the node of " + key + " has sides of " + b + " and " + a);
+        }
+        if (!members.containsKey(key) || valued && intOf(words.getInt(4)) != members.get(key)) {
+            broken.add("the node of " + key + " holds what was not put in");
+        }
+        Subtree made = new Subtree(b + a + 1,
+                before == null ? key : before.first(), after == null ? key : after.last());
+        held.put(node, made);
+        return made;
     }
 
     private int tree(int collection) {
@@ -154,11 +192,14 @@ class ATreeStaysOrderedAndBalancedTest {
     }
 
     private int integer(long value) {
-        return (int) runtime.callWith(RuntimeAbi.INT, value)[0];
+        int cell = (int) runtime.callWith(RuntimeAbi.INT, value)[0];
+        ints.put(cell, value);
+        return cell;
     }
 
     private long intOf(int cell) {
-        return runtime.callWith(RuntimeAbi.INT_VALUE, cell)[0];
+        Long value = ints.get(cell);
+        return value != null ? value : runtime.callWith(RuntimeAbi.INT_VALUE, cell)[0];
     }
 
     private int word(int address) {
@@ -167,18 +208,5 @@ class ATreeStaysOrderedAndBalancedTest {
 
     private static List<Integer> scrambled(int n, long by) {
         return IntStream.range(0, n).map(i -> (int) ((i * by) % n)).boxed().toList();
-    }
-
-    private static List<Long> sortedKeys(List<Integer> held) {
-        return held.stream().sorted().map(Long::valueOf).toList();
-    }
-
-    private static List<Long> entries(TreeMap<Long, Long> held) {
-        List<Long> out = new ArrayList<>();
-        held.forEach((key, value) -> {
-            out.add(key);
-            out.add(value);
-        });
-        return out;
     }
 }
