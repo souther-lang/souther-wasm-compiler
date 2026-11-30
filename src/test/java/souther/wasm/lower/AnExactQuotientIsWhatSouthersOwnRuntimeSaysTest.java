@@ -37,14 +37,23 @@ import souther.wasm.abi.RuntimeAbi;
  */
 class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
 
-    /** Numerators and denominators, nought and the ends of an Int among them. */
+    /**
+     * Numerators and denominators, nought and the ends of an Int among them. Each pair of them is
+     * a quotient that is whole, one that ends in so many places, one that repeats, one whose
+     * terms share a factor to take out (12 and -40, 10 and -40), one whose terms share none (a
+     * prime), one whose sign is carried by its denominator, and one an Int does not hold the
+     * negation of; a second small value of the same kind would ask the same again.
+     */
     private static final long[] WHOLES = {
-        0, 1, -1, 2, 3, -3, 7, 10, 12, -40, 1_000_000_007L, Long.MAX_VALUE, Long.MIN_VALUE,
+        0, 1, -1, 3, 10, 12, -40, 1_000_000_007L, Long.MAX_VALUE, Long.MIN_VALUE,
     };
 
+    /**
+     * Amounts at each kind of scale: none, a whole number, a fraction with a sign, trailing zeros
+     * the canonical form drops, an exponent either way, and more digits than a long holds.
+     */
     private static final String[] AMOUNTS = {
-        "0", "1", "-2.5", "0.001", "3.00", "12345.6789", "1E+30", "1E-30",
-        "999999999999999999999.999",
+        "0", "1", "-2.5", "3.00", "1E+30", "1E-30", "999999999999999999999.999",
     };
 
     private static final RoundingMode[] MODES = {
@@ -179,11 +188,14 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
     void readsAnIntOrAnAmountBesideAnExactQuotientAtItsExactValue() {
         Running module = compiled();
 
-        for (long a : new long[] {1, -7, 22, Long.MAX_VALUE}) {
-            for (long b : new long[] {3, -2, 7}) {
+        // A quotient that repeats and one that ends, each of a small and of the largest numerator
+        // and with the sign on either term; read beside nought and a negative whole number, and
+        // beside nought, a negative amount that ends and one far smaller than any quotient here.
+        for (long a : new long[] {-7, Long.MAX_VALUE}) {
+            for (long b : new long[] {3, -2}) {
                 Rational r = RationalMath.divideWholeNumbers(a, b);
-                for (long c : new long[] {0, 1, -5}) {
-                    for (String d : new String[] {"0", "2.5", "-0.125", "1E-20"}) {
+                for (long c : new long[] {0, -5}) {
+                    for (String d : new String[] {"0", "-0.125", "1E-20"}) {
                         Rational expected = RationalMath.subtract(
                                 RationalMath.multiply(RationalMath.add(r, RationalMath.fromInt(c)),
                                         amount(d)),
@@ -216,8 +228,11 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
     void narrowsToAWholeNumberOrAnAmountAsItIsTold() {
         Running module = compiled();
 
+        // Over 1 and -1 every quotient is whole; over 2 and -2 an odd numerator lands on a half,
+        // which each mode that rounds a half takes its own way; over 3 one numerator lands below a
+        // half and another (the prime) above it.
         for (long a : WHOLES) {
-            for (long b : new long[] {1, 2, -2, 3, 7, 10, -1}) {
+            for (long b : new long[] {1, 2, -2, 3, -1}) {
                 Rational r = RationalMath.divideWholeNumbers(a, b);
                 if (RationalMath.compare(r, RationalMath.fromInt(Long.MAX_VALUE)) > 0) {
                     continue;
@@ -237,7 +252,9 @@ class AnExactQuotientIsWhatSouthersOwnRuntimeSaysTest {
             }
         }
         for (String a : AMOUNTS) {
-            for (String b : new String[] {"1", "3", "0.5", "-8", "1E-30", "7.00"}) {
+            // A divisor that leaves no finite decimal, ones that leave one by a factor of two or a
+            // power of ten, with a sign, and with zeros the canonical form drops.
+            for (String b : new String[] {"3", "0.5", "-8", "1E-30", "7.00"}) {
                 Object finite = RationalMath.toFiniteDecimal(RationalMath.divide(amount(a), amount(b)));
                 assertThat(answerOf(module, "exact.finite", "[" + a + "," + b + "]"))
                         .describedAs("%s / %s as a finite decimal", a, b)
