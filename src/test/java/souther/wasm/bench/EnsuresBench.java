@@ -16,7 +16,8 @@ import souther.wasm.lower.LeafTelling;
  *
  * <p>Each export call folds over {@value #CALLS} values and calls the held behavior once for each,
  * from a body, so what is measured is the entry and its rules and not the crossing. Run by
- * {@code scripts/jfr-ensures.sh} as {@link LeafPositionBench} is run, one JVM under JFR a cell.
+ * {@code scripts/ensures-cost.sh} as {@link LeafPositionBench} is run, one JVM a cell, printing the
+ * CPU time of its thread a call over the calls it counted.
  *
  * <pre>
  * EnsuresBench always rules 0 seconds [telling]      rules guarded by nothing, over an Int
@@ -81,13 +82,19 @@ public final class EnsuresBench {
         for (int i = 0; i < 100; i++) {
             call(module, input, bytes);
         }
+        // The CPU time of this thread over the calls counted and nothing else: compiling and the
+        // calls that warm the interpreter up are before it.
+        java.lang.management.ThreadMXBean threads =
+                java.lang.management.ManagementFactory.getThreadMXBean();
         long end = System.nanoTime() + seconds * 1_000_000_000L;
+        long began = threads.getCurrentThreadCpuTime();
         int calls = 0;
         while (System.nanoTime() < end) {
             call(module, input, bytes);
             calls++;
         }
-        System.out.println("CALLS " + calls);
+        long spent = threads.getCurrentThreadCpuTime() - began;
+        System.out.printf("CPU_MS_PER_CALL %.4f%n", spent / 1e6 / calls);
     }
 
     /** {@code rules} clauses, each stating {@code rule}: the same one, so that a rule more is
