@@ -72,8 +72,12 @@ class AMapIsKeyedByAnyValueABodyHoldsTest {
         Running module = compiled();
         Random random = new Random(1003);
 
-        for (int round = 0; round < 12; round++) {
-            List<Long> xs = numbers(random, round < 6 ? 10 : 150);
+        // A walk's map starts with room for six entries and doubles when it is three quarters
+        // full: ten numbers, seven of them distinct, grow it once, and sixty, forty-seven of them
+        // distinct, three times. Both have negative and positive keys and keys that come again.
+        // More rounds of either size ask nothing new.
+        for (int many : new int[] {10, 60}) {
+            List<Long> xs = numbers(random, many);
             Map<Long, Long> grown = new TreeMap<>();
             for (long x : xs) {
                 grown.put(x, x * 10 + grown.size());
@@ -89,16 +93,18 @@ class AMapIsKeyedByAnyValueABodyHoldsTest {
         Running module = compiled();
         Random random = new Random(310);
 
-        for (int round = 0; round < 12; round++) {
+        // Once taking out and looking for a key the map holds, and once a key it does not: forty
+        // numbers lie below 40, so 40 is never one of them.
+        for (boolean held : new boolean[] {true, false}) {
             List<Long> xs = numbers(random, 40);
-            long gone = xs.isEmpty() ? 0 : xs.get(random.nextInt(xs.size()));
+            long gone = held ? xs.get(random.nextInt(xs.size())) : 40;
             Map<Long, Long> listed = new TreeMap<>();
             xs.forEach(x -> listed.put(x, x * 10));
             listed.remove(gone);
 
             assertThat(answerOf(module, "keyed.listed", "[" + json(xs) + "," + gone + "]"))
                     .isEqualTo(value(texts(listed)));
-            long k = random.nextInt(60) - 30;
+            long k = held ? xs.get(random.nextInt(xs.size())) : 40;
             assertThat(answerOf(module, "keyed.found", "[" + json(xs) + "," + k + "]"))
                     .isEqualTo(value(Long.toString(xs.contains(k) ? k * 10 : -1)));
             assertThat(answerOf(module, "keyed.found", "[" + json(xs) + ",1000]"))
