@@ -183,7 +183,7 @@ describe("a binding", () => {
   it("does not let a name in the module it is generated from end the comment it is named in", () => {
     // A module is read as it is, and one written by hand can name a declaration whatever it likes.
     const surface = {
-      version: 4,
+      version: 5,
       modules: [],
       declarations: [{ module: "m", name: "X */ export const injected = 1; /*", by: "module", published: true, is: "unit" }],
     } satisfies Surface;

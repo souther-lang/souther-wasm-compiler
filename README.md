@@ -133,7 +133,11 @@ it. A product says its fields, a newtype the type it is written as, a sum its ca
 travel in (a bare tag, or the tag under one key and a wrapped case under another), and the first two
 the rules a value is held to, by name and in the order a failure is decided in. What a rule says is
 not there: a caller is told a value broke one, and checking it again in the caller's language would
-be the rule written twice. An `option` is where absence is written, and where it stands says how — a
+be the rule written twice. A behavior that declares what its answer keeps (`ensures`) says so the
+same way, under `ensures`: whether the module holds it where its body answers (`callee`) or where a
+host's answer crosses in (`crossing`), and each rule by its name and the case it is held of. Every
+answer goes through those rules before a caller sees it, and one that breaks a rule ends the call
+as `ENSURES_NOT_HELD`. An `option` is where absence is written, and where it stands says how — a
 field leaves its key out, and an element or a map's value writes `null`. The object carries a
 `version`, which moves when what it says is read differently, and a reader refuses a version it
 does not read rather than reading it as one it does: the JavaScript glue refuses a module whose

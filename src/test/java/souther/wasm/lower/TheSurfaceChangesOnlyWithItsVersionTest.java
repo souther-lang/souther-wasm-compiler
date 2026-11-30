@@ -38,7 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 class TheSurfaceChangesOnlyWithItsVersionTest {
 
     /** The words a value at a key of these names is one of, which a reader dispatches on. */
-    private static final Set<String> VOCABULARY = Set.of("is", "by", "implementation", "scalar");
+    private static final Set<String> VOCABULARY = Set.of("is", "by", "implementation", "scalar", "held");
 
     private static final String ON_THE_PATH = """
             module lib.rates exposing ( Rate, rateFor )
@@ -93,8 +93,11 @@ class TheSurfaceChangesOnlyWithItsVersionTest {
             let price (wide, codes, seen, byCode) = List.length(codes)
 
             behavior injected : (code: Code) -> Decimal
+                ensures kept = value >= 0.0m || code == code
 
             behavior pick : (n: Int) -> Colour | Missing | Int
+                ensures Missing -> n > 0
+                ensures Int -> value == n
             let pick (n) = if n > 1 then Red else if n > 0 then Missing else n
 
             behavior rated : (n: Int) -> Rate

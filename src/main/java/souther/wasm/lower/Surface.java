@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
+import souther.compiler.core.Contract;
+import souther.compiler.core.EnsuresEnforcement;
 import souther.compiler.core.ValueShape;
 import souther.compiler.program.CheckedAlternativesForm;
 import souther.compiler.program.CheckedBehavior;
@@ -65,12 +67,15 @@ final class Surface {
      * ({@code "decode"}). Version 3 says, of a behavior the program reaches out for, the number a
      * call out carries for it ({@code "reachOut"}), which a section of its own used to say beside
      * the surface. Version 4 says a behavior's {@code "export"} only where its module publishes
-     * it, which is only where the module exports it. What each version says is held to a file
+     * it, which is only where the module exports it. Version 5 says, of a behavior that declares
+     * what its answer keeps, where the module holds it and of which case each rule is
+     * ({@code "ensures"}): a module of version 4 or before held no answer to it. What each
+     * version says is held to a file
      * named for it by
      * {@code TheSurfaceChangesOnlyWithItsVersionTest}, so what it says cannot change while this
      * stays where it is.
      */
-    static final int VERSION = 4;
+    static final int VERSION = 5;
 
     private final CheckedProgram program;
     private final Map<TypeSymbol.AtModule, Integer> decodable = new LinkedHashMap<>();
@@ -147,8 +152,36 @@ final class Surface {
                 // Only where a call is made out of the module, which is where a number is carried.
                 + (reachOut.containsKey(behavior.name())
                         ? ",\"reachOut\":" + reachOut.get(behavior.name()) : "")
+                + ensures(behavior.ensures())
                 + ",\"parameters\":" + parameters
                 + ",\"answers\":" + output(signature.output()) + "}";
+    }
+
+    /**
+     * What a behavior declares its answer keeps, where it does: where the module holds it, and
+     * each rule by its name and the case it is held of, or none where it is held of every answer.
+     *
+     * <p>What is held and not how. The rules themselves are the module's to run, every answer
+     * going through them before a caller sees it; a host is told that much so that it knows an
+     * answer it gives can end the call, and of which behavior and which case.
+     */
+    private String ensures(EnsuresEnforcement enforcement) {
+        String held = switch (enforcement) {
+            case EnsuresEnforcement.NoContract _ -> null;
+            case EnsuresEnforcement.AtTheCallee _ -> "callee";
+            case EnsuresEnforcement.AtEachCrossing _ -> "crossing";
+        };
+        if (held == null) {
+            return "";
+        }
+        StringJoiner rules = new StringJoiner(",", "[", "]");
+        for (Contract.Rule rule : enforcement.contract().rules()) {
+            rules.add("{\"name\":" + rule.clause().map(Surface::quoted).orElse("null")
+                    + ",\"case\":" + (rule.guard() instanceof Contract.Guard.Case selected
+                            ? symbol(selected.selected().name()) : "null")
+                    + "}");
+        }
+        return ",\"ensures\":{\"held\":" + quoted(held) + ",\"rules\":" + rules + "}";
     }
 
     /** Who answers a call: the program, whoever loads it, nobody yet, or another build. */

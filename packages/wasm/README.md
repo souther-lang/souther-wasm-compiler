@@ -134,6 +134,11 @@ try {
 }
 ```
 
+A supplied answer of the right type is then held to what its behavior declares with `ensures`, as
+an answer the model's own body gives is. One that does not keep it ends the call as an `Ended`
+whose `reason` is 11, a behavior's answer not keeping what it promised, and the surface says which behaviors declare a rule and of
+which case each is.
+
 A type a value can be read as on its own is a raoh-ts `Decoder`. A value the model knows whole is
 read by the model's own decoder; where a page reads something the model has no part in, such as a
 box a person ticks to agree to terms, it reads it with Raoh, the model's types as its parts:
