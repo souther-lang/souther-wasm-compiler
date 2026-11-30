@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.nio.file.attribute.PosixFilePermission;
@@ -321,6 +322,39 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(into).exists();
     }
 
+    /**
+     * A row is held to the step limit among the properties of the run, and not to the JVM's. The
+     * JVM running this names none, so a check that read it in place of the run's would let the row
+     * come back in both runs below.
+     */
+    @Test
+    void holdsARowToTheStepLimitItsRunNames(@TempDir Path room) throws IOException {
+        Path source = Files.writeString(room.resolve("limits.sou"), """
+                module limits
+
+                data N = Int
+                data Out = Int
+
+                partial let spin (n: Int): Int = if n == 0 then 0 else spin(n - 1)
+
+                behavior run : (n: N) -> Out constructs Out
+
+                let run (n) = Out(spin(n.value))
+
+                example run
+                  | "counts down": (N(200)) -> Out(0)
+                """);
+
+        Ran spare = run(Map.of(), source.toString(), "-o", room.resolve("spare.wasm").toString());
+        assertThat(spare.complained()).describedAs("the control: with steps to spare").isEmpty();
+        assertThat(spare.status()).isZero();
+
+        Ran held = run(Map.of("souther.example.step.limit", "100"), source.toString(), "-o",
+                room.resolve("held.wasm").toString());
+        assertThat(held.status()).isNotZero();
+        assertThat(held.complained()).contains("E1910");
+    }
+
     @Test
     void saysWhereARefusedProgramIsWrittenAndQuotesIt(@TempDir Path room) throws IOException {
         Path source = Files.writeString(room.resolve("bad.sou"), """
@@ -602,10 +636,16 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
     }
 
     private static Ran run(String... arguments) {
+        return run(Map.of(), arguments);
+    }
+
+    /** As above, in a run whose properties also hold {@code properties}. */
+    private static Ran run(Map<String, String> properties, String... arguments) {
         ByteArrayOutputStream said = new ByteArrayOutputStream();
         ByteArrayOutputStream complained = new ByteArrayOutputStream();
-        int status = new Main().run(List.of(arguments), new Environment(Map.of(),
-                Map.of("user.home", System.getProperty("user.home")), Path.of(""),
+        Map<String, String> given = new HashMap<>(properties);
+        given.put("user.home", System.getProperty("user.home"));
+        int status = new Main().run(List.of(arguments), new Environment(Map.of(), given, Path.of(""),
                 InputStream.nullInputStream(),
                 new PrintStream(said, true, StandardCharsets.UTF_8),
                 new PrintStream(complained, true, StandardCharsets.UTF_8), false,

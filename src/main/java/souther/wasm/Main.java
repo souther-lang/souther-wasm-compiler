@@ -196,7 +196,8 @@ public final class Main implements TargetCommand {
         byte[] written;
         String offers = null;
         try {
-            CheckedProgram program = CheckedProgram.of(read, ModulePath.EMPTY);
+            CheckedProgram program = CheckedProgram.of(read, ModulePath.EMPTY,
+                    environment.compileTerms());
             // A typed component and the interfaces written of it come of one compile, so that
             // what the file says the component offers is what the component was built to.
             TypedOffering typedOffering = null;
