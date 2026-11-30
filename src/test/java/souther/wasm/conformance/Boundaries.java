@@ -15,6 +15,7 @@ import net.unit8.raoh.Result;
 import net.unit8.raoh.decode.Decoder;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
+import souther.wasm.abi.RuntimeAbi;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
@@ -120,12 +121,15 @@ final class Boundaries {
         if (number == null) {
             throw new IllegalStateException(type + " is no type the module reads on its own");
         }
+        // The instance is every case's, so what a reading took of the arena is handed back.
         String written = input.toString();
+        int mark = running.call(RuntimeAbi.ALLOC_MARK);
         int at = running.staged(written);
         long[] answer = running.callWith("__souther_decode", number, at,
                 written.getBytes(StandardCharsets.UTF_8).length);
         JsonNode read = JSON.readTree(new String(
                 running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8));
+        running.call(RuntimeAbi.ALLOC_RESET, mark);
         if (read.has("value")) {
             ObjectNode decoded = JSON.createObjectNode();
             decoded.put("value", "decoded");
