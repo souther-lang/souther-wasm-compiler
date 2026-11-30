@@ -20,7 +20,9 @@ import souther.compiler.abort.AbortKind;
 import souther.compiler.abort.AbortSet;
 import souther.compiler.core.BlockReaches;
 import souther.compiler.core.Composition;
+import souther.compiler.core.Contract;
 import souther.compiler.core.Core;
+import souther.compiler.core.EnsuresEnforcement;
 import souther.compiler.core.Kernel;
 import souther.compiler.core.ValueShape;
 import souther.compiler.program.CheckedBehavior;
@@ -370,6 +372,7 @@ public final class WasmCompiler {
             reachOut.put(each.name(), reachOut.size());
         }
         List<Composed> composed = new ArrayList<>();
+        List<Holding> holding = new ArrayList<>();
         // The entry another module reads a published value through, by the value. Apart from
         // `reached`, which holds the value's own function under the same name.
         Map<ValueName, Integer> entries = new HashMap<>();
@@ -400,20 +403,34 @@ public final class WasmCompiler {
                 int arity = behavior.signature().takes().size();
                 int index = fragment.declare(overCells(fragment, arity));
                 reached.put(behavior.name(), index);
+                // What `reached` holds for a behavior is where its answer is settled, which is
+                // where what it declares of its answer is held. So every way an answer comes about
+                // — a body, a host, stages — is written as the function the entry calls, and every
+                // way in — an export, a call from a body, a stage — goes through the entry.
+                Contract contract = heldHere(behavior);
+                int implementation = index;
+                if (contract != null) {
+                    implementation = fragment.declare(overCells(fragment, arity));
+                    holding.add(new Holding(index, behavior, contract, implementation));
+                }
                 // Reached out for, and the two reasons are one call. What a module holds for a
                 // behavior nobody in this program wrote is the same either way; which of them it
                 // is is what the module says about itself, not how the call is made.
                 if (isReachedOutFor(behavior)) {
-                    injected.add(new Crossing(index, behavior, reachOut.get(behavior.name())));
+                    injected.add(new Crossing(implementation, behavior,
+                            reachOut.get(behavior.name())));
                     continue;
                 }
                 if (behavior.implementation() instanceof CheckedImplementation.Composed held) {
-                    composed.add(new Composed(index, behavior, held.composition()));
+                    composed.add(new Composed(implementation, behavior, held.composition()));
                     continue;
                 }
                 Body body = bodyOf(behavior);
-                written.add(new Written(index, body.parameters(), body.body(), behavior.name(),
-                        Set.copyOf(behavior.requirements())));
+                // Its body never goes back to its top past the entry, which would leave each call
+                // but the first unheld: a behavior does not call itself (E1608), so no call in its
+                // body is one `overValues` turns into a loop.
+                written.add(new Written(implementation, body.parameters(), body.body(),
+                        behavior.name(), Set.copyOf(behavior.requirements())));
             }
         }
 
@@ -436,6 +453,11 @@ public final class WasmCompiler {
         }
         for (Composed each : composed) {
             fragment.write(each.index(), emitter.composing(each));
+        }
+        // Before the checks of the types are written, because a rule may make a value of a type
+        // and asking for its descriptor is what declares its check.
+        for (Holding each : holding) {
+            fragment.write(each.index(), emitter.holding(each));
         }
         int stringToString = fragment.functionType(
                 List.of(Type.I32, Type.I32), List.of(Type.I32, Type.I32));
@@ -828,6 +850,43 @@ public final class WasmCompiler {
             Set<ValueName.Behavior> requirements) {
     }
 
+    /**
+     * A behavior whose answer this module holds to what it declares: where its entry goes, which
+     * is what {@code reached} holds for it, and where the function that comes to the answer is.
+     */
+    private record Holding(int index, CheckedBehavior behavior, Contract contract,
+            int implementation) {
+    }
+
+    /**
+     * What a behavior declares of its answer that this module holds every answer of it to, or
+     * null where it declares nothing.
+     *
+     * <p>Where it is held is Souther's answer ({@link EnsuresEnforcement}), and in one module both
+     * of its answers come to the same place. An answer from a body is held where the body answers;
+     * one from a host is held where it crosses in, and every crossing in of it in this module goes
+     * through the one function that reaches out for it, so holding it there holds it at each.
+     *
+     * <p>A behavior another build implements is held where that build answers, which this module
+     * has no way to know does: the host stands between the two. So it is refused rather than
+     * written to answer unheld.
+     */
+    private static @Nullable Contract heldHere(CheckedBehavior behavior) {
+        return switch (behavior.ensures()) {
+            case EnsuresEnforcement.NoContract _ -> null;
+            case EnsuresEnforcement.AtEachCrossing(Contract contract) -> contract;
+            case EnsuresEnforcement.AtTheCallee(Contract contract) -> {
+                if (behavior.implementation()
+                        instanceof CheckedImplementation.ImplementedElsewhere) {
+                    throw new NotLowered(behavior.name() + " declares what its answer keeps and is"
+                            + " implemented by another build, and this backend has no way to hold"
+                            + " that build's answer to it");
+                }
+                yield contract;
+            }
+        };
+    }
+
     /** What a behavior's implementation says, or why this backend cannot write it. */
     private record Body(List<Core.Binder> parameters, Core body) {
     }
@@ -1159,7 +1218,7 @@ public final class WasmCompiler {
             for (int i = 0; i < takes.size(); i++) {
                 out.localGet(i);
             }
-            out.call(reached.get(stages.get(0).behavior())).localSet(running);
+            out.call(functionOf(reached, stages.get(0).behavior(), "body")).localSet(running);
 
             out.block();
             for (int i = 1; i < stages.size(); i++) {
@@ -1168,11 +1227,103 @@ public final class WasmCompiler {
                     accepts(out, running, accepted.accepted());
                     out.ifZero().leave(1).end();
                 }
-                out.localGet(running).call(reached.get(stage.behavior())).localSet(running);
+                out.localGet(running).call(functionOf(reached, stage.behavior(), "body"))
+                        .localSet(running);
             }
             out.end();
 
             return out.localGet(running).body();
+        }
+
+        /**
+         * A behavior's entry where what it declares of its answer is held: the function that
+         * comes to the answer called with the arguments, and every rule whose case the answer is
+         * held of it, against the arguments it was called with.
+         *
+         * <p>Every rule and not the first. A declaration states a conjunction, and one answer may
+         * be a case of two arms — a leaf of two sums the output names — so a guard here decides
+         * whether its rule applies and never which rule does, as a match's arm would.
+         *
+         * <p>An answer that does not keep a rule ends the call, for the reason Souther gives a
+         * clause that is not held ({@link EnsuresEnforcement#aborts}). There is no case for it
+         * and no other answer to give.
+         */
+        byte[] holding(Holding held) {
+            CheckedBehavior behavior = held.behavior();
+            Contract contract = held.contract();
+            int arity = behavior.signature().takes().size();
+            if (contract.params().size() != arity) {
+                throw new IllegalStateException(behavior.name() + " takes " + arity
+                        + " arguments and declares its answer of " + contract.params().size());
+            }
+            out = new BodyWriter(arity, 0);
+            locals = new HashMap<>();
+            writing = behavior.name();
+            requirementsInScope = Set.copyOf(behavior.requirements());
+            for (int i = 0; i < arity; i++) {
+                locals.put(contract.params().get(i).binding(), i);
+                out.localGet(i);
+            }
+            int answer = scratch();
+            out.call(held.implementation()).localSet(answer);
+
+            int notHeld = WasmAbortMapping.representationOf(onlyKindOf(behavior.ensures()));
+            int made = contract.rules().stream()
+                    .map(Contract.Rule::guard)
+                    .anyMatch(guard -> guard instanceof Contract.Guard.Case selected
+                            && selected.selected().refinement() instanceof Refinement.Direct
+                            && asksWhatItWasMadeAs(selected.selected().atoms()))
+                    ? madeAs(out, answer) : -1;
+            for (Contract.Rule rule : contract.rules()) {
+                Refinement refinement = null;
+                if (rule.guard() instanceof Contract.Guard.Case selected) {
+                    refinement = selected.selected().refinement();
+                    applies(out, selected.selected(), answer, made);
+                    out.ifNotZero();
+                }
+                if (!(refinement instanceof Refinement.OptionAbsent)) {
+                    // What the case holds is what `value` is read as, and where it holds nothing
+                    // the rule refers to the answer only through its guard.
+                    int value = scratch();
+                    out.localGet(answer);
+                    if (refinement instanceof Refinement.OptionPresent) {
+                        out.call(calls.of(RuntimeAbi.HELD));
+                    }
+                    out.localSet(value);
+                    locals.put(rule.value(), value);
+                }
+                truth(out, rule.condition());
+                out.ifZero()
+                        .constant(notHeld)
+                        .constant(0)
+                        .constant(0L)
+                        .constant(0L)
+                        .call(calls.of(RuntimeAbi.ABORT))
+                        .unreachable()
+                        .end();
+                if (refinement != null) {
+                    out.end();
+                }
+            }
+            return out.localGet(answer).body();
+        }
+
+        /** Leaves on the stack whether an answer is the case a rule is guarded by. */
+        private void applies(BodyWriter out, ResolvedCase selected, int answer, int made) {
+            switch (selected.refinement()) {
+                case Refinement.OptionPresent _ ->
+                        out.localGet(answer).call(calls.of(RuntimeAbi.IS_SOME));
+                case Refinement.OptionAbsent _ ->
+                        out.localGet(answer).call(calls.of(RuntimeAbi.IS_SOME)).constant(0)
+                                .compares(BodyWriter.Comparison.EQUAL);
+                case Refinement.Direct _ -> {
+                    if (selected.atoms().isEmpty()) {
+                        throw new NotLowered(writing
+                                + " declares a rule of a case this backend can tell no value by");
+                    }
+                    isOneOf(out, answer, made, selected.atoms());
+                }
+            }
         }
 
         /** Leaves on the stack whether the running value is one of the cases a stage accepts. */
@@ -1874,15 +2025,22 @@ public final class WasmCompiler {
         /** A call to the function {@code functions} holds for {@code name}, with its arguments. */
         private void reach(BodyWriter out, Core.Call call, Map<ValueName, Integer> functions,
                            ValueName name, String what) {
+            int index = functionOf(functions, name, what);
+            for (Core argument : call.args()) {
+                value(out, argument);
+            }
+            out.call(index);
+        }
+
+        /** The function {@code functions} holds for {@code name}, or the reach refused where it
+         *  holds none: for a call from a body and for a stage alike. */
+        private int functionOf(Map<ValueName, Integer> functions, ValueName name, String what) {
             Integer index = functions.get(name);
             if (index == null) {
                 throw new NotLowered(writing + " reaches " + name
                         + ", which this program declares no " + what + " for here");
             }
-            for (Core argument : call.args()) {
-                value(out, argument);
-            }
-            out.call(index);
+            return index;
         }
 
         /** Whether a call is the declaration being written calling itself. */
@@ -2939,6 +3097,18 @@ public final class WasmCompiler {
                 throw new IllegalStateException(
                         "this backend emits one abort for " + site + ", which the program answers "
                                 + reasons.kinds().size() + " reasons for: " + reasons);
+            }
+            return reasons.kinds().iterator().next();
+        }
+
+        /** The one {@link AbortKind} holding a behavior's answer ends a run for, read off where
+         *  Souther says it is held ({@link EnsuresEnforcement#aborts}), as a site's is. */
+        private AbortKind onlyKindOf(EnsuresEnforcement held) {
+            AbortSet reasons = held.aborts();
+            if (reasons.kinds().size() != 1) {
+                throw new IllegalStateException("this backend emits one abort for " + held
+                        + ", which Souther answers " + reasons.kinds().size() + " reasons for: "
+                        + reasons);
             }
             return reasons.kinds().iterator().next();
         }
