@@ -29,6 +29,13 @@ import tools.jackson.databind.JsonNode;
  */
 public final class CanonicalValues {
 
+    /**
+     * The key a case of a sum is tagged under in a document, which is the only one this lays out or
+     * reads: a module whose surface tags a case under another is refused where it is read
+     * ({@code BehaviorCases}).
+     */
+    public static final String TAG = "type";
+
     private final TypedOffering offering;
     private final CanonicalAbi abi;
     /** What each name WIT writes is in the model, which a value read back is written with. */
@@ -97,7 +104,7 @@ public final class CanonicalValues {
                 }
             }
             case WitType.Variant variant -> {
-                String tag = value.path("type").asString(null);
+                String tag = value.path(TAG).asString(null);
                 if (tag == null) {
                     throw new IllegalArgumentException(value + " is a case of " + variant.name()
                             + " and says not which");
@@ -144,8 +151,7 @@ public final class CanonicalValues {
                 case "s64", "u64" -> String.valueOf(memory.readLong(at));
                 case "s32", "u32" -> String.valueOf(memory.readInt(at));
                 case "bool" -> String.valueOf(memory.read(at) != 0);
-                case "string" -> quoted(memory.readString(memory.readInt(at),
-                        memory.readInt(at + 4)));
+                case "string" -> quoted(textAt(in, at));
                 default -> throw unwritten(primitive);
             };
             case WitType.Record record -> {
@@ -160,7 +166,7 @@ public final class CanonicalValues {
             }
             case WitType.Variant variant -> {
                 WitType.Case taken = variant.cases().get(discriminantAt(in, type, at));
-                String tag = "{\"type\":" + quoted(named(taken.name()));
+                String tag = "{" + quoted(TAG) + ":" + quoted(named(taken.name()));
                 if (taken.carries() == null) {
                     yield tag + "}";
                 }
@@ -216,12 +222,30 @@ public final class CanonicalValues {
         if (which != abi.caseNumber(refusal, TypedOffering.ENDED)) {
             throw new AssertionError("the call was refused rather than ended");
         }
-        int ended = err + abi.payloadOffset(refusal);
+        return endedRecordAt(in, err + abi.payloadOffset(refusal));
+    }
+
+    /** The {@code ended} record that lies at {@code at}, as far as it is a number. */
+    public Ended endedRecordAt(Instance in, int at) {
         List<Integer> fields = abi.offsets(new WitType.Named(null, TypedOffering.ENDED));
-        return new Ended(in.memory().readInt(ended + fields.get(0)),
-                in.memory().readInt(ended + fields.get(1)),
-                in.memory().readLong(ended + fields.get(2)),
-                in.memory().readLong(ended + fields.get(3)));
+        return new Ended(in.memory().readInt(at + fields.get(0)),
+                in.memory().readInt(at + fields.get(1)),
+                in.memory().readLong(at + fields.get(2)),
+                in.memory().readLong(at + fields.get(3)));
+    }
+
+    /** The text a {@code string} lying at {@code at} holds. */
+    public String textAt(Instance in, int at) {
+        return in.memory().readString(in.memory().readInt(at), in.memory().readInt(at + 4));
+    }
+
+    /**
+     * What lays out and reads only what every component's protocol declares, {@code ended} among
+     * it: for a component that crosses in JSON and declares none of the model's types.
+     */
+    public static CanonicalValues ofTheProtocol() {
+        return new CanonicalValues(new TypedOffering(Map.of(), Map.of(), Map.of(), Map.of()),
+                Map.of());
     }
 
     /** The record a lifted function answers its call ended with, as far as it is a number. */

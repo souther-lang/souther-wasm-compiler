@@ -2,7 +2,6 @@ package souther.wasm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.dylibso.chicory.runtime.Memory;
 import com.dylibso.chicory.wasm.ChicoryException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -189,6 +188,10 @@ public final class BehaviorCases {
         COMPONENT_JSON {
             @Override
             Calling calling(CheckedProgram program) {
+                CanonicalValues protocol = CanonicalValues.ofTheProtocol();
+                // What a JSON component's function answers, laid out where the typed one's is.
+                WitType answers = new WitType.ResultOf(WitType.STRING,
+                        new WitType.Named(null, TypedOffering.ENDED));
                 return new JsonHost(Compiled.insideComponent(program)) {
                     @Override
                     public Outcome call(String export, JsonNode arguments) {
@@ -197,14 +200,11 @@ public final class BehaviorCases {
                         int area = running.call(Component.Lifted.wrapping(export),
                                 running.staged(written),
                                 written.getBytes(StandardCharsets.UTF_8).length);
-                        // result<string, ended>: the case byte, and at eight what it holds.
-                        Memory memory = running.instance().memory();
-                        Outcome outcome = memory.read(area) == 0
-                                ? new Outcome.Answered(JSON.readTree(memory.readString(
-                                        memory.readInt(area + 8), memory.readInt(area + 12))))
-                                : new Outcome.Ended(new CanonicalValues.Ended(
-                                        memory.readInt(area + 8), memory.readInt(area + 12),
-                                        memory.readLong(area + 16), memory.readLong(area + 24)));
+                        int held = area + protocol.abi().payloadOffset(answers);
+                        Outcome outcome = running.instance().memory().read(area) == 0
+                                ? new Outcome.Answered(JSON.readTree(
+                                        protocol.textAt(running.instance(), held)))
+                                : new Outcome.Ended(protocol.endedRecordAt(running.instance(), held));
                         running.run(Component.Lifted.POST_RETURN);
                         return outcome;
                     }
@@ -216,6 +216,7 @@ public final class BehaviorCases {
             @Override
             Calling calling(CheckedProgram program) {
                 WasmCompiler.TypedCompiled compiled = Compiled.typed(program);
+                taggedAsRead(compiled.core());
                 TypedOffering offering = compiled.build().offering();
                 CanonicalValues values = new CanonicalValues(offering, namesIn(program));
                 CanonicalAbi abi = values.abi();
@@ -291,6 +292,21 @@ public final class BehaviorCases {
             }
         }
         return names;
+    }
+
+    /**
+     * Refuses a module whose surface tags a case of a sum under a key {@link CanonicalValues} does
+     * not lay out or read, rather than lay a case out under the wrong one.
+     */
+    private static void taggedAsRead(byte[] module) {
+        JSON.readTree(Running.customSection(module, "souther:surface")).findValues("form")
+                .forEach(form -> {
+                    if (form.path("is").asString("").equals("discriminated")
+                            && !form.path("tag").asString("").equals(CanonicalValues.TAG)) {
+                        throw new IllegalArgumentException("a case tagged under "
+                                + form.path("tag") + ", which the typed way in does not read");
+                    }
+                });
     }
 
     /** A way in whose host answers the document a case states for the behavior reached. */
