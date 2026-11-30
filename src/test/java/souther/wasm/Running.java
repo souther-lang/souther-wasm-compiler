@@ -105,6 +105,70 @@ public final class Running {
                 .build(), module);
     }
 
+    /** What stands behind a program's calls out, as a document in and a document out. */
+    public interface Host {
+
+        /**
+         * The answer to one call out, as the text of the document a host writes.
+         *
+         * @param reachOut the number the call out carries, which {@code souther:surface} gives
+         *     each behavior the program reaches out for as its {@code reachOut}
+         * @param arguments the arguments, as the array a call is written as
+         */
+        String answer(int reachOut, String arguments);
+    }
+
+    /**
+     * A linked module whose calls out are answered by {@code host}: its answer put in the module's
+     * arena through the module's own allocator, and where it is and how long answered, as a host
+     * implementing a behavior does.
+     */
+    public static Running answeredBy(byte[] module, Host host) {
+        return linkedAnswering(module, (instance, arguments) -> {
+            String written = new String(
+                    instance.memory().readBytes((int) arguments[1], (int) arguments[2]),
+                    StandardCharsets.UTF_8);
+            byte[] answer = host.answer((int) arguments[0], written)
+                    .getBytes(StandardCharsets.UTF_8);
+            long into = instance.export(RuntimeAbi.ALLOC).apply(answer.length)[0];
+            instance.memory().write((int) into, answer);
+            return new long[] {(into & 0xffff_ffffL) | ((long) answer.length << 32)};
+        });
+    }
+
+    /** What a behavior's export answers for {@code arguments}, a JSON array, as text. */
+    public String answerOf(String export, String arguments) {
+        byte[] utf8 = arguments.getBytes(StandardCharsets.UTF_8);
+        long[] answer = callWithString(export, staged(arguments), utf8.length);
+        return new String(read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * What {@code reading} reads of the record a call that ended rather than answer left, read
+     * before the arena the call took is handed back, so that what the record points into the arena
+     * at is still there to read.
+     *
+     * @throws AssertionError where the call answered, or ended without writing a record
+     */
+    public <T> T endingOf(String export, String arguments,
+            java.util.function.Function<FailureRecord, T> reading) {
+        int snapshot = call(RuntimeAbi.FAILURE_GENERATION);
+        int mark = call(RuntimeAbi.ALLOC_MARK);
+        String answered;
+        try {
+            answered = answerOf(export, arguments);
+        } catch (com.dylibso.chicory.wasm.ChicoryException ended) {
+            FailureRecord record = failureRecord();
+            if (!record.describesTrapAfter(snapshot)) {
+                throw new AssertionError(export + " trapped without writing a record", ended);
+            }
+            T read = reading.apply(record);
+            call(RuntimeAbi.ALLOC_RESET, mark);
+            return read;
+        }
+        throw new AssertionError(export + " answered " + answered + " rather than ending");
+    }
+
     /**
      * A linked module whose memory cannot grow more than {@code pages} past where it starts, so that
      * running out of it is something a test can reach.

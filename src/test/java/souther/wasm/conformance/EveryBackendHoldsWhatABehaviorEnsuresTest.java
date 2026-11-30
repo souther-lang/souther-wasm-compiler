@@ -2,10 +2,8 @@ package souther.wasm.conformance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.dylibso.chicory.wasm.ChicoryException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,8 +18,6 @@ import org.junit.jupiter.api.TestFactory;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
 import souther.wasm.abi.FailureCause;
-import souther.wasm.abi.FailureRecord;
-import souther.wasm.abi.RuntimeAbi;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -81,39 +77,28 @@ class EveryBackendHoldsWhatABehaviorEnsuresTest {
                 }
             }
         }
-        Running running = Running.linkedAnswering(module, (instance, arguments) -> {
-            String answer = answering.get((int) arguments[0]);
+        Running running = Running.answeredBy(module, (reachOut, arguments) -> {
+            String answer = answering.get(reachOut);
             if (answer == null) {
-                throw new AssertionError("the case gives no answer for call out "
-                        + arguments[0]);
+                throw new AssertionError("the case gives no answer for call out " + reachOut);
             }
-            byte[] utf8 = answer.getBytes(StandardCharsets.UTF_8);
-            long into = instance.export(RuntimeAbi.ALLOC).apply(utf8.length)[0];
-            instance.memory().write((int) into, utf8);
-            return new long[] {(into & 0xffff_ffffL) | ((long) utf8.length << 32)};
+            return answer;
         });
 
-        String written = each.get("arguments").toString();
-        int snapshot = running.call(RuntimeAbi.FAILURE_GENERATION);
-        int at = running.staged(written);
-        try {
-            long[] answer = running.callWith(each.get("call").asString(), at,
-                    written.getBytes(StandardCharsets.UTF_8).length);
-            return Boundaries.document(new String(
-                    running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8));
-        } catch (ChicoryException ended) {
-            FailureRecord record = running.failureRecord();
-            assertThat(record.describesTrapAfter(snapshot)).describedAs("a run that ended")
-                    .isTrue();
-            ObjectNode said = (ObjectNode) Boundaries.document("{}");
-            said.put("abort", record.cause()
-                    .map(cause -> switch (cause) {
-                        case FailureCause.Language language -> language.kind().name();
-                        case FailureCause.Wasm wasm -> wasm.fault().name();
-                    })
-                    .orElse("reason " + record.reason()));
-            return said;
+        String call = each.get("call").asString();
+        String arguments = each.get("arguments").toString();
+        if (!each.get("expect").has("abort")) {
+            return Boundaries.document(running.answerOf(call, arguments));
         }
+        String ended = running.endingOf(call, arguments, record -> record.cause()
+                .map(cause -> switch (cause) {
+                    case FailureCause.Language language -> language.kind().name();
+                    case FailureCause.Wasm wasm -> wasm.fault().name();
+                })
+                .orElse("reason " + record.reason()));
+        ObjectNode said = (ObjectNode) Boundaries.document("{}");
+        said.put("abort", ended);
+        return said;
     }
 
     private static List<Path> fixtures() {
