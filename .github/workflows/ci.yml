@@ -453,13 +453,14 @@ jobs:
             *) echo "priced, answered x, answered $got"; exit 1 ;;
           esac
           # An answer of its type that does not keep what today ensures ends the call, for the
-          # reason the language gives it, through the composed component as through the core module.
+          # reason the language gives it and nothing else in the record, through the composed
+          # component as through the core module. wasmtime leaves an option that holds nothing out.
           answering -1
           got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
-          case "$got" in
-            'err(ended({reason: 11, '*'invalid-answer: none}))') ;;
-            *) echo "priced, answered -1, answered $got"; exit 1 ;;
-          esac
+          if [ "$got" != 'err(ended({reason: 11, descriptor: 0, aux0: 0, aux1: 0}))' ]; then
+            echo "priced, answered -1, answered $got"
+            exit 1
+          fi
 
 
       # The example is a program compiled by this and then called from a browser. Nothing else
