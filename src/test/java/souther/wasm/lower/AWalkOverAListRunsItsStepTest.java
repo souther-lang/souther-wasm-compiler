@@ -17,6 +17,30 @@ import souther.wasm.Running;
  */
 class AWalkOverAListRunsItsStepTest {
 
+    /**
+     * How deep the recursions below go, run on a stack of {@link #SHALLOW} bytes. A recursion that
+     * is not a loop of the same shape ({@code n + climb(n - 1)}) ran out of that stack at between
+     * 150 frames, before the interpreter is compiled, and 500, after; on the -Xss4m the tests run
+     * with it held at most 14,500, which is 900 on a sixteenth of it. Two thousand is more than
+     * twice any of these, so a walk that took a frame per step would run out of stack here, and one
+     * that goes back to the top does not, at a tenth of the steps the default stack would ask for.
+     */
+    private static final int DEEPER = 2_000;
+
+    private static final long SHALLOW = 256 * 1024;
+
+    private static final String FOLDING = """
+            module counting
+
+            behavior total : (xs: List<Int>) -> Int
+
+            let total (xs) = List.fold((acc, x) -> acc + x, 0, xs)
+
+            behavior allPositive : (xs: List<Int>) -> Bool
+
+            let allPositive (xs) = List.all(x -> x > 0, xs)
+            """;
+
     @Test
     void answersWhatTheStepMadeOfEachElement() {
         Running module = compiled("""
@@ -37,20 +61,13 @@ class AWalkOverAListRunsItsStepTest {
         // List.fold is written as a recursion over the list, which would take a frame per element
         // if each step were a call. A call that answers for its caller goes back to the top of the
         // body instead, so the walk runs in one frame however long the list is.
-        Running module = compiled("""
-                module counting
-
-                behavior total : (xs: List<Int>) -> Int
-
-                let total (xs) = List.fold((acc, x) -> acc + x, 0, xs)
-                """);
-        int many = 20_000;
-        String xs = java.util.stream.IntStream.range(0, many)
+        Running module = compiled(FOLDING);
+        String xs = java.util.stream.IntStream.range(0, DEEPER)
                 .mapToObj(Integer::toString)
                 .collect(java.util.stream.Collectors.joining(",", "[[", "]]"));
 
-        assertThat(answerOf(module, "counting.total", xs))
-                .isEqualTo("{\"value\":" + ((long) many * (many - 1) / 2) + "}");
+        assertThat(onAShallowStack(() -> answerOf(module, "counting.total", xs)))
+                .isEqualTo("{\"value\":" + ((long) DEEPER * (DEEPER - 1) / 2) + "}");
     }
 
     @Test
@@ -66,8 +83,8 @@ class AWalkOverAListRunsItsStepTest {
                 let down (n, acc) = countDown(n, acc)
                 """);
 
-        assertThat(answerOf(module, "counting.down", "[20000,0]"))
-                .isEqualTo("{\"value\":200010000}");
+        assertThat(onAShallowStack(() -> answerOf(module, "counting.down", "[" + DEEPER + ",0]")))
+                .isEqualTo("{\"value\":" + sumTo(DEEPER) + "}");
         // The arguments are all worked out before any is put back: the second reads the first.
         assertThat(answerOf(module, "counting.down", "[3,0]")).isEqualTo("{\"value\":6}");
     }
@@ -108,12 +125,13 @@ class AWalkOverAListRunsItsStepTest {
                 let any (n, steps) = lowered(n, steps)
                 """);
 
-        assertThat(answerOf(module, "counting.down", "[20000,0]"))
-                .isEqualTo("{\"value\":200010000}");
-        assertThat(answerOf(module, "counting.named", "[20009,0]"))
-                .isEqualTo("{\"value\":20000}");
-        assertThat(answerOf(module, "counting.any", "[20009,0]"))
-                .isEqualTo("{\"value\":20000}");
+        // From DEEPER + 9 down to 9, the first that is Small: DEEPER steps.
+        assertThat(onAShallowStack(() -> answerOf(module, "counting.down", "[" + DEEPER + ",0]")))
+                .isEqualTo("{\"value\":" + sumTo(DEEPER) + "}");
+        assertThat(onAShallowStack(() -> answerOf(module, "counting.named", "[" + (DEEPER + 9) + ",0]")))
+                .isEqualTo("{\"value\":" + DEEPER + "}");
+        assertThat(onAShallowStack(() -> answerOf(module, "counting.any", "[" + (DEEPER + 9) + ",0]")))
+                .isEqualTo("{\"value\":" + DEEPER + "}");
     }
 
     @Test
@@ -146,17 +164,7 @@ class AWalkOverAListRunsItsStepTest {
 
     @Test
     void foldsToSomethingThatIsNotAList() {
-        Running module = compiled("""
-                module counting
-
-                behavior total : (xs: List<Int>) -> Int
-
-                let total (xs) = List.fold((acc, x) -> acc + x, 0, xs)
-
-                behavior allPositive : (xs: List<Int>) -> Bool
-
-                let allPositive (xs) = List.all(x -> x > 0, xs)
-                """);
+        Running module = compiled(FOLDING);
 
         assertThat(answerOf(module, "counting.total", "[[1,2,3]]")).isEqualTo("{\"value\":6}");
         assertThat(answerOf(module, "counting.total", "[[]]")).isEqualTo("{\"value\":0}");
@@ -231,6 +239,34 @@ class AWalkOverAListRunsItsStepTest {
 
         assertThat(answerOf(module, "drawing.xs", "[[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]]"))
                 .isEqualTo("{\"value\":[1,3]}");
+    }
+
+    /** What {@code asked} answers, asked on a thread whose stack is {@link #SHALLOW} bytes. */
+    private static String onAShallowStack(java.util.function.Supplier<String> asked) {
+        String[] answered = new String[1];
+        Throwable[] thrown = new Throwable[1];
+        Thread thread = new Thread(null, () -> {
+            try {
+                answered[0] = asked.get();
+            } catch (Throwable failed) {
+                thrown[0] = failed;
+            }
+        }, "shallow", SHALLOW);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+        if (thrown[0] != null) {
+            throw new AssertionError("ended on a stack of " + SHALLOW + " bytes", thrown[0]);
+        }
+        return answered[0];
+    }
+
+    private static long sumTo(int n) {
+        return (long) n * (n + 1) / 2;
     }
 
     private static Running compiled(String... sources) {
