@@ -1,10 +1,12 @@
 package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -14,7 +16,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import souther.compiler.Compiler;
 import souther.compiler.abort.AbortKind;
+import souther.compiler.jvm.ClassFileImage;
+import souther.compiler.meta.ModulePath;
+import souther.compiler.program.CheckedProgram;
 import souther.wasm.BehaviorCases;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
@@ -150,6 +156,37 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
         assertThat(answering.apply("{\"type\":\"Found\",\"id\":-1}")
                 .answerOf("overlapping.find", "[-1]"))
                 .isEqualTo("{\"value\":{\"type\":\"Found\",\"id\":-1}}");
+    }
+
+    /**
+     * A behavior another build implements is held where that build answers, and nothing between
+     * the two builds says it is: a call into one is refused rather than written to answer unheld.
+     * What refuses it is the reach, since the program's modules are the ones this compile checked
+     * and a function for one on the path is none of them.
+     */
+    @Test
+    void refusesACallIntoABehaviorAnotherBuildImplements() {
+        Map<String, ClassFileImage> published = Compiler.compile("""
+                module lib.held exposing ( raised )
+
+                behavior raised : (n: Int) -> Int
+                    ensures larger = value > n
+
+                let raised (n) = n + 1
+                """);
+        CheckedProgram calling = CheckedProgram.of(List.of("""
+                module caller
+
+                import lib.held ( raised )
+
+                behavior asked : (n: Int) -> Int
+
+                let asked (n) = raised(n)
+                """), ModulePath.of(published));
+
+        assertThatThrownBy(() -> WasmCompiler.compile(calling))
+                .isInstanceOf(NotLowered.class)
+                .hasMessageContaining("lib.held.raised");
     }
 
     /**

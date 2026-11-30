@@ -407,7 +407,13 @@ public final class WasmCompiler {
                 // where what it declares of its answer is held. So every way an answer comes about
                 // — a body, a host, stages — is written as the function the entry calls, and every
                 // way in — an export, a call from a body, a stage — goes through the entry.
-                Contract contract = heldHere(behavior);
+                // Where it is held is Souther's answer (EnsuresEnforcement), and in one module both
+                // of its answers come to the entry: an answer from a body is held where the body
+                // answers, and one from a host where it crosses in, every crossing in of it here
+                // being the one function that reaches out for it. A behavior another build
+                // implements is none of the program's modules (CheckedProgram#modules); a call into
+                // one is refused where it is reached, as this module has no function for it.
+                Contract contract = behavior.ensures().contract();
                 int implementation = index;
                 if (contract != null) {
                     implementation = fragment.declare(overCells(fragment, arity));
@@ -856,35 +862,6 @@ public final class WasmCompiler {
      */
     private record Holding(int index, CheckedBehavior behavior, Contract contract,
             int implementation) {
-    }
-
-    /**
-     * What a behavior declares of its answer that this module holds every answer of it to, or
-     * null where it declares nothing.
-     *
-     * <p>Where it is held is Souther's answer ({@link EnsuresEnforcement}), and in one module both
-     * of its answers come to the same place. An answer from a body is held where the body answers;
-     * one from a host is held where it crosses in, and every crossing in of it in this module goes
-     * through the one function that reaches out for it, so holding it there holds it at each.
-     *
-     * <p>A behavior another build implements is held where that build answers, which this module
-     * has no way to know does: the host stands between the two. So it is refused rather than
-     * written to answer unheld.
-     */
-    private static @Nullable Contract heldHere(CheckedBehavior behavior) {
-        return switch (behavior.ensures()) {
-            case EnsuresEnforcement.NoContract _ -> null;
-            case EnsuresEnforcement.AtEachCrossing(Contract contract) -> contract;
-            case EnsuresEnforcement.AtTheCallee(Contract contract) -> {
-                if (behavior.implementation()
-                        instanceof CheckedImplementation.ImplementedElsewhere) {
-                    throw new NotLowered(behavior.name() + " declares what its answer keeps and is"
-                            + " implemented by another build, and this backend has no way to hold"
-                            + " that build's answer to it");
-                }
-                yield contract;
-            }
-        };
     }
 
     /** What a behavior's implementation says, or why this backend cannot write it. */
