@@ -43,6 +43,47 @@ public final class Running {
         this.slots = slots;
     }
 
+    /**
+     * A linked module that counts every instruction it runs, for {@link #costOf}: what a call
+     * costs, the same on every run and every machine, where a clock is not.
+     */
+    public static Running counted(byte[] module) {
+        long[] executed = new long[1];
+        Running counting = new Running(Instance.builder(parsed(module))
+                .withUnsafeExecutionListener((instruction, stack) -> executed[0]++)
+                .build(), module);
+        counting.counting = executed;
+        return counting;
+    }
+
+    /** How many instructions the instance has run, where it counts them. */
+    private long[] counting;
+
+    /**
+     * What one call costs: the instructions it ran and the room the arena handed it, the arena
+     * handed back after.
+     *
+     * @param arguments the call's arguments, as one JSON array
+     */
+    public Cost costOf(String export, String arguments) {
+        if (counting == null) {
+            throw new IllegalStateException("an instance that counts nothing: Running.counted");
+        }
+        int mark = call(RuntimeAbi.ALLOC_MARK);
+        int staged = staged(arguments);
+        int before = call(RuntimeAbi.ALLOC_MARK);
+        long ran = counting[0];
+        callWithString(export, staged, arguments.getBytes(StandardCharsets.UTF_8).length);
+        Cost cost = new Cost(counting[0] - ran,
+                Integer.toUnsignedLong(call(RuntimeAbi.ALLOC_MARK)) - Integer.toUnsignedLong(before));
+        call(RuntimeAbi.ALLOC_RESET, mark);
+        return cost;
+    }
+
+    /** What a call cost, in instructions run and in bytes of arena handed out. */
+    public record Cost(long instructions, long room) {
+    }
+
     /** The instance itself, for what lays values out in its memory ({@link CanonicalValues}). */
     public Instance instance() {
         return instance;
