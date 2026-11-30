@@ -86,8 +86,11 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
 
     /**
      * A sum of two sums' leaves, a rule for each case the answer may be, and more rules than one
-     * word says which apply: the rule of Found is the first, the 32 of Errors after it, and those
-     * of Errors and NotFound past them in the second word.
+     * word says which apply. Rules are numbered as declared: the rule of Found is 0, {@code rK} is
+     * K + 1, the rule of Errors 33 and that of NotFound 34, and a word says of 31, so {@code r29}
+     * is the last of the first word and {@code r30} the first of the second. Each {@code rK} is
+     * broken by one argument and no other, so whether the rule at each bit is held is asked of
+     * that rule alone.
      */
     private static final String OVERLAPPING = """
             module overlapping
@@ -102,7 +105,7 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
             %s    ensures Errors -> id >= 0
                 ensures NotFound -> value.id == id
             """.formatted(IntStream.range(0, 32)
-                    .mapToObj(i -> "    ensures r" + i + " = Errors -> id >= " + (-i) + "\n")
+                    .mapToObj(i -> "    ensures r" + i + " = Errors -> id /= " + i + "\n")
                     .collect(Collectors.joining()));
 
     /**
@@ -120,22 +123,28 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
             return host;
         };
 
-        assertThat(answering.apply("{\"type\":\"NotFound\",\"id\":3}")
-                .answerOf("overlapping.find", "[3]"))
-                .isEqualTo("{\"value\":{\"type\":\"NotFound\",\"id\":3}}");
+        // 100 is no rK's, so what each case is held to is its own case's rule and that of Errors.
+        assertThat(answering.apply("{\"type\":\"NotFound\",\"id\":100}")
+                .answerOf("overlapping.find", "[100]"))
+                .isEqualTo("{\"value\":{\"type\":\"NotFound\",\"id\":100}}");
         // Keeps the rule of Errors and breaks the one of NotFound, which it is a case of as well.
-        assertEndedUnheld(answering.apply("{\"type\":\"NotFound\",\"id\":5}"),
-                "overlapping.find", "[3]");
+        assertEndedUnheld(answering.apply("{\"type\":\"NotFound\",\"id\":105}"),
+                "overlapping.find", "[100]");
         // And the rule of Errors is held of a NotFound too, not only the one naming it.
         assertEndedUnheld(answering.apply("{\"type\":\"NotFound\",\"id\":-1}"),
                 "overlapping.find", "[-1]");
         // A Gone is no NotFound, so the rule of NotFound is not held of it.
-        assertThat(answering.apply("{\"type\":\"Gone\",\"id\":5}")
-                .answerOf("overlapping.find", "[3]"))
-                .isEqualTo("{\"value\":{\"type\":\"Gone\",\"id\":5}}");
-        // The first word's rule, of Found.
-        assertEndedUnheld(answering.apply("{\"type\":\"Found\",\"id\":4}"),
-                "overlapping.find", "[3]");
+        assertThat(answering.apply("{\"type\":\"Gone\",\"id\":105}")
+                .answerOf("overlapping.find", "[100]"))
+                .isEqualTo("{\"value\":{\"type\":\"Gone\",\"id\":105}}");
+        // The rule at each side of where one word ends and the next begins, each alone.
+        for (int k : new int[] {0, 29, 30, 31}) {
+            assertEndedUnheld(answering.apply("{\"type\":\"Gone\",\"id\":" + k + "}"),
+                    "overlapping.find", "[" + k + "]");
+        }
+        // The first word's first rule, of Found.
+        assertEndedUnheld(answering.apply("{\"type\":\"Found\",\"id\":104}"),
+                "overlapping.find", "[100]");
         // A Found is of no rule in the second word, whose lookup finds no leaf for it: the rule of
         // Errors, which -1 breaks, is not held of it.
         assertThat(answering.apply("{\"type\":\"Found\",\"id\":-1}")
