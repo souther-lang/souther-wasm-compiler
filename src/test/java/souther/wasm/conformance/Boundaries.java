@@ -1,8 +1,11 @@
 package souther.wasm.conformance;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.unit8.raoh.Err;
 import net.unit8.raoh.Issue;
 import net.unit8.raoh.Ok;
@@ -85,19 +88,36 @@ final class Boundaries {
         return answer;
     }
 
+    /**
+     * A model's module, linked once, and the number its surface gives each type it reads on its
+     * own: every case of a model reads through the same instance, since a decode keeps nothing one
+     * case leaves for the next, where linking and reading the surface for each case cost most of
+     * what the case did.
+     */
+    private record Reading(Running running, Map<String, Integer> decodes) {
+
+        static Reading of(String model) {
+            byte[] module = Compiled.module(Compiled.program(List.of(model)));
+            JsonNode surface = JSON.readTree(Running.customSection(module, "souther:surface"));
+            Map<String, Integer> decodes = new HashMap<>();
+            for (JsonNode declaration : surface.get("declarations")) {
+                if (declaration.has("decode")) {
+                    decodes.put(declaration.get("module").asString() + "." + declaration.get("name").asString(),
+                            declaration.get("decode").asInt());
+                }
+            }
+            return new Reading(Running.linked(module), decodes);
+        }
+    }
+
+    private static final Map<String, Reading> READINGS = new ConcurrentHashMap<>();
+
     /** The wasm module's reading: {@code __souther_decode}, under the number the surface gives. */
     static JsonNode wasm(String model, String type, JsonNode input) {
-        byte[] module = Compiled.module(Compiled.program(List.of(model)));
-        Running running = Running.linked(module);
-        JsonNode surface = JSON.readTree(Running.customSection(module, "souther:surface"));
-        int number = -1;
-        for (JsonNode declaration : surface.get("declarations")) {
-            if ((declaration.get("module").asString() + "." + declaration.get("name").asString())
-                    .equals(type) && declaration.has("decode")) {
-                number = declaration.get("decode").asInt();
-            }
-        }
-        if (number < 0) {
+        Reading reading = READINGS.computeIfAbsent(model, Reading::of);
+        Running running = reading.running();
+        Integer number = reading.decodes().get(type);
+        if (number == null) {
             throw new IllegalStateException(type + " is no type the module reads on its own");
         }
         String written = input.toString();
