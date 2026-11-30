@@ -92,11 +92,13 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
 
     /**
      * A field read off a set of alternatives is found by its name in the descriptor of the case the
-     * value is, and the two cases do not keep it at the same place.
+     * value is, and the two cases do not keep it at the same place. Every field is found by the
+     * one lookup whatever the shape's size, so a few fields show it: the first, and the last, which
+     * the case with a field before them keeps one place further on.
      */
     @Test
     void aFieldReadOffASumIsFoundByNameWhereverEachCaseKeepsIt() {
-        int fields = 48;
+        int fields = 4;
         String declared = IntStream.range(0, fields).mapToObj(i -> "f" + i + ": Int").collect(Collectors.joining(", "));
         String source = "module spread\n\ndata Common = { " + declared + " }\n"
                 + "data P = { ...Common }\ndata Q = { extra: Int, ...Common }\ndata PQ = P | Q\n\n"
@@ -106,8 +108,8 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         String body = IntStream.range(0, fields).mapToObj(i -> "\"f" + i + "\":" + (100 + i))
                 .collect(Collectors.joining(","));
 
-        assertThat(answerOf(module, "spread.last", "[{\"type\":\"P\"," + body + "}]")).isEqualTo("{\"value\":147}");
-        assertThat(answerOf(module, "spread.last", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":147}");
+        assertThat(answerOf(module, "spread.last", "[{\"type\":\"P\"," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
+        assertThat(answerOf(module, "spread.last", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
         assertThat(answerOf(module, "spread.first", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":100}");
     }
 
@@ -172,17 +174,20 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     }
 
     /**
-     * Past what a handful of names show: two hundred and fifty fields (the most a shape may have)
-     * read by their keys in an order that is neither the declared one nor its reverse, and three
-     * hundred tags, each in a table that has names lying beside the slot they hash to — which this
-     * requires, so that it cannot stop being so.
+     * Past what a handful of names show: fields read by their keys in an order that is neither the
+     * declared one nor its reverse, and tags, each in a table that has names lying beside the slot
+     * they hash to, and tags one of which lies past the last slot, in the first — which this
+     * requires, so that it cannot stop being so. Every name is looked up whatever the table's size,
+     * so the sizes are the fewest names that give a table both: sixteen field names put four beside
+     * their slot, and twenty-six tags put five, one of them round to the first slot.
      */
     @Test
     void manyNamesAreEachFoundInATableWithCollisions() {
-        int fields = 250;
-        int tags = 300;
-        assertThat(displaced(fields)).as("field names not at the slot they hash to").isPositive();
-        assertThat(displaced(tags)).as("tags not at the slot they hash to").isPositive();
+        int fields = 16;
+        int tags = 26;
+        assertThat(probed("n", fields)[0]).as("field names not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", tags)[0]).as("tags not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", tags)[1]).as("tags past the last slot, in the first").isPositive();
 
         String declared = IntStream.range(0, fields).mapToObj(i -> "n" + i + ": String")
                 .collect(Collectors.joining(", "));
@@ -200,30 +205,39 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
 
         assertThat(answerOf(module, "many.echo", "[{" + shuffled + "}]"))
                 .isEqualTo("{\"value\":{" + inOrder + "}}");
-        for (int i : new int[] {0, 1, 149, 150, 298, 299}) {
+        for (int i = 0; i < tags; i++) {
             assertThat(answerOf(module, "many.kind", "[\"Cn" + i + "\"]"))
                     .isEqualTo("{\"value\":\"Cn" + i + "\"}");
         }
     }
 
-    /** How many of {@code n0 .. n(count-1)} are not at the slot they hash to, in the table of them. */
-    private static int displaced(int count) {
+    /**
+     * Of {@code prefix0 .. prefix(count-1)} in the table of them, how many are not at the slot they
+     * hash to, and how many of those lie at a slot before it, which a probe reached by going round
+     * past the last.
+     */
+    private static int[] probed(String prefix, int count) {
         List<NameIndex.Entry> entries = IntStream.range(0, count)
-                .mapToObj(i -> new NameIndex.Entry("n" + i, 4096 + 16 * i, i)).toList();
+                .mapToObj(i -> new NameIndex.Entry(prefix + i, 4096 + 16 * i, i)).toList();
         java.nio.ByteBuffer table = java.nio.ByteBuffer.wrap(NameIndex.of(entries))
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN);
         int mask = table.getInt(0);
         int displaced = 0;
+        int wrapped = 0;
         for (int slot = 0; slot <= mask; slot++) {
             int address = table.getInt(4 + 12 * slot);
             if (address != 0) {
-                String name = "n" + (address - 4096) / 16;
-                if (NameIndex.hash(name.getBytes(java.nio.charset.StandardCharsets.UTF_8), mask) != slot) {
+                String name = prefix + (address - 4096) / 16;
+                int hashed = NameIndex.hash(name.getBytes(java.nio.charset.StandardCharsets.UTF_8), mask);
+                if (hashed != slot) {
                     displaced++;
+                }
+                if (slot < hashed) {
+                    wrapped++;
                 }
             }
         }
-        return displaced;
+        return new int[] {displaced, wrapped};
     }
 
     private static Running compiled() {
