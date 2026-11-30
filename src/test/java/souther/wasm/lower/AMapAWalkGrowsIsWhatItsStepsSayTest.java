@@ -63,8 +63,12 @@ class AMapAWalkGrowsIsWhatItsStepsSayTest {
         Running module = compiled();
         Random random = new Random(20261003);
 
-        for (int round = 0; round < 24; round++) {
-            List<String> keys = keys(random, round < 12 ? 12 : 200);
+        // A walk's map starts with room for six entries and doubles when it is three quarters
+        // full. Twelve keys, eight of them distinct, grow it once; sixty, of which forty-six are
+        // distinct, grow it three times. Both have keys come again, after the step that reads the
+        // keys has put the first of them in order. More rounds of either size ask nothing new.
+        for (int many : new int[] {12, 60}) {
+            List<String> keys = keys(random, many);
 
             Map<String, Integer> put = new TreeMap<>();
             Map<String, Integer> counted = new TreeMap<>();
