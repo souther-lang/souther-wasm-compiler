@@ -166,10 +166,10 @@ class AComponentSaysWhatEachModuleOffersTest {
                     """.formatted(behaviorName)));
 
             assertThatThrownBy(() -> Compiled.component(behavior))
-                    .isInstanceOf(IllegalArgumentException.class)
+                    .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining("declares " + behaviorName);
             assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(behavior)))
-                    .isInstanceOf(IllegalArgumentException.class)
+                    .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining("declares " + behaviorName);
         }
         for (String typeName : List.of("Ended", "InvalidAnswer")) {
@@ -180,10 +180,10 @@ class AComponentSaysWhatEachModuleOffersTest {
                     """.formatted(typeName)));
 
             assertThatThrownBy(() -> Compiled.component(type))
-                    .isInstanceOf(IllegalArgumentException.class)
+                    .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining("declares " + typeName);
             assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(type)))
-                    .isInstanceOf(IllegalArgumentException.class)
+                    .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining("declares " + typeName);
         }
     }
@@ -205,12 +205,12 @@ class AComponentSaysWhatEachModuleOffersTest {
                 """));
 
         assertThatThrownBy(() -> Compiled.component(program))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("shared.money")
                 .hasMessageContaining("shared_money")
                 .hasMessageContaining("souther:program/shared-money");
         assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(program)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("souther:program/shared-money");
     }
 
@@ -242,7 +242,7 @@ class AComponentSaysWhatEachModuleOffersTest {
                 """));
 
         assertThatThrownBy(() -> Compiled.component(program))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("SkuCode")
                 .hasMessageContaining("Sku_code")
                 .hasMessageContaining("sku-code");
@@ -341,10 +341,10 @@ class AComponentSaysWhatEachModuleOffersTest {
                 """));
 
         assertThatThrownBy(() -> Compiled.component(ended))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("declares ended");
         assertThatThrownBy(() -> Compiled.component(twice))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("with-vat");
         assertThat(offered(Compiled.component(kept)).get("souther:program/demo"))
                 .containsExactly("doubled");
@@ -361,7 +361,7 @@ class AComponentSaysWhatEachModuleOffersTest {
 
             assertThatThrownBy(() -> Component.around(core, Map.of("demo", both)))
                     .describedAs(pair[0] + " beside " + pair[1])
-                    .isInstanceOf(IllegalArgumentException.class)
+                    .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining(Component.interfaceName(pair[0]));
         }
     }
@@ -373,7 +373,7 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         assertThatThrownBy(() -> Component.around(
                         Compiled.module(oneBehavior()), Map.of("demo", named)))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("not a name an interface writes");
     }
 

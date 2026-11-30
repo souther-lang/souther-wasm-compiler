@@ -28,7 +28,7 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 """));
 
         assertThatThrownBy(() -> WasmCompiler.typedOffering(program))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("trees.tree -> trees.tree")
                 .hasMessageContaining("no recursive type");
     }
@@ -63,9 +63,30 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 """));
 
         assertThatThrownBy(() -> WasmCompiler.typedOffering(program))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("souther:typed-program/shapes")
                 .hasMessageContaining("line-item");
+    }
+
+    @Test
+    void refusesTwoTypesTheTypedInterfaceWouldCallByOneName() {
+        var program = Compiled.program(List.of("""
+                module demo exposing ( SkuCode, Sku_code, both )
+
+                data SkuCode = String
+
+                data Sku_code = String
+
+                behavior both : (a: SkuCode, b: Sku_code) -> Int
+
+                let both (a, b) = 1
+                """));
+
+        assertThatThrownBy(() -> WasmCompiler.typedOffering(program))
+                .isInstanceOf(ProgramRefused.class)
+                .hasMessageContaining("demo.SkuCode")
+                .hasMessageContaining("demo.Sku_code")
+                .hasMessageContaining("sku-code");
     }
 
     @Test
@@ -81,7 +102,7 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 """));
 
         assertThatThrownBy(() -> WasmCompiler.typedOffering(program))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("souther:typed-program/tracker")
                 .hasMessageContaining("issue");
     }

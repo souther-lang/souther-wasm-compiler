@@ -23,6 +23,7 @@ import souther.compiler.io.Place;
 import souther.compiler.io.WholeFile;
 import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
+import souther.wasm.link.ProgramRefused;
 import souther.wasm.link.TypedComponent;
 import souther.wasm.link.TypedOffering;
 import souther.wasm.link.TypedWitText;
@@ -221,9 +222,9 @@ public final class Main implements TargetCommand {
         } catch (CompileException e) {
             Refusal.lines(e, read).forEach(problems::println);
             return REFUSED;
-        } catch (IllegalArgumentException e) {
-            // A program that compiles but offers two behaviors one name, which is a refusal of
-            // the program rather than something this backend has not got round to.
+        } catch (ProgramRefused e) {
+            // A program the language takes and the interface it is asked to cross cannot write:
+            // two behaviors one name, a type that holds itself.
             problems.println(Why.of(e));
             return REFUSED;
         } catch (NotLowered e) {
@@ -232,6 +233,11 @@ public final class Main implements TargetCommand {
             problems.println("this backend does not write that yet: " + Why.of(e));
             return REFUSED;
         }
+        // Nothing else thrown on the way is the program's. A link that finds the runtime of
+        // another ABI, a module read back wrong, a runtime this build does not carry: each is
+        // this backend's own failure, and goes on to the command line, which says it as one with
+        // everything that caused it (TargetCommand). Said here as a program refused, it would send
+        // the program's author to look for what is wrong with their program.
 
         // Each written whole beside the place it goes, in the directory that place is in, and only
         // then moved there, the module last (WholeFile): written straight onto its path, a write

@@ -19,6 +19,7 @@ import souther.compiler.types.LeafScalar;
 import souther.compiler.types.Type;
 import souther.compiler.types.TypeSymbol;
 import souther.wasm.link.Component;
+import souther.wasm.link.ProgramRefused;
 import souther.wasm.link.TypedOffering;
 import souther.wasm.link.WitType;
 
@@ -325,7 +326,7 @@ final class WitTypes {
     private void claim(WitType.Named name, String owner) {
         String taken = owners.putIfAbsent(name, owner);
         if (taken != null) {
-            throw new IllegalArgumentException(taken + " and " + owner + " would both be the type "
+            throw new ProgramRefused(taken + " and " + owner + " would both be the type "
                     + name.name() + " of the typed interface of " + name.module());
         }
     }

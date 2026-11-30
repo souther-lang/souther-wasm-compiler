@@ -120,6 +120,13 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
 
     /**
      * Copies what it is given in the order it was given, and refuses what WIT could not write.
+     *
+     * <p>What is refused as the program's is what a program written otherwise would not have
+     * asked for: a name, two things given one name, a type that holds itself. What is wrong with
+     * what was handed here otherwise — a name that names nothing declared — is this backend's,
+     * and is not said as a program refused.
+     *
+     * @throws ProgramRefused where the program offers what WIT could not write
      */
     public TypedOffering {
         types = inOrder(types, List::copyOf);
@@ -134,20 +141,27 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
 
         Map<String, Map<String, WitType.Declaration>> declared = new LinkedHashMap<>();
         for (Map.Entry<String, List<WitType.Declaration>> module : types.entrySet()) {
-            Names names = new Names(TYPES + "/" + Component.writable(module.getKey()));
+            Names names = new Names(TYPES + "/" + Component.writable(module.getKey()),
+                    ProgramRefused::new);
             Map<String, WitType.Declaration> byName = new LinkedHashMap<>();
             for (WitType.Declaration declaration : module.getValue()) {
                 names.add(declaration.name(), "a type");
                 byName.put(declaration.name(), declaration);
-                inner(names.where(), declaration);
+                inner(names.where(), declaration, ProgramRefused::new);
             }
             List<WitType> naming = new ArrayList<>();
             module.getValue().forEach(declaration -> naming.addAll(holds(declaration)));
             namesUsed(names, module.getKey(), naming, true);
             declared.put(module.getKey(), byName);
         }
+        // What the boundary declares is this backend's, and so is anything wrong with it: checked
+        // by the same rules as the program's, and said as this backend's own failure. Its names are
+        // checked here first, so that one taken again where an interface declares it beside the
+        // program's functions is taken by the program's.
+        Names protocol = new Names(PROGRAM, IllegalStateException::new);
         for (WitType.Declaration declaration : PROTOCOL) {
-            inner(PROGRAM, declaration);
+            protocol.add(declaration.name(), "a declaration of the boundary");
+            inner(PROGRAM, declaration, IllegalStateException::new);
         }
         everyNamed(declared, types, behaviors, readable, reached);
         List<WitType> everyDeclaration = new ArrayList<>();
@@ -226,7 +240,7 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
                 round.add(each.module() + "." + each.name());
             }
             round.add(at.module() + "." + at.name());
-            throw new IllegalArgumentException("a typed interface cannot hold "
+            throw new ProgramRefused("a typed interface cannot hold "
                     + at.module() + "." + at.name() + ", which holds itself ("
                     + String.join(" -> ", round) + "), and WIT declares no recursive type");
         }
@@ -316,7 +330,8 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
     private static void interfaces(String held, Map<String, Map<String, Function>> modules,
             boolean refuses) {
         for (Map.Entry<String, Map<String, Function>> module : modules.entrySet()) {
-            Names names = new Names(held + "/" + Component.writable(module.getKey()));
+            Names names = new Names(held + "/" + Component.writable(module.getKey()),
+                    ProgramRefused::new);
             if (refuses) {
                 PROTOCOL.forEach(declaration ->
                         names.add(declaration.name(), "what a call that was refused answers"));
@@ -325,7 +340,8 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
             for (Map.Entry<String, Function> function : module.getValue().entrySet()) {
                 Function crossing = function.getValue();
                 names.add(crossing.name(), "the function for " + function.getKey());
-                Names parameters = new Names(names.where() + " " + crossing.name());
+                Names parameters = new Names(names.where() + " " + crossing.name(),
+                        ProgramRefused::new);
                 crossing.parameters().forEach(parameter ->
                         parameters.add(parameter.name(), "a parameter"));
                 naming.addAll(holds(crossing));
@@ -348,10 +364,13 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
      * The names inside a declaration — a record's fields, a variant's or an enum's cases — which
      * WIT gives each one thing within it.
      */
-    private static void inner(String where, WitType.Declaration declaration) {
-        Names names = new Names(where + " " + declaration.name());
+    private static void inner(String where, WitType.Declaration declaration,
+            java.util.function.Function<String, RuntimeException> wrong) {
+        Names names = new Names(where + " " + declaration.name(), wrong);
         switch (declaration) {
             case WitType.Record record -> {
+                // The language refuses a product with no fields (one with one value is a unit,
+                // declared as an enum), so a record of nothing is one this backend made.
                 if (record.fields().isEmpty()) {
                     throw new IllegalArgumentException(names.where()
                             + " would be a record of nothing, which WIT does not write");
@@ -395,14 +414,22 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
         }
     }
 
-    /** The names given within one scope, refusing one given twice and one WIT does not write. */
+    /**
+     * The names given within one scope, refusing one given twice and one WIT does not write.
+     *
+     * <p>Whose a name that is refused is, is whose the scope is: the program's, refused as
+     * {@link ProgramRefused}, or this backend's own, which it says as its own failure. The rules are
+     * the same for both, and what broke one says nothing of who was to keep it.
+     */
     private static final class Names {
 
         private final String where;
+        private final java.util.function.Function<String, RuntimeException> wrong;
         private final Map<String, String> given = new LinkedHashMap<>();
 
-        Names(String where) {
+        Names(String where, java.util.function.Function<String, RuntimeException> wrong) {
             this.where = where;
+            this.wrong = wrong;
         }
 
         String where() {
@@ -411,12 +438,12 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
 
         void add(String name, String what) {
             if (!WRITABLE.matcher(name).matches()) {
-                throw new IllegalArgumentException(where + " would give " + what + " the name "
+                throw wrong.apply(where + " would give " + what + " the name "
                         + name + ", which is not a name WIT writes");
             }
             String taken = given.putIfAbsent(name, what);
             if (taken != null) {
-                throw new IllegalArgumentException(where + " would give the name " + name
+                throw wrong.apply(where + " would give the name " + name
                         + " to both " + taken + " and " + what
                         + ", and WIT gives a name one thing");
             }

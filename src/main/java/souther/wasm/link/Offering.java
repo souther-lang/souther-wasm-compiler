@@ -27,8 +27,17 @@ public record Offering(Map<String, Map<String, String>> behaviors,
 
     /**
      * Copies what it is given in the order it was given, which is the order things are offered, and
-     * refuses two modules whose interfaces in one package would have one name: a component cannot
-     * export or import two interfaces under it, and its text could not tell them apart.
+     * refuses what its interfaces could not be written as: two modules whose interfaces in one
+     * package would have one name, which a component cannot export or import two interfaces under
+     * and its text could not tell apart, and a module whose functions an interface could not name
+     * ({@link Component#namesIn}).
+     *
+     * <p>So an offering there is is one a component and its text can both be written of, and
+     * neither of them is where a program is found out to be refused. A core module is written
+     * without one, and a program is not refused for a name it would have had in an interface it
+     * is not written as.
+     *
+     * @throws ProgramRefused where the program offers or asks for what an interface cannot name
      */
     public Offering {
         behaviors = inOrder(behaviors);
@@ -39,12 +48,19 @@ public record Offering(Map<String, Map<String, String>> behaviors,
         Collection<String> asking = new LinkedHashSet<>();
         reaches.forEach(reach -> asking.add(reach.module()));
         apart(asking, Component::askedUnder);
+        behaviors.forEach((module, named) -> Component.namesIn(module, named.keySet(), true));
+        readable.forEach((module, named) -> Component.namesIn(module, named.keySet(), true));
+        for (String module : asking) {
+            Component.namesIn(module, Component.reachedIn(reaches, module), false);
+        }
     }
 
     /**
      * Refuses two modules whose interfaces in one package would have one name: a component cannot
      * export or import two interfaces under it, and its text could not tell them apart. Asked of
      * the JSON interfaces and of the typed ones alike.
+     *
+     * @throws ProgramRefused where two of the program's modules come to one interface name
      */
     static void apart(Collection<String> modules, UnaryOperator<String> named) {
         Map<String, String> already = new LinkedHashMap<>();
@@ -52,7 +68,7 @@ public record Offering(Map<String, Map<String, String>> behaviors,
             String interfaceName = named.apply(module);
             String taken = already.put(interfaceName, module);
             if (taken != null) {
-                throw new IllegalArgumentException("the modules " + taken + " and " + module
+                throw new ProgramRefused("the modules " + taken + " and " + module
                         + " would both be the interface " + interfaceName);
             }
         }
