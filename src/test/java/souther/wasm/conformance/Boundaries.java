@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import net.unit8.raoh.Err;
 import net.unit8.raoh.Issue;
 import net.unit8.raoh.Ok;
@@ -111,11 +110,23 @@ final class Boundaries {
         }
     }
 
-    private static final Map<String, Reading> READINGS = new ConcurrentHashMap<>();
+    /**
+     * The wasm module's reading: {@code __souther_decode}, under the number the surface gives.
+     *
+     * <p>Each model's instance is this reader's, made for the run of cases that asks for it and
+     * gone with it, and not one every test in the JVM shares: an instance is called by one caller
+     * at a time, and nothing outside the run that made it calls it.
+     */
+    static final class Wasm {
 
-    /** The wasm module's reading: {@code __souther_decode}, under the number the surface gives. */
-    static JsonNode wasm(String model, String type, JsonNode input) {
-        Reading reading = READINGS.computeIfAbsent(model, Reading::of);
+        private final Map<String, Reading> readings = new HashMap<>();
+
+        JsonNode read(String model, String type, JsonNode input) {
+            return wasm(readings.computeIfAbsent(model, Reading::of), type, input);
+        }
+    }
+
+    private static JsonNode wasm(Reading reading, String type, JsonNode input) {
         Running running = reading.running();
         Integer number = reading.decodes().get(type);
         if (number == null) {

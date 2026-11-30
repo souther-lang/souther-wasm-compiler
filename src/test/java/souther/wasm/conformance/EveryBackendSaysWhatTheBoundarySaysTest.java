@@ -41,7 +41,7 @@ class EveryBackendSaysWhatTheBoundarySaysTest {
 
     @TestFactory
     Stream<DynamicNode> theWasmModule() {
-        return over("wasm", Boundaries::wasm);
+        return over("wasm", new Boundaries.Wasm()::read);
     }
 
     private interface Reader {
