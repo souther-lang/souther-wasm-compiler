@@ -139,6 +139,35 @@ describe("reaching out", () => {
     assert.equal(rows.length, 1);
   });
 
+  // An answer of its type is then held to what its behavior ensures, as a body's is: one that
+  // does not keep it ends the call for the reason the language gives, and it is not the supplied
+  // function's answer being outside its type.
+  it("ends the call where an answer does not keep what its behavior ensures, and answers the next", async () => {
+    const { bytes } = await compiled(`module example.kept
+
+behavior next : (n: Int) -> Int
+    ensures larger = value > n
+
+behavior asked : (n: Int) -> Int depends on next
+
+let asked (n, next) = next(n) + 0
+`);
+    let answer = 3n;
+    const program = await load(bytes, { "example.kept.next": () => answer });
+    let ended: unknown;
+    try {
+      program.call("example.kept.asked", [3n]);
+    } catch (thrown) {
+      ended = thrown;
+    }
+    assert.ok(ended instanceof Ended, `ended with ${String(ended)}`);
+    assert.ok(!(ended instanceof InvalidSuppliedAnswer));
+    assert.equal(ended.reason, 11);
+    assert.equal(ended.descriptor, 0);
+    answer = 4n;
+    assert.deepEqual(program.call("example.kept.asked", [3n]), { value: 4n });
+  });
+
   describe("an answer that is not of its behavior's type", () => {
     /** What a call to `behavior` ends with where every supplied function answers `answer`. */
     async function endedWith(behavior: string, args: unknown[], answer: unknown): Promise<unknown> {

@@ -20,7 +20,9 @@ import souther.compiler.abort.AbortKind;
 import souther.compiler.abort.AbortSet;
 import souther.compiler.core.BlockReaches;
 import souther.compiler.core.Composition;
+import souther.compiler.core.Contract;
 import souther.compiler.core.Core;
+import souther.compiler.core.EnsuresEnforcement;
 import souther.compiler.core.Kernel;
 import souther.compiler.core.ValueShape;
 import souther.compiler.program.CheckedBehavior;
@@ -370,6 +372,7 @@ public final class WasmCompiler {
             reachOut.put(each.name(), reachOut.size());
         }
         List<Composed> composed = new ArrayList<>();
+        List<Holding> holding = new ArrayList<>();
         // The entry another module reads a published value through, by the value. Apart from
         // `reached`, which holds the value's own function under the same name.
         Map<ValueName, Integer> entries = new HashMap<>();
@@ -400,20 +403,40 @@ public final class WasmCompiler {
                 int arity = behavior.signature().takes().size();
                 int index = fragment.declare(overCells(fragment, arity));
                 reached.put(behavior.name(), index);
+                // What `reached` holds for a behavior is where its answer is settled, which is
+                // where what it declares of its answer is held. So every way an answer comes about
+                // — a body, a host, stages — is written as the function the entry calls, and every
+                // way in — an export, a call from a body, a stage — goes through the entry.
+                // Where it is held is Souther's answer (EnsuresEnforcement), and in one module both
+                // of its answers come to the entry: an answer from a body is held where the body
+                // answers, and one from a host where it crosses in, every crossing in of it here
+                // being the one function that reaches out for it. A behavior another build
+                // implements is none of the program's modules (CheckedProgram#modules); a call into
+                // one is refused where it is reached, as this module has no function for it.
+                Contract contract = behavior.ensures().contract();
+                int implementation = index;
+                if (contract != null) {
+                    implementation = fragment.declare(overCells(fragment, arity));
+                    holding.add(new Holding(index, behavior, contract, implementation));
+                }
                 // Reached out for, and the two reasons are one call. What a module holds for a
                 // behavior nobody in this program wrote is the same either way; which of them it
                 // is is what the module says about itself, not how the call is made.
                 if (isReachedOutFor(behavior)) {
-                    injected.add(new Crossing(index, behavior, reachOut.get(behavior.name())));
+                    injected.add(new Crossing(implementation, behavior,
+                            reachOut.get(behavior.name())));
                     continue;
                 }
                 if (behavior.implementation() instanceof CheckedImplementation.Composed held) {
-                    composed.add(new Composed(index, behavior, held.composition()));
+                    composed.add(new Composed(implementation, behavior, held.composition()));
                     continue;
                 }
                 Body body = bodyOf(behavior);
-                written.add(new Written(index, body.parameters(), body.body(), behavior.name(),
-                        Set.copyOf(behavior.requirements())));
+                // Its body never goes back to its top past the entry, which would leave each call
+                // but the first unheld: a behavior does not call itself (E1608), so no call in its
+                // body is one `overValues` turns into a loop.
+                written.add(new Written(implementation, body.parameters(), body.body(),
+                        behavior.name(), Set.copyOf(behavior.requirements())));
             }
         }
 
@@ -436,6 +459,11 @@ public final class WasmCompiler {
         }
         for (Composed each : composed) {
             fragment.write(each.index(), emitter.composing(each));
+        }
+        // Before the checks of the types are written, because a rule may make a value of a type
+        // and asking for its descriptor is what declares its check.
+        for (Holding each : holding) {
+            fragment.write(each.index(), emitter.holding(each));
         }
         int stringToString = fragment.functionType(
                 List.of(Type.I32, Type.I32), List.of(Type.I32, Type.I32));
@@ -828,6 +856,14 @@ public final class WasmCompiler {
             Set<ValueName.Behavior> requirements) {
     }
 
+    /**
+     * A behavior whose answer this module holds to what it declares: where its entry goes, which
+     * is what {@code reached} holds for it, and where the function that comes to the answer is.
+     */
+    private record Holding(int index, CheckedBehavior behavior, Contract contract,
+            int implementation) {
+    }
+
     /** What a behavior's implementation says, or why this backend cannot write it. */
     private record Body(List<Core.Binder> parameters, Core body) {
     }
@@ -1159,7 +1195,7 @@ public final class WasmCompiler {
             for (int i = 0; i < takes.size(); i++) {
                 out.localGet(i);
             }
-            out.call(reached.get(stages.get(0).behavior())).localSet(running);
+            out.call(functionOf(reached, stages.get(0).behavior(), "body")).localSet(running);
 
             out.block();
             for (int i = 1; i < stages.size(); i++) {
@@ -1168,11 +1204,162 @@ public final class WasmCompiler {
                     accepts(out, running, accepted.accepted());
                     out.ifZero().leave(1).end();
                 }
-                out.localGet(running).call(reached.get(stage.behavior())).localSet(running);
+                out.localGet(running).call(functionOf(reached, stage.behavior(), "body"))
+                        .localSet(running);
             }
             out.end();
 
             return out.localGet(running).body();
+        }
+
+        /**
+         * A behavior's entry where what it declares of its answer is held: the function that
+         * comes to the answer called with the arguments, and every rule whose case the answer is
+         * held of it, against the arguments it was called with.
+         *
+         * <p>Every rule and not the first. A declaration states a conjunction, and one answer may
+         * be a case of two arms — a leaf of two sums the output names — so a guard here decides
+         * whether its rule applies and never which rule does, as a match's arm would.
+         *
+         * <p>An answer that does not keep a rule ends the call, for the reason Souther gives a
+         * clause that is not held ({@link EnsuresEnforcement#aborts}). There is no case for it
+         * and no other answer to give.
+         */
+        byte[] holding(Holding held) {
+            CheckedBehavior behavior = held.behavior();
+            Contract contract = held.contract();
+            int arity = behavior.signature().takes().size();
+            if (contract.params().size() != arity) {
+                throw new IllegalStateException(behavior.name() + " takes " + arity
+                        + " arguments and declares its answer of " + contract.params().size());
+            }
+            out = new BodyWriter(arity, 0);
+            locals = new HashMap<>();
+            writing = behavior.name();
+            requirementsInScope = Set.copyOf(behavior.requirements());
+            for (int i = 0; i < arity; i++) {
+                locals.put(contract.params().get(i).binding(), i);
+                out.localGet(i);
+            }
+            int answer = scratch();
+            out.call(held.implementation()).localSet(answer);
+
+            int notHeld = WasmAbortMapping.representationOf(onlyKindOf(behavior.ensures()));
+            List<Contract.Rule> rules = contract.rules();
+            int[] applying = applying(out, answer, rules);
+            for (int i = 0; i < rules.size(); i++) {
+                Contract.Rule rule = rules.get(i);
+                boolean guarded = rule.guard() instanceof Contract.Guard.Case;
+                if (guarded) {
+                    out.localGet(applying[i / RULES_A_WORD]).constant(1 << (i % RULES_A_WORD))
+                            .and().ifNotZero();
+                }
+                // What the case holds is the answer itself, every case a rule is guarded by being
+                // a leaf or a sum of them (`casesOf`), so `value` is read where the answer is.
+                locals.put(rule.value(), answer);
+                truth(out, rule.condition());
+                out.ifZero()
+                        .constant(notHeld)
+                        .constant(0)
+                        .constant(0L)
+                        .constant(0L)
+                        .call(calls.of(RuntimeAbi.ABORT))
+                        .unreachable()
+                        .end();
+                if (guarded) {
+                    out.end();
+                }
+            }
+            return out.localGet(answer).body();
+        }
+
+        /** How many rules one word of {@link #applying} says of: a bit each, and the sign bit left
+         *  clear, which is what a lookup of a leaf the table does not hold answers. */
+        private static final int RULES_A_WORD = 31;
+
+        /**
+         * Puts in locals which of the rules are of the case the answer is: bit {@code i} of word
+         * {@code w} for rule {@code 31w + i}, set where the rule is guarded by a case the answer is
+         * a leaf of.
+         *
+         * <p>Which leaf the answer is, is asked once for each word of rules and not once for each
+         * rule, which is once for a declaration of up to 31 rules. The rules
+         * of one answer are all asked about the same value, and the leaf it is says which of them
+         * apply; asked again for each rule, a declaration of a few rules over a sum of many leaves
+         * cost a lookup or a run of comparisons a rule. So this is a match's question
+         * ({@link #armsOf}) with every arm the leaf is in answered rather than the first, told the
+         * same way: a comparison with each leaf where those are few, one lookup in a table of them
+         * where they are not.
+         */
+        private int[] applying(BodyWriter out, int answer, List<Contract.Rule> rules) {
+            // Each word's rules, by the leaves their cases cover.
+            List<Map<TypeSymbol, Integer>> rulesOf = new ArrayList<>();
+            for (int i = 0; i < rules.size(); i++) {
+                if (i % RULES_A_WORD == 0) {
+                    rulesOf.add(new LinkedHashMap<>());
+                }
+                if (rules.get(i).guard() instanceof Contract.Guard.Case selected) {
+                    int bit = 1 << (i % RULES_A_WORD);
+                    for (TypeSymbol leaf : casesOf(selected.selected())) {
+                        rulesOf.getLast().merge(leaf, bit, (one, other) -> one | other);
+                    }
+                }
+            }
+            int[] words = new int[rulesOf.size()];
+            int made = -1;
+            for (int w = 0; w < words.length; w++) {
+                int word = scratch();
+                words[w] = word;
+                Map<TypeSymbol, Integer> covering = rulesOf.get(w);
+                List<TypeSymbol> leaves = List.copyOf(covering.keySet());
+                if (leaves.isEmpty()) {
+                    continue;
+                }
+                if (comparing(leaves.size(), 1, false)) {
+                    if (made < 0 && asksWhatItWasMadeAs(leaves)) {
+                        made = madeAs(out, answer);
+                    }
+                    // The leaves that set the same rules are asked together, as a case's leaves are
+                    // ({@link #comparedWithEach}): every leaf compared, and no branch for each,
+                    // which is what comparing is costed as. The answer is one leaf, so at most
+                    // one of these holds, and the word is the rules of that one.
+                    Map<Integer, List<TypeSymbol>> byRules = new LinkedHashMap<>();
+                    covering.forEach((leaf, bits) ->
+                            byRules.computeIfAbsent(bits, ignored -> new ArrayList<>()).add(leaf));
+                    for (Map.Entry<Integer, List<TypeSymbol>> each : byRules.entrySet()) {
+                        out.constant(each.getKey()).localGet(word);
+                        comparedWithEach(out, answer, made, each.getValue());
+                        out.select().localSet(word);
+                    }
+                } else {
+                    Map<Integer, Integer> table = new LinkedHashMap<>();
+                    covering.forEach((leaf, bits) -> table.put(leafDescriptor(leaf), bits));
+                    // A leaf no rule here is of is looked up as minus one, every bit set, so what
+                    // is not a word of bits is none of them.
+                    out.constant(0)
+                            .localGet(answer).constant(shapes.indexing(table))
+                            .call(calls.of(RuntimeAbi.CLASSIFY)).localSet(word)
+                            .localGet(word)
+                            .localGet(word).constant(0).compares(BodyWriter.Comparison.LESS)
+                            .select().localSet(word);
+                }
+            }
+            return words;
+        }
+
+        /**
+         * The leaves a rule's case covers, as the checker settled them.
+         *
+         * <p>A case of a behavior's answer, and so a leaf or a sum of them: an answer is not
+         * written as an option (E1402), so a case that reads the answer as what an option holds is
+         * none a rule is guarded by, and is refused rather than told by a test nothing reaches.
+         */
+        private List<TypeSymbol> casesOf(ResolvedCase selected) {
+            if (!(selected.refinement() instanceof Refinement.Direct) || selected.atoms().isEmpty()) {
+                throw new NotLowered(writing + " declares a rule of " + selected
+                        + ", which this backend tells no answer by");
+            }
+            return selected.atoms();
         }
 
         /** Leaves on the stack whether the running value is one of the cases a stage accepts. */
@@ -1874,15 +2061,22 @@ public final class WasmCompiler {
         /** A call to the function {@code functions} holds for {@code name}, with its arguments. */
         private void reach(BodyWriter out, Core.Call call, Map<ValueName, Integer> functions,
                            ValueName name, String what) {
+            int index = functionOf(functions, name, what);
+            for (Core argument : call.args()) {
+                value(out, argument);
+            }
+            out.call(index);
+        }
+
+        /** The function {@code functions} holds for {@code name}, or the reach refused where it
+         *  holds none: for a call from a body and for a stage alike. */
+        private int functionOf(Map<ValueName, Integer> functions, ValueName name, String what) {
             Integer index = functions.get(name);
             if (index == null) {
                 throw new NotLowered(writing + " reaches " + name
                         + ", which this program declares no " + what + " for here");
             }
-            for (Core argument : call.args()) {
-                value(out, argument);
-            }
-            out.call(index);
+            return index;
         }
 
         /** Whether a call is the declaration being written calling itself. */
@@ -2552,6 +2746,15 @@ public final class WasmCompiler {
                         .constant(-1).compares(BodyWriter.Comparison.UNEQUAL);
                 return;
             }
+            comparedWithEach(out, cell, made, leaves);
+        }
+
+        /**
+         * Leaves on the stack whether a value is one of some leaves by comparing it with each: a
+         * scalar by its tag, a declared leaf by what {@link #madeAs} put in {@code made}. Every
+         * leaf is compared, without a branch for each.
+         */
+        private void comparedWithEach(BodyWriter out, int cell, int made, List<TypeSymbol> leaves) {
             for (int i = 0; i < leaves.size(); i++) {
                 TypeSymbol leaf = leaves.get(i);
                 if (leaf instanceof TypeSymbol.Primitive scalar) {
@@ -2939,6 +3142,18 @@ public final class WasmCompiler {
                 throw new IllegalStateException(
                         "this backend emits one abort for " + site + ", which the program answers "
                                 + reasons.kinds().size() + " reasons for: " + reasons);
+            }
+            return reasons.kinds().iterator().next();
+        }
+
+        /** The one {@link AbortKind} holding a behavior's answer ends a run for, read off where
+         *  Souther says it is held ({@link EnsuresEnforcement#aborts}), as a site's is. */
+        private AbortKind onlyKindOf(EnsuresEnforcement held) {
+            AbortSet reasons = held.aborts();
+            if (reasons.kinds().size() != 1) {
+                throw new IllegalStateException("this backend emits one abort for " + held
+                        + ", which Souther answers " + reasons.kinds().size() + " reasons for: "
+                        + reasons);
             }
             return reasons.kinds().iterator().next();
         }

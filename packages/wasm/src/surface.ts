@@ -1,4 +1,4 @@
-// What `souther:surface` says, version 4, as types.
+// What `souther:surface` says, version 5, as types.
 //
 // The compiler's `TheSurfaceChangesOnlyWithItsVersionTest` holds what a surface of a version says
 // to a file named for it; these are what that file says, for a reader written in TypeScript.
@@ -33,6 +33,16 @@ export interface Behavior {
   readonly published: boolean;
   readonly implementation: "here" | "injected" | "unwritten" | "elsewhere";
   readonly reachOut?: number;
+  /**
+   * What the behavior declares its answer keeps, where it declares anything: where the module
+   * holds it, and each rule by its name and the case it is held of (none where it is held of every
+   * answer). The module runs the rules itself; an answer that breaks one ends the call as
+   * `ENSURES_NOT_HELD`, a host's answer included.
+   */
+  readonly ensures?: {
+    readonly held: "callee" | "crossing";
+    readonly rules: readonly { readonly name: string | null; readonly case: Shape | null }[];
+  };
   readonly parameters: readonly { readonly name: string | null; readonly type: Shape }[];
   readonly answers: Shape;
 }

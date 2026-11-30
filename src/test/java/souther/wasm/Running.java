@@ -43,6 +43,52 @@ public final class Running {
         this.slots = slots;
     }
 
+    /**
+     * A linked module that counts every instruction it runs, for {@link #costOf}: what a call
+     * costs, the same on every run and every machine, where a clock is not.
+     */
+    public static Running counted(byte[] module) {
+        long[] executed = new long[1];
+        Running counting = new Running(Instance.builder(parsed(module))
+                .withUnsafeExecutionListener((instruction, stack) -> executed[0]++)
+                .build(), module);
+        counting.counting = executed;
+        return counting;
+    }
+
+    /** How many instructions the instance has run, where it counts them. */
+    private long[] counting;
+
+    /**
+     * What one call costs: the instructions it ran and the room the arena handed it, the arena
+     * handed back after.
+     *
+     * @param arguments the call's arguments, as one JSON array
+     */
+    public Cost costOf(String export, String arguments) {
+        if (counting == null) {
+            throw new IllegalStateException("an instance that counts nothing: Running.counted");
+        }
+        int mark = call(RuntimeAbi.ALLOC_MARK);
+        int staged = staged(arguments);
+        int before = call(RuntimeAbi.ALLOC_MARK);
+        long ran = counting[0];
+        callWithString(export, staged, arguments.getBytes(StandardCharsets.UTF_8).length);
+        Cost cost = new Cost(counting[0] - ran,
+                Integer.toUnsignedLong(call(RuntimeAbi.ALLOC_MARK)) - Integer.toUnsignedLong(before));
+        call(RuntimeAbi.ALLOC_RESET, mark);
+        return cost;
+    }
+
+    /** What a call cost, in instructions run and in bytes of arena handed out. */
+    public record Cost(long instructions, long room) {
+    }
+
+    /** The instance itself, for what lays values out in its memory ({@link CanonicalValues}). */
+    public Instance instance() {
+        return instance;
+    }
+
     /** The slot each function {@link #runtimeWithSlots} was asked to put in the table went to. */
     private final java.util.Map<String, Integer> slots;
 
@@ -105,6 +151,76 @@ public final class Running {
                 .build(), module);
     }
 
+    /** What stands behind a program's calls out, as a document in and a document out. */
+    public interface Host {
+
+        /**
+         * The answer to one call out, as the text of the document a host writes.
+         *
+         * @param reachOut the number the call out carries, which {@code souther:surface} gives
+         *     each behavior the program reaches out for as its {@code reachOut}
+         * @param arguments the arguments, as the array a call is written as
+         */
+        String answer(int reachOut, String arguments);
+    }
+
+    /**
+     * A linked module whose calls out are answered by {@code host}: its answer put in the module's
+     * arena through the module's own allocator, and where it is and how long answered, as a host
+     * implementing a behavior does.
+     */
+    public static Running answeredBy(byte[] module, Host host) {
+        return linkedAnswering(module, (instance, arguments) -> {
+            String written = new String(
+                    instance.memory().readBytes((int) arguments[1], (int) arguments[2]),
+                    StandardCharsets.UTF_8);
+            byte[] answer = host.answer((int) arguments[0], written)
+                    .getBytes(StandardCharsets.UTF_8);
+            long into = instance.export(RuntimeAbi.ALLOC).apply(answer.length)[0];
+            instance.memory().write((int) into, answer);
+            return new long[] {(into & 0xffff_ffffL) | ((long) answer.length << 32)};
+        });
+    }
+
+    /**
+     * What a behavior's export answers for {@code arguments}, a JSON array, as text, with the arena
+     * the call took handed back: the one way a test calls an export and reads what it answered.
+     */
+    public String answerOf(String export, String arguments) {
+        int mark = call(RuntimeAbi.ALLOC_MARK);
+        byte[] utf8 = arguments.getBytes(StandardCharsets.UTF_8);
+        long[] answer = callWithString(export, staged(arguments), utf8.length);
+        String answered = new String(read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
+        call(RuntimeAbi.ALLOC_RESET, mark);
+        return answered;
+    }
+
+    /**
+     * What {@code reading} reads of the record a call that ended rather than answer left, read
+     * before the arena the call took is handed back, so that what the record points into the arena
+     * at is still there to read.
+     *
+     * @throws AssertionError where the call answered, or ended without writing a record
+     */
+    public <T> T endingOf(String export, String arguments,
+            java.util.function.Function<FailureRecord, T> reading) {
+        int snapshot = call(RuntimeAbi.FAILURE_GENERATION);
+        int mark = call(RuntimeAbi.ALLOC_MARK);
+        String answered;
+        try {
+            answered = answerOf(export, arguments);
+        } catch (com.dylibso.chicory.wasm.ChicoryException ended) {
+            FailureRecord record = failureRecord();
+            if (!record.describesTrapAfter(snapshot)) {
+                throw new AssertionError(export + " trapped without writing a record", ended);
+            }
+            T read = reading.apply(record);
+            call(RuntimeAbi.ALLOC_RESET, mark);
+            return read;
+        }
+        throw new AssertionError(export + " answered " + answered + " rather than ending");
+    }
+
     /**
      * A linked module whose memory cannot grow more than {@code pages} past where it starts, so that
      * running out of it is something a test can reach.
@@ -124,6 +240,16 @@ public final class Running {
      * @throws AssertionError where the module carries no such section
      */
     public static String customSection(byte[] module, String name) {
+        return section(module, name)
+                .orElseThrow(() -> new AssertionError("the module carries no " + name));
+    }
+
+    /** Whether a module carries a custom section of that name. */
+    public static boolean carries(byte[] module, String name) {
+        return section(module, name).isPresent();
+    }
+
+    private static java.util.Optional<String> section(byte[] module, String name) {
         int at = 8;
         while (at < module.length) {
             int id = module[at++] & 0xff;
@@ -135,12 +261,13 @@ public final class Running {
                 int nameAt = (int) length[1];
                 int from = nameAt + (int) length[0];
                 if (new String(module, nameAt, (int) length[0], StandardCharsets.UTF_8).equals(name)) {
-                    return new String(module, from, end - from, StandardCharsets.UTF_8);
+                    return java.util.Optional.of(
+                            new String(module, from, end - from, StandardCharsets.UTF_8));
                 }
             }
             at = end;
         }
-        throw new AssertionError("the module carries no " + name);
+        return java.util.Optional.empty();
     }
 
     /** An unsigned LEB128 at {@code at}: the value, and where what follows it starts. */

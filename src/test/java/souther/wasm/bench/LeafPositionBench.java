@@ -12,9 +12,9 @@ import souther.wasm.abi.RuntimeAbi;
  * What a call costs as a function of how many leaves a sum has and where in it the leaf is, for the
  * work that tells a leaf apart: reading a document, writing one, sorting, and a {@code match}.
  *
- * <p>Run by {@code scripts/jfr-leaf-position.sh}, which starts one JVM under JFR for each cell and
- * reads the CPU samples the recording took, so that what is compared is CPU time and not the clock.
- * Each run calls one export in a loop for a fixed time and prints how many calls it made.
+ * <p>Run by {@code scripts/leaf-position.sh}, one JVM for each cell. Each run calls one export in a
+ * loop for a fixed time and prints the CPU time of its thread over those calls, divided by how many
+ * it made: CPU time and not the clock, and over the calls counted and nothing before them.
  *
  * <pre>
  * LeafPositionBench read|write|build|sort|match leaves position seconds
@@ -98,13 +98,19 @@ public final class LeafPositionBench {
         for (int i = 0; i < 100; i++) {
             call(module, export, input, bytes);
         }
+        // The CPU time of this thread over the calls counted and nothing else: compiling and the
+        // calls that warm the interpreter up are before it.
+        java.lang.management.ThreadMXBean threads =
+                java.lang.management.ManagementFactory.getThreadMXBean();
         long end = System.nanoTime() + seconds * 1_000_000_000L;
+        long began = threads.getCurrentThreadCpuTime();
         int calls = 0;
         while (System.nanoTime() < end) {
             call(module, export, input, bytes);
             calls++;
         }
-        System.out.println("CALLS " + calls);
+        long spent = threads.getCurrentThreadCpuTime() - began;
+        System.out.printf("CPU_MS_PER_CALL %.4f%n", spent / 1e6 / calls);
     }
 
     private static void call(Running module, String export, String input, byte[] bytes) {

@@ -10,8 +10,9 @@ package souther.wasm.lower;
  * keys. So this is the finalizer of 32-bit MurmurHash3, which carries each bit of its input into the
  * whole of its result, and is the same function on each side.
  *
- * <p>What is held of it is what was tested: at every 4-aligned stride up to 4096 no key lies more than
- * a few dozen slots from where it hashes to. A hash does not keep keys from sharing a slot, and the
+ * <p>What is held of it is what {@code CaseIndexTest} asks: at the strides a weak hash piles keys up
+ * at — each power of two up to 4096, multiples of Fibonacci numbers, and a descriptor's own sizes —
+ * no key lies more than a few dozen slots from where it hashes to. A hash does not keep keys from sharing a slot, and the
  * worst case of probing for one is as many slots as there are; the runtime's lookup stops there.
  */
 final class IndexHash {

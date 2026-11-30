@@ -375,6 +375,7 @@ jobs:
           data Pair = { from: String, to: String }
 
           behavior today : (pair: Pair) -> Decimal
+              ensures positive = value > 0.0m || pair.from == pair.to
 
           behavior priced : (n: Decimal) -> Decimal depends on today
 
@@ -451,6 +452,15 @@ jobs:
             'err(ended({reason: 13, descriptor: '*', invalid-answer: some({behavior: "rates.today", issues: [{'*) ;;
             *) echo "priced, answered x, answered $got"; exit 1 ;;
           esac
+          # An answer of its type that does not keep what today ensures ends the call, for the
+          # reason the language gives it and nothing else in the record, through the composed
+          # component as through the core module. wasmtime leaves an option that holds nothing out.
+          answering -1
+          got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
+          if [ "$got" != 'err(ended({reason: 11, descriptor: 0, aux0: 0, aux1: 0}))' ]; then
+            echo "priced, answered -1, answered $got"
+            exit 1
+          fi
 
 
       # The example is a program compiled by this and then called from a browser. Nothing else

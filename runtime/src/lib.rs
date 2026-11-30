@@ -568,9 +568,10 @@ pub const REASON_UNREACHABLE_REACHED: u32 = 9;
 /// `toExclusive` before `fromInclusive`. `aux0`/`aux1` are what was asked for.
 /// Represents `AbortKind::INVALID_BOUNDS`.
 pub const REASON_INVALID_BOUNDS: u32 = 10;
-/// A behavior's `ensures` did not hold of what it answered. Not yet raised by this crate — nothing
-/// lowered here emits an `ensures` check (see the Java `WasmCompiler`) — reserved here so the
-/// number is fixed before anything does. Represents `AbortKind::ENSURES_NOT_HELD`.
+/// A behavior's `ensures` did not hold of what it answered, whether the answer came from its body
+/// or from a host. Raised by generated code, at the entry every call of the behavior goes through
+/// (the Java `WasmCompiler`), with nothing in `descriptor`, `aux0` or `aux1`. Represents
+/// `AbortKind::ENSURES_NOT_HELD`.
 pub const REASON_ENSURES_NOT_HELD: u32 = 11;
 /// A caller asked to read a value as a type under a number the module gives no type. `aux0` is
 /// the number, `aux1` how many the module gives. Raised by generated code, and an ABI failure by

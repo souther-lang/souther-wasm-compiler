@@ -32,7 +32,6 @@ import souther.wasm.abi.WasmFault;
 class TheRuntimeReadsTheIndexTheCompilerWritesTest {
 
     private static final int UNIT = 3;
-    private static final int WORDS = 1 << 19;
 
     /**
      * A runtime with a region of memory in which every word reads as a unit's kind, so that any
@@ -42,14 +41,24 @@ class TheRuntimeReadsTheIndexTheCompilerWritesTest {
     private static final class World {
         final Running runtime = Running.bareRuntime();
         final int region;
+        final int words;
 
+        /**
+         * A region as large as the small cases ask: the highest word one names is 2007, and one in
+         * sixty-four words hashes to a given slot of sixty-four, so 4096 holds the 24 that are looked for.
+         */
         World() {
-            region = runtime.call("__ronto_alloc", 4 * WORDS);
-            ByteBuffer words = ByteBuffer.allocate(4 * WORDS).order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < WORDS; i++) {
-                words.putInt(UNIT);
+            this(4096);
+        }
+
+        World(int words) {
+            this.words = words;
+            region = runtime.call("__ronto_alloc", 4 * words);
+            ByteBuffer held = ByteBuffer.allocate(4 * words).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < words; i++) {
+                held.putInt(UNIT);
             }
-            runtime.write(region, words.array());
+            runtime.write(region, held.array());
         }
 
         int address(int word) {
@@ -72,32 +81,49 @@ class TheRuntimeReadsTheIndexTheCompilerWritesTest {
         }
     }
 
+    /**
+     * Keys are words of the region in a random order, and a table of the first {@code count} of them
+     * is asked of each of them and of keys that come after.
+     *
+     * <p>A table past a few hundred keys is asked of a sample of them: the keys are at random words,
+     * so 500 of them land at home slots across the whole mask, the high bits of a large one included,
+     * and some away from home; a cluster that runs round the end of a table is asked by
+     * {@link #keysThatShareASlotAreAllFoundAndNoOtherOne}. Asking all forty thousand is the same
+     * question forty thousand times.
+     */
     @Test
     void everySizeOfTableIsReadAsItIsWritten() {
-        World world = new World();
-        Random random = new Random(77);
         // From two slots to past what a sixteen-bit hash could number, each at the load the compiler
         // writes, and one of forty thousand keys: more than the first version of this index held.
         int[] counts = {1, 2, 3, 7, 8, 31, 100, 500, 4000, 40_000};
+        int asked = 500;
+        World world = new World(40_000 + asked);
+        List<Integer> words = new ArrayList<>();
+        for (int i = 0; i < world.words; i++) {
+            words.add(i);
+        }
+        Collections.shuffle(words, new Random(77));
+        List<String> wrong = new ArrayList<>();
         for (int count : counts) {
-            List<Integer> words = new ArrayList<>();
-            for (int i = 0; i < WORDS; i++) {
-                words.add(i);
-            }
-            Collections.shuffle(words, random);
             Map<Integer, Integer> leaves = new LinkedHashMap<>();
             for (int i = 0; i < count; i++) {
                 leaves.put(world.address(words.get(i)), i);
             }
             int table = world.table(leaves);
 
-            leaves.forEach((leaf, number) ->
-                    assertThat(world.classified(leaf, table)).as("%d keys, leaf %d", count, leaf).isEqualTo(number));
-            for (int i = count; i < Math.min(WORDS, count + 2000); i++) {
-                assertThat(world.classified(world.address(words.get(i)), table))
-                        .as("%d keys, a key not among them", count).isEqualTo(-1);
+            for (int i = 0; i < Math.min(count, asked); i++) {
+                int leaf = world.address(words.get(i));
+                if (world.classified(leaf, table) != i) {
+                    wrong.add(count + " keys, leaf " + leaf);
+                }
+            }
+            for (int i = count; i < count + asked; i++) {
+                if (world.classified(world.address(words.get(i)), table) != -1) {
+                    wrong.add(count + " keys, a key not among them: " + world.address(words.get(i)));
+                }
             }
         }
+        assertThat(wrong).isEmpty();
     }
 
     @Test
@@ -106,7 +132,7 @@ class TheRuntimeReadsTheIndexTheCompilerWritesTest {
         for (int home : new int[] {0, 17, 63}) {
             int mask = 63;
             List<Integer> same = new ArrayList<>();
-            for (int i = 0; i < WORDS && same.size() < 24; i++) {
+            for (int i = 0; i < world.words && same.size() < 24; i++) {
                 if (CaseIndex.hash(world.address(i), mask) == home) {
                     same.add(world.address(i));
                 }
@@ -153,15 +179,18 @@ class TheRuntimeReadsTheIndexTheCompilerWritesTest {
 
         // Every tag there is and some there are not, with the second word naught or a descriptor of
         // each kind: a cell made as a unit or a shape, as another's descriptor, or as a scalar.
-        List<Integer> seconds = new ArrayList<>(List.of(0));
-        seconds.addAll(descriptors.values());
+        // The second word naught, or a descriptor of each kind, by the kind it is of; and the table
+        // of each leaf, which is the same whatever cell asks it.
+        Map<Integer, Integer> seconds = new LinkedHashMap<>(Map.of(0, -1));
+        descriptors.forEach((kind, at) -> seconds.put(at, kind));
+        Map<Integer, Integer> tables = new LinkedHashMap<>();
+        descriptors.forEach((kind, at) -> tables.put(at, world.table(Map.of(at, 5))));
+        List<String> wrong = new ArrayList<>();
         for (int tag = 0; tag <= 21; tag++) {
-            for (int second : seconds) {
+            for (Map.Entry<Integer, Integer> second : seconds.entrySet()) {
                 int cell = world.placed(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                        .putInt(tag).putInt(second).putInt(0).putInt(0).array());
-                int secondKind = descriptors.entrySet().stream()
-                        .filter(each -> each.getValue() == second).mapToInt(Map.Entry::getKey)
-                        .findFirst().orElse(-1);
+                        .putInt(tag).putInt(second.getKey()).putInt(0).putInt(0).array());
+                int secondKind = second.getValue();
                 // What a cell of each tag is made as: a unit by a unit's descriptor, a record by a
                 // shape's or a newtype's, and a scalar by nothing but its tag.
                 boolean wellFormed = switch (tag) {
@@ -170,14 +199,16 @@ class TheRuntimeReadsTheIndexTheCompilerWritesTest {
                     default -> true;
                 };
                 for (Map.Entry<Integer, Integer> leaf : descriptors.entrySet()) {
-                    int table = world.table(Map.of(leaf.getValue(), 5));
                     boolean is = world.runtime.call(RuntimeAbi.IS, cell, leaf.getValue()) != 0;
-                    assertThat(world.runtime.call(RuntimeAbi.CLASSIFY, cell, table))
-                            .as("tag %d, second word %d, leaf of kind %d", tag, second, leaf.getKey())
-                            .isEqualTo(is && wellFormed ? 5 : -1);
+                    int classified = world.runtime.call(RuntimeAbi.CLASSIFY, cell, tables.get(leaf.getValue()));
+                    if (classified != (is && wellFormed ? 5 : -1)) {
+                        wrong.add("tag " + tag + ", second word " + second.getKey() + ", leaf of kind "
+                                + leaf.getKey() + ": " + classified);
+                    }
                 }
             }
         }
+        assertThat(wrong).isEmpty();
     }
 
     @Test

@@ -40,7 +40,8 @@ public final class Compiled {
     private static final Recent<CheckedProgram, byte[]> MODULES = new Recent<>(KEPT);
     private static final Recent<CheckedProgram, byte[]> COMPONENTS = new Recent<>(KEPT);
     private static final Recent<CheckedProgram, byte[]> UNSHAKEN = new Recent<>(KEPT);
-    private static final Recent<CheckedProgram, byte[]> TYPED_CORES = new Recent<>(KEPT);
+    private static final Recent<CheckedProgram, WasmCompiler.TypedCompiled> TYPED =
+            new Recent<>(KEPT);
 
     private Compiled() {
     }
@@ -93,8 +94,56 @@ public final class Compiled {
 
     /** {@code WasmCompiler.typedCore(program)}, written once for each program. */
     public static byte[] typedCore(CheckedProgram program) {
-        return TYPED_CORES.of(program, kept -> kept, WasmCompiler::typedCore).clone();
+        return typed(program).core().clone();
     }
+
+    /**
+     * {@code WasmCompiler.compiledTyped(program)}, written once for each program: the core module
+     * and what it was compiled with, its offering among it. What it holds is shared, so a caller
+     * reads it and does not change it.
+     */
+    public static WasmCompiler.TypedCompiled typed(CheckedProgram program) {
+        return TYPED.of(program, kept -> kept, WasmCompiler::compiledTyped);
+    }
+
+    /**
+     * The program's own core module inside the JSON component {@link #component} writes: what
+     * a component runtime runs, with the functions a lift calls beside the behaviors' own. Told
+     * from the modules the component carries beside it, which stand in for the calls out of it,
+     * by the surface it alone says.
+     */
+    public static byte[] insideComponent(CheckedProgram program) {
+        byte[] component = component(program);
+        List<byte[]> modules = new java.util.ArrayList<>();
+        int at = 8;
+        while (at < component.length) {
+            int id = component[at++] & 0xff;
+            int length = 0;
+            int shift = 0;
+            while (true) {
+                int piece = component[at++] & 0xff;
+                length |= (piece & 0x7f) << shift;
+                if ((piece & 0x80) == 0) {
+                    break;
+                }
+                shift += 7;
+            }
+            if (id == SEC_CORE_MODULE) {
+                byte[] module = java.util.Arrays.copyOfRange(component, at, at + length);
+                if (Running.carries(module, "souther:surface")) {
+                    modules.add(module);
+                }
+            }
+            at += length;
+        }
+        if (modules.size() != 1) {
+            throw new IllegalStateException("a component carrying " + modules.size()
+                    + " core modules that say a surface, where the program is one");
+        }
+        return modules.getFirst();
+    }
+
+    private static final int SEC_CORE_MODULE = 1;
 
     /** Classes the JVM wrote, defined as they are asked for. */
     private static final class Defined extends ClassLoader {

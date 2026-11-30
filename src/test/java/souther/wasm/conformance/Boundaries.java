@@ -1,8 +1,10 @@
 package souther.wasm.conformance;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.unit8.raoh.Err;
 import net.unit8.raoh.Issue;
 import net.unit8.raoh.Ok;
@@ -12,6 +14,7 @@ import net.unit8.raoh.Result;
 import net.unit8.raoh.decode.Decoder;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
+import souther.wasm.abi.RuntimeAbi;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
@@ -85,27 +88,59 @@ final class Boundaries {
         return answer;
     }
 
-    /** The wasm module's reading: {@code __souther_decode}, under the number the surface gives. */
-    static JsonNode wasm(String model, String type, JsonNode input) {
-        byte[] module = Compiled.module(Compiled.program(List.of(model)));
-        Running running = Running.linked(module);
-        JsonNode surface = JSON.readTree(Running.customSection(module, "souther:surface"));
-        int number = -1;
-        for (JsonNode declaration : surface.get("declarations")) {
-            if ((declaration.get("module").asString() + "." + declaration.get("name").asString())
-                    .equals(type) && declaration.has("decode")) {
-                number = declaration.get("decode").asInt();
+    /**
+     * A model's module, linked once, and the number its surface gives each type it reads on its
+     * own: every case of a model reads through the same instance, since a decode keeps nothing one
+     * case leaves for the next, where linking and reading the surface for each case cost most of
+     * what the case did.
+     */
+    private record Reading(Running running, Map<String, Integer> decodes) {
+
+        static Reading of(String model) {
+            byte[] module = Compiled.module(Compiled.program(List.of(model)));
+            JsonNode surface = JSON.readTree(Running.customSection(module, "souther:surface"));
+            Map<String, Integer> decodes = new HashMap<>();
+            for (JsonNode declaration : surface.get("declarations")) {
+                if (declaration.has("decode")) {
+                    decodes.put(declaration.get("module").asString() + "." + declaration.get("name").asString(),
+                            declaration.get("decode").asInt());
+                }
             }
+            return new Reading(Running.linked(module), decodes);
         }
-        if (number < 0) {
+    }
+
+    /**
+     * The wasm module's reading: {@code __souther_decode}, under the number the surface gives.
+     *
+     * <p>Each model's instance is this reader's, made for the run of cases that asks for it and
+     * gone with it, and not one every test in the JVM shares: an instance is called by one caller
+     * at a time, and nothing outside the run that made it calls it.
+     */
+    static final class Wasm {
+
+        private final Map<String, Reading> readings = new HashMap<>();
+
+        JsonNode read(String model, String type, JsonNode input) {
+            return wasm(readings.computeIfAbsent(model, Reading::of), type, input);
+        }
+    }
+
+    private static JsonNode wasm(Reading reading, String type, JsonNode input) {
+        Running running = reading.running();
+        Integer number = reading.decodes().get(type);
+        if (number == null) {
             throw new IllegalStateException(type + " is no type the module reads on its own");
         }
+        // The instance is every case's, so what a reading took of the arena is handed back.
         String written = input.toString();
+        int mark = running.call(RuntimeAbi.ALLOC_MARK);
         int at = running.staged(written);
         long[] answer = running.callWith("__souther_decode", number, at,
                 written.getBytes(StandardCharsets.UTF_8).length);
         JsonNode read = JSON.readTree(new String(
                 running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8));
+        running.call(RuntimeAbi.ALLOC_RESET, mark);
         if (read.has("value")) {
             ObjectNode decoded = JSON.createObjectNode();
             decoded.put("value", "decoded");

@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -49,7 +48,7 @@ class ACompositionOffersEachStageWhatItTakesTest {
     void runsEveryStageWhereTheRunningValueKeepsBeingOffered() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "demo.process", "[{\"total\":50}]"))
+        assertThat(module.answerOf("demo.process", "[{\"total\":50}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Shipped\",\"total\":101}}");
     }
 
@@ -57,7 +56,7 @@ class ACompositionOffersEachStageWhatItTakesTest {
     void answersWithWhatLeftTheMainLineRatherThanOfferingItOnward() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "demo.process", "[{\"total\":500}]"))
+        assertThat(module.answerOf("demo.process", "[{\"total\":500}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Overseas\",\"total\":500}}");
     }
 
@@ -77,7 +76,7 @@ class ACompositionOffersEachStageWhatItTakesTest {
                 behavior worked = doubled >-> raised
                 """);
 
-        assertThat(answerOf(module, "counting.worked", "[10,4]")).isEqualTo("{\"value\":7}");
+        assertThat(module.answerOf("counting.worked", "[10,4]")).isEqualTo("{\"value\":7}");
     }
 
     /**
@@ -104,11 +103,11 @@ class ACompositionOffersEachStageWhatItTakesTest {
         for (LeafTelling telling : LeafTelling.values()) {
             Running module = Running.linked(Compiled.module(Compiled.program(List.of(source)), telling));
             for (int n : new int[] {0, 1, 9, 19}) {
-                assertThat(answerOf(module, "routed.pipeline", "[" + n + "]"))
+                assertThat(module.answerOf("routed.pipeline", "[" + n + "]"))
                         .as("%s, taken, %d", telling, n).isEqualTo("{\"value\":\"Done\"}");
             }
             for (int n : new int[] {20, 21, 30, 39}) {
-                assertThat(answerOf(module, "routed.pipeline", "[" + n + "]"))
+                assertThat(module.answerOf("routed.pipeline", "[" + n + "]"))
                         .as("%s, left the main line, %d", telling, n).isEqualTo("{\"value\":\"A" + n + "\"}");
             }
         }
@@ -120,12 +119,5 @@ class ACompositionOffersEachStageWhatItTakesTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

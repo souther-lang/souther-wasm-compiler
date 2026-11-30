@@ -3,7 +3,6 @@ package souther.wasm.lower;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.dylibso.chicory.wasm.ChicoryException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -32,7 +31,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let hello = "ごきげんよう"
                 """);
 
-        assertThat(answerOf(module, "greeting.hello")).isEqualTo("{\"value\":\"ごきげんよう\"}");
+        assertThat(module.answerOf("greeting.hello", "[]")).isEqualTo("{\"value\":\"ごきげんよう\"}");
     }
 
     @Test
@@ -45,7 +44,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let answer = 42
                 """);
 
-        assertThat(answerOf(module, "counting.answer")).isEqualTo("{\"value\":42}");
+        assertThat(module.answerOf("counting.answer", "[]")).isEqualTo("{\"value\":42}");
     }
 
     @Test
@@ -58,7 +57,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let yes = true
                 """);
 
-        assertThat(answerOf(module, "deciding.yes")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("deciding.yes", "[]")).isEqualTo("{\"value\":true}");
     }
 
     @Test
@@ -71,7 +70,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let quoted = "she said \\"no\\""
                 """);
 
-        assertThat(answerOf(module, "quoting.quoted")).isEqualTo("{\"value\":\"she said \\\"no\\\"\"}");
+        assertThat(module.answerOf("quoting.quoted", "[]")).isEqualTo("{\"value\":\"she said \\\"no\\\"\"}");
     }
 
     @Test
@@ -94,9 +93,9 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let three = 3
                 """);
 
-        assertThat(answerOf(module, "first.one")).isEqualTo("{\"value\":1}");
-        assertThat(answerOf(module, "first.two")).isEqualTo("{\"value\":2}");
-        assertThat(answerOf(module, "second.three")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("first.one", "[]")).isEqualTo("{\"value\":1}");
+        assertThat(module.answerOf("first.two", "[]")).isEqualTo("{\"value\":2}");
+        assertThat(module.answerOf("second.three", "[]")).isEqualTo("{\"value\":3}");
     }
 
     @Test
@@ -109,8 +108,8 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let echo (n) = n
                 """);
 
-        assertThat(answerOf(module, "echoing.echo", "[7]")).isEqualTo("{\"value\":7}");
-        assertThat(answerOf(module, "echoing.echo", "[-9007199254740993]"))
+        assertThat(module.answerOf("echoing.echo", "[7]")).isEqualTo("{\"value\":7}");
+        assertThat(module.answerOf("echoing.echo", "[-9007199254740993]"))
                 .isEqualTo("{\"value\":-9007199254740993}");
     }
 
@@ -124,7 +123,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let second (a, b) = b
                 """);
 
-        assertThat(answerOf(module, "picking.second", "[\"one\", \"two\"]")).isEqualTo("{\"value\":\"two\"}");
+        assertThat(module.answerOf("picking.second", "[\"one\", \"two\"]")).isEqualTo("{\"value\":\"two\"}");
     }
 
     @Test
@@ -137,8 +136,8 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let flag (n, on, tag) = on
                 """);
 
-        assertThat(answerOf(module, "mixing.flag", "[1, true, \"x\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "mixing.flag", "[1, false, \"x\"]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("mixing.flag", "[1, true, \"x\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("mixing.flag", "[1, false, \"x\"]")).isEqualTo("{\"value\":false}");
     }
 
     @Test
@@ -151,12 +150,12 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let echo (n) = n
                 """);
 
-        assertThat(answerOf(module, "strict.echo", "[\"7\"]")).isEqualTo(
+        assertThat(module.answerOf("strict.echo", "[\"7\"]")).isEqualTo(
                 "{\"issues\":[{\"path\":\"/0\",\"code\":\"type_mismatch\","
                         + "\"messageKey\":\"type_mismatch\","
                         + "\"meta\":{\"actual\":\"string\",\"expected\":\"long\"}}]}");
-        assertThat(answerOf(module, "strict.echo", "[1.5]")).contains("\"code\":\"type_mismatch\"");
-        assertThat(answerOf(module, "strict.echo", "[99999999999999999999]"))
+        assertThat(module.answerOf("strict.echo", "[1.5]")).contains("\"code\":\"type_mismatch\"");
+        assertThat(module.answerOf("strict.echo", "[99999999999999999999]"))
                 .contains("\"messageKey\":\"type_mismatch.numeric_range\"");
     }
 
@@ -170,11 +169,11 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let echo (n) = n
                 """);
 
-        assertThat(answerOf(module, "strict.echo", "[1, 2]")).isEqualTo(
+        assertThat(module.answerOf("strict.echo", "[1, 2]")).isEqualTo(
                 "{\"issues\":[{\"path\":\"\",\"code\":\"invalid_size\","
                         + "\"messageKey\":\"invalid_size\","
                         + "\"meta\":{\"actual\":2,\"expected\":1}}]}");
-        assertThat(answerOf(module, "strict.echo", "7")).isEqualTo(
+        assertThat(module.answerOf("strict.echo", "7")).isEqualTo(
                 "{\"issues\":[{\"path\":\"\",\"code\":\"type_mismatch\","
                         + "\"messageKey\":\"type_mismatch\","
                         + "\"meta\":{\"actual\":\"number\",\"expected\":\"array\"}}]}");
@@ -190,7 +189,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let all (a, b, c) = b
                 """);
 
-        String answer = answerOf(module, "several.all", "[\"x\", 1, false]");
+        String answer = module.answerOf("several.all", "[\"x\", 1, false]");
 
         assertThat(answer).contains("\"path\":\"/0\"", "\"path\":\"/1\"", "\"path\":\"/2\"");
         assertThat(answer).contains("\"expected\":\"long\"", "\"expected\":\"boolean\"",
@@ -218,7 +217,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
                 let echo (d) = d
                 """);
 
-        assertThat(answerOf(module, "strict.echo", "[1e99999999999]")).isEqualTo(
+        assertThat(module.answerOf("strict.echo", "[1e99999999999]")).isEqualTo(
                 "{\"issues\":[{\"path\":\"/0\",\"code\":\"type_mismatch\","
                         + "\"messageKey\":\"type_mismatch.numeric_range\","
                         + "\"meta\":{\"expected\":\"decimal\"}}]}");
@@ -242,7 +241,7 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than refusing it");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();
@@ -253,16 +252,5 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export) {
-        return answerOf(module, export, "[]");
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

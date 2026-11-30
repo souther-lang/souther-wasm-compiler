@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -63,11 +62,11 @@ class APlusPlusJoinsWhatItsOperandsAreTest {
     void answersTheLeftListsElementsThenTheRightOnes() {
         Running module = compiled(SOURCE);
 
-        assertThat(answerOf(module, "joining.concat", "[[1,2],[3,4]]"))
+        assertThat(module.answerOf("joining.concat", "[[1,2],[3,4]]"))
                 .isEqualTo("{\"value\":[1,2,3,4]}");
-        assertThat(answerOf(module, "joining.appended", "[[1,2],[3,4]]"))
+        assertThat(module.answerOf("joining.appended", "[[1,2],[3,4]]"))
                 .isEqualTo("{\"value\":[1,2,3,4]}");
-        assertThat(answerOf(module, "joining.flattened", "[[1,2],[3,4]]"))
+        assertThat(module.answerOf("joining.flattened", "[[1,2],[3,4]]"))
                 .isEqualTo("{\"value\":[1,2,3,4]}");
     }
 
@@ -75,18 +74,18 @@ class APlusPlusJoinsWhatItsOperandsAreTest {
     void answersTheOtherOperandWhereOneSideHoldsNothing() {
         Running module = compiled(SOURCE);
 
-        assertThat(answerOf(module, "joining.emptyLeft", "[[5,6]]")).isEqualTo("{\"value\":[5,6]}");
-        assertThat(answerOf(module, "joining.emptyRight", "[[7,8]]")).isEqualTo("{\"value\":[7,8]}");
-        assertThat(answerOf(module, "joining.concat", "[[],[]]")).isEqualTo("{\"value\":[]}");
+        assertThat(module.answerOf("joining.emptyLeft", "[[5,6]]")).isEqualTo("{\"value\":[5,6]}");
+        assertThat(module.answerOf("joining.emptyRight", "[[7,8]]")).isEqualTo("{\"value\":[7,8]}");
+        assertThat(module.answerOf("joining.concat", "[[],[]]")).isEqualTo("{\"value\":[]}");
     }
 
     @Test
     void joinsWhatAFoldGrowsWhetherOrNotItIsRewrittenToABuilder() {
         Running module = compiled(SOURCE);
 
-        assertThat(answerOf(module, "joining.grownByTheRewrite", "[[1,2,3]]"))
+        assertThat(module.answerOf("joining.grownByTheRewrite", "[[1,2,3]]"))
                 .isEqualTo("{\"value\":[1,2,3]}");
-        assertThat(answerOf(module, "joining.grownAndRead", "[[1,2,3]]"))
+        assertThat(module.answerOf("joining.grownAndRead", "[[1,2,3]]"))
                 .isEqualTo("{\"value\":[1,2,3]}");
     }
 
@@ -94,11 +93,11 @@ class APlusPlusJoinsWhatItsOperandsAreTest {
     void takesAndDropsByJoiningTheElementsItWalks() {
         Running module = compiled(SOURCE);
 
-        assertThat(answerOf(module, "joining.firstTwo", "[[1,2,3,4]]"))
+        assertThat(module.answerOf("joining.firstTwo", "[[1,2,3,4]]"))
                 .isEqualTo("{\"value\":[1,2]}");
-        assertThat(answerOf(module, "joining.afterTwo", "[[1,2,3,4]]"))
+        assertThat(module.answerOf("joining.afterTwo", "[[1,2,3,4]]"))
                 .isEqualTo("{\"value\":[3,4]}");
-        assertThat(answerOf(module, "joining.countAndSum", "[[1,2,3,4]]"))
+        assertThat(module.answerOf("joining.countAndSum", "[[1,2,3,4]]"))
                 .isEqualTo("{\"value\":4010}");
     }
 
@@ -106,18 +105,11 @@ class APlusPlusJoinsWhatItsOperandsAreTest {
     void stillJoinsTwoStringsAsText() {
         Running module = compiled(SOURCE);
 
-        assertThat(answerOf(module, "joining.strings", "[\"ab\",\"cd\"]"))
+        assertThat(module.answerOf("joining.strings", "[\"ab\",\"cd\"]"))
                 .isEqualTo("{\"value\":\"abcd\"}");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

@@ -3,7 +3,6 @@ package souther.wasm.link;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -250,32 +249,6 @@ class TheModuleInsideAComponentIsRunTest {
 
     /** The program's own module, taken back out of the component that carries it. */
     private static byte[] insideComponentFor(String... sources) {
-        byte[] component = Compiled.component(Compiled.program(List.of(sources)));
-        List<byte[]> modules = new ArrayList<>();
-        int at = 8;
-        while (at < component.length) {
-            int id = component[at++] & 0xff;
-            int length = 0;
-            int shift = 0;
-            while (true) {
-                int piece = component[at++] & 0xff;
-                length |= (piece & 0x7f) << shift;
-                if ((piece & 0x80) == 0) {
-                    break;
-                }
-                shift += 7;
-            }
-            if (id == SEC_CORE_MODULE) {
-                byte[] held = new byte[length];
-                System.arraycopy(component, at, held, 0, length);
-                modules.add(held);
-            }
-            at += length;
-        }
-        // The program's, and after it the one standing in for the crossing out of it.
-        assertThat(modules).hasSize(2);
-        return modules.get(0);
+        return Compiled.insideComponent(Compiled.program(List.of(sources)));
     }
-
-    private static final int SEC_CORE_MODULE = 1;
 }

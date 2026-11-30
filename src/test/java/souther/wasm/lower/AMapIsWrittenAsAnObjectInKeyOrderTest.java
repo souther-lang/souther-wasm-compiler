@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -38,7 +37,7 @@ class AMapIsWrittenAsAnObjectInKeyOrderTest {
         Running module = compiled(TALLY);
 
         // The key `a/b~c`, and not the member `c` of `b` of `a`.
-        assertThat(answerOf(module, "counting.same", "[{\"by\": {\"a/b~c\": \"one\"}}]"))
+        assertThat(module.answerOf("counting.same", "[{\"by\": {\"a/b~c\": \"one\"}}]"))
                 .contains("\"path\":\"/0/by/a~1b~0c\"");
     }
 
@@ -46,7 +45,7 @@ class AMapIsWrittenAsAnObjectInKeyOrderTest {
     void saysWhichKeysValueItRefused() {
         Running module = compiled(TALLY);
 
-        assertThat(answerOf(module, "counting.same", "[{\"by\": {\"a\": \"one\"}}]"))
+        assertThat(module.answerOf("counting.same", "[{\"by\": {\"a\": \"one\"}}]"))
                 .contains("\"path\":\"/0/by/a\"", "\"code\":\"type_mismatch\"");
     }
 
@@ -71,7 +70,7 @@ class AMapIsWrittenAsAnObjectInKeyOrderTest {
                 let same (m) = m
                 """);
 
-        String answer = answerOf(module, "drawing.same",
+        String answer = module.answerOf("drawing.same",
                 "[{\"at\": {\"b\": {\"x\": 3, \"y\": 4}, \"a\": {\"x\": 1, \"y\": 2}}}]");
 
         assertThat(answer).isEqualTo(
@@ -82,7 +81,7 @@ class AMapIsWrittenAsAnObjectInKeyOrderTest {
     void saysSoWhereWhatWasWrittenIsNotAnObject() {
         Running module = compiled(TALLY);
 
-        assertThat(answerOf(module, "counting.same", "[{\"by\": 7}]"))
+        assertThat(module.answerOf("counting.same", "[{\"by\": 7}]"))
                 .contains("\"expected\":\"object\"", "\"actual\":\"number\"");
     }
 
@@ -103,19 +102,12 @@ class AMapIsWrittenAsAnObjectInKeyOrderTest {
 
     /** What the module answers for a map written that way, as its object alone. */
     private static String objectOf(Running module, String export, String written) {
-        String answer = answerOf(module, export, "[{\"by\": " + written + "}]");
+        String answer = module.answerOf(export, "[{\"by\": " + written + "}]");
         int opens = answer.indexOf("{\"by\":") + "{\"by\":".length();
         return answer.substring(opens, answer.length() - 2);
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -10,7 +9,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * {@code trim} and {@code words} against spec §string-whitespace directly, rather than against
@@ -64,10 +62,10 @@ class AStringWhitespaceAlphabetIsExactlyTwentyFiveCodePointsTest {
     @MethodSource("members")
     void aMemberOfTheSpecsSetIsStrippedByTrimAndSplitByWords(int cp) {
         String ch = new String(Character.toChars(cp));
-        assertThat(answerOf(module(), "wording.tidied", array(quoted(ch + "a" + ch))))
+        assertThat(module().answerOf("wording.tidied", array(quoted(ch + "a" + ch))))
                 .describedAs("trim U+%04X".formatted(cp))
                 .isEqualTo(value(quoted("a")));
-        assertThat(answerOf(module(), "wording.spoken", array(quoted("a" + ch + "b"))))
+        assertThat(module().answerOf("wording.spoken", array(quoted("a" + ch + "b"))))
                 .describedAs("words U+%04X".formatted(cp))
                 .isEqualTo(value(written(List.of("a", "b"))));
     }
@@ -77,10 +75,10 @@ class AStringWhitespaceAlphabetIsExactlyTwentyFiveCodePointsTest {
     void aCodePointOutsideTheSpecsSetIsLeftAloneByBoth(int cp) {
         String ch = new String(Character.toChars(cp));
         String padded = ch + "a" + ch;
-        assertThat(answerOf(module(), "wording.tidied", array(quoted(padded))))
+        assertThat(module().answerOf("wording.tidied", array(quoted(padded))))
                 .describedAs("trim U+%04X".formatted(cp))
                 .isEqualTo(value(quoted(padded)));
-        assertThat(answerOf(module(), "wording.spoken", array(quoted("a" + ch + "b"))))
+        assertThat(module().answerOf("wording.spoken", array(quoted("a" + ch + "b"))))
                 .describedAs("words U+%04X".formatted(cp))
                 .isEqualTo(value(written(List.of("a" + ch + "b"))));
     }
@@ -92,8 +90,8 @@ class AStringWhitespaceAlphabetIsExactlyTwentyFiveCodePointsTest {
         // differential test wearing this class's name, checking the JVM and WASM backends agree
         // rather than checking WASM's own trim and words agree with each other.
         String text = "  the  quick\u3000fox\u00a0 ";
-        assertThat(answerOf(module(), "wording.spokenTidied", array(quoted(text))))
-                .isEqualTo(answerOf(module(), "wording.spoken", array(quoted(text))));
+        assertThat(module().answerOf("wording.spokenTidied", array(quoted(text))))
+                .isEqualTo(module().answerOf("wording.spoken", array(quoted(text))));
     }
 
     private static IntStream members() {
@@ -164,16 +162,5 @@ class AStringWhitespaceAlphabetIsExactlyTwentyFiveCodePointsTest {
         return "[" + String.join(",", texts.stream()
                 .map(AStringWhitespaceAlphabetIsExactlyTwentyFiveCodePointsTest::quoted).toList())
                 + "]";
-    }
-
-    private static String answerOf(Running running, String export, String arguments) {
-        int mark = running.call(RuntimeAbi.ALLOC_MARK);
-        int address = running.staged(arguments);
-        long[] answer = running.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String written = new String(
-                running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        running.call(RuntimeAbi.ALLOC_RESET, mark);
-        return written;
     }
 }

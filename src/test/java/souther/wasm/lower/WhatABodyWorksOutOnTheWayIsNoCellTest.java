@@ -6,7 +6,6 @@ import com.dylibso.chicory.wasm.ChicoryException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
-import java.util.Random;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -68,24 +67,28 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
     @Test
     void answersWhatTheOperatorsSayAcrossTheRange() {
         Running module = compiled();
-        Random random = new Random(1003);
-        // As far out as the answers stay inside the range: a product of two, and a sum of two of those.
-        long[] edges = {0, 1, -1, 2, -2, 1L << 30, -(1L << 30), 1000, -1000};
+        // As far out as the answers stay inside the range: a product of two, and a sum of two of
+        // those. Nought, one either side of it and the far ends either side are each sign and size
+        // a product or a comparison treats apart, and every pair of them sets each comparison both
+        // ways and makes a == b; c of -1, 0 and 1 against them sets c <= a both ways and makes
+        // -c == b, so each way through the condition is taken. A further value of the same sign
+        // and size would take one of those ways again.
+        long[] edges = {0, 1, -1, 1L << 30, -(1L << 30)};
 
-        for (int round = 0; round < 300; round++) {
-            long a = round < 81 ? edges[round % 9] : random.nextInt(2001) - 1000;
-            long b = round < 81 ? edges[round / 9] : random.nextInt(2001) - 1000;
-            long c = random.nextInt(21) - 10;
-            String arguments = "[" + a + "," + b + "," + c + "]";
-
-            assertThat(answerOf(module, "working.worked", arguments)).describedAs(arguments)
-                    .isEqualTo(value(Long.toString(a * b + c - (a - c) * -b)));
-            assertThat(answerOf(module, "working.decided", arguments)).describedAs(arguments)
-                    .isEqualTo(value(Boolean.toString(
-                            a * 2 + 1 > b && (c <= a || -c == b) || a == b)));
-            assertThat(answerOf(module, "working.chosen", "[" + a + "," + b + "]"))
-                    .describedAs(arguments)
-                    .isEqualTo(value(Long.toString(a < b ? a - b : a == b ? 0 : b - a)));
+        for (long a : edges) {
+            for (long b : edges) {
+                assertThat(module.answerOf("working.chosen", "[" + a + "," + b + "]"))
+                        .describedAs(a + ", " + b)
+                        .isEqualTo(value(Long.toString(a < b ? a - b : a == b ? 0 : b - a)));
+                for (long c = -1; c <= 1; c++) {
+                    String arguments = "[" + a + "," + b + "," + c + "]";
+                    assertThat(module.answerOf("working.worked", arguments)).describedAs(arguments)
+                            .isEqualTo(value(Long.toString(a * b + c - (a - c) * -b)));
+                    assertThat(module.answerOf("working.decided", arguments)).describedAs(arguments)
+                            .isEqualTo(value(Boolean.toString(
+                                    a * 2 + 1 > b && (c <= a || -c == b) || a == b)));
+                }
+            }
         }
     }
 
@@ -95,11 +98,11 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
 
         // The least and the greatest, which a comparison without sign would put the other way
         // round. Each answer is the one branch that does not leave the range.
-        assertThat(answerOf(module, "working.chosen", "[-9223372036854775808,-1]"))
+        assertThat(module.answerOf("working.chosen", "[-9223372036854775808,-1]"))
                 .isEqualTo(value("-9223372036854775807"));
-        assertThat(answerOf(module, "working.chosen", "[9223372036854775807,1]"))
+        assertThat(module.answerOf("working.chosen", "[9223372036854775807,1]"))
                 .isEqualTo(value("-9223372036854775806"));
-        assertThat(answerOf(module, "working.decided", "[-4611686018427387904,0,0]"))
+        assertThat(module.answerOf("working.decided", "[-4611686018427387904,0,0]"))
                 .isEqualTo(value("false"));
     }
 
@@ -121,9 +124,10 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
         // Every element is refused, so the walk keeps nothing and writes the same answer whatever
         // it was given. What a call takes from the arena past reading what it was given is then
         // what deciding took: a cell for the doubled number, one for the literal, one for the
-        // answer of the comparison — or none of them.
-        String fewer = negatives(500);
-        String more = negatives(2000);
+        // answer of the comparison — or none of them. Eighty elements more is room for one cell
+        // apiece to come to ten times what is allowed.
+        String fewer = negatives(20);
+        String more = negatives(100);
         long overFewer = taken(module, "working.kept", fewer) - taken(module, "working.counted", fewer);
         long overMore = taken(module, "working.kept", more) - taken(module, "working.counted", more);
 
@@ -136,8 +140,9 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
 
         // What doubling takes past handing the list back is the doubled numbers, the list they are
         // built in and the answer. A list of one per element on top of that is sixteen bytes more
-        // per element.
-        int many = 2000;
+        // per element. Two hundred is enough that what a call takes whatever it is given is small
+        // beside what each element takes.
+        int many = 200;
         String given = "[[" + IntStream.range(0, many).mapToObj(String::valueOf)
                 .collect(Collectors.joining(",")) + "]]";
         long over = taken(module, "working.doubled", given) - taken(module, "working.same", given);
@@ -151,9 +156,10 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
     void growsAMapInPlaceRatherThanACopyPerEntry() {
         Running module = compiled();
 
-        String fewer = "[[" + IntStream.range(0, 300).mapToObj(String::valueOf)
+        // Enough entries that what a call takes whatever it is given is small beside them.
+        String fewer = "[[" + IntStream.range(0, 50).mapToObj(String::valueOf)
                 .collect(Collectors.joining(",")) + "]]";
-        String more = "[[" + IntStream.range(0, 1200).mapToObj(String::valueOf)
+        String more = "[[" + IntStream.range(0, 200).mapToObj(String::valueOf)
                 .collect(Collectors.joining(",")) + "]]";
 
         // Four times as many entries is about four times the room for a map grown in place, and
@@ -162,7 +168,7 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
                 / taken(module, "working.tallied", fewer);
         assertThat(grew).isLessThan(6.0);
 
-        assertThat(answerOf(module, "working.tallied", "[[3,1,2,3,10]]"))
+        assertThat(module.answerOf("working.tallied", "[[3,1,2,3,10]]"))
                 .isEqualTo(value("{\"1\":1,\"10\":10,\"2\":2,\"3\":3}"));
     }
 
@@ -189,22 +195,12 @@ class WhatABodyWorksOutOnTheWayIsNoCellTest {
         return Running.linked(Compiled.module(Compiled.program(List.of(PROGRAM))));
     }
 
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
-    }
 
     private static Optional<FailureCause> abortOf(Running module, String export, String arguments) {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();

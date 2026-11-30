@@ -40,7 +40,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     void readsFieldsWhateverOrderTheKeysAreWrittenIn() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"label\":\"a\",\"y\":2,\"x\":1}]"))
+        assertThat(module.answerOf("keyed.echoPoint", "[{\"label\":\"a\",\"y\":2,\"x\":1}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2,\"label\":\"a\"}}");
     }
 
@@ -48,7 +48,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     void ignoresAKeyTheTypeDoesNotDeclare() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"x\":1,\"extra\":9,\"y\":2}]"))
+        assertThat(module.answerOf("keyed.echoPoint", "[{\"x\":1,\"extra\":9,\"y\":2}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2}}");
     }
 
@@ -57,7 +57,7 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         Running module = compiled();
 
         // Whatever order the keys came in, y is reported missing, and x is read.
-        assertThat(answerOf(module, "keyed.echoPoint", "[{\"label\":\"a\",\"x\":1}]"))
+        assertThat(module.answerOf("keyed.echoPoint", "[{\"label\":\"a\",\"x\":1}]"))
                 .contains("/y").doesNotContain("/x");
     }
 
@@ -65,12 +65,12 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
     void telsACaseByItsNameAndNotByAnotherThatBeginsAsItDoes() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "keyed.echoLight", "[\"Amber\"]")).isEqualTo("{\"value\":\"Amber\"}");
-        assertThat(answerOf(module, "keyed.echoLight", "[\"Ambers\"]")).isEqualTo("{\"value\":\"Ambers\"}");
-        assertThat(answerOf(module, "keyed.echoLight", "[\"Ambe\"]")).doesNotContain("\"value\"");
-        assertThat(answerOf(module, "keyed.echoShape", "[{\"type\":\"Circle\",\"radius\":3}]"))
+        assertThat(module.answerOf("keyed.echoLight", "[\"Amber\"]")).isEqualTo("{\"value\":\"Amber\"}");
+        assertThat(module.answerOf("keyed.echoLight", "[\"Ambers\"]")).isEqualTo("{\"value\":\"Ambers\"}");
+        assertThat(module.answerOf("keyed.echoLight", "[\"Ambe\"]")).doesNotContain("\"value\"");
+        assertThat(module.answerOf("keyed.echoShape", "[{\"type\":\"Circle\",\"radius\":3}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Circle\",\"radius\":3}}");
-        assertThat(answerOf(module, "keyed.echoShape", "[{\"type\":\"Squar\"}]"))
+        assertThat(module.answerOf("keyed.echoShape", "[{\"type\":\"Squar\"}]"))
                 .doesNotContain("\"value\"");
     }
 
@@ -86,17 +86,19 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         String inOrder = "{" + IntStream.range(0, fields).mapToObj(i -> "\"f" + i + "\":" + i)
                 .collect(Collectors.joining(",")) + "}";
 
-        assertThat(answerOf(module, "wide.echo", "[" + reversed + "]"))
+        assertThat(module.answerOf("wide.echo", "[" + reversed + "]"))
                 .isEqualTo("{\"value\":" + inOrder + "}");
     }
 
     /**
      * A field read off a set of alternatives is found by its name in the descriptor of the case the
-     * value is, and the two cases do not keep it at the same place.
+     * value is, and the two cases do not keep it at the same place. Every field is found by the
+     * one lookup whatever the shape's size, so a few fields show it: the first, and the last, which
+     * the case with a field before them keeps one place further on.
      */
     @Test
     void aFieldReadOffASumIsFoundByNameWhereverEachCaseKeepsIt() {
-        int fields = 48;
+        int fields = 4;
         String declared = IntStream.range(0, fields).mapToObj(i -> "f" + i + ": Int").collect(Collectors.joining(", "));
         String source = "module spread\n\ndata Common = { " + declared + " }\n"
                 + "data P = { ...Common }\ndata Q = { extra: Int, ...Common }\ndata PQ = P | Q\n\n"
@@ -106,9 +108,9 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
         String body = IntStream.range(0, fields).mapToObj(i -> "\"f" + i + "\":" + (100 + i))
                 .collect(Collectors.joining(","));
 
-        assertThat(answerOf(module, "spread.last", "[{\"type\":\"P\"," + body + "}]")).isEqualTo("{\"value\":147}");
-        assertThat(answerOf(module, "spread.last", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":147}");
-        assertThat(answerOf(module, "spread.first", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":100}");
+        assertThat(module.answerOf("spread.last", "[{\"type\":\"P\"," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
+        assertThat(module.answerOf("spread.last", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":" + (100 + fields - 1) + "}");
+        assertThat(module.answerOf("spread.first", "[{\"type\":\"Q\",\"extra\":1," + body + "}]")).isEqualTo("{\"value\":100}");
     }
 
     /**
@@ -137,8 +139,8 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
                 }
                 """))));
 
-        assertThat(answerOf(module, "held.total", "[3]")).isEqualTo("{\"value\":1}");
-        assertThat(answerOf(module, "held.total", "[0]")).isEqualTo("{\"value\":2}");
+        assertThat(module.answerOf("held.total", "[3]")).isEqualTo("{\"value\":1}");
+        assertThat(module.answerOf("held.total", "[0]")).isEqualTo("{\"value\":2}");
     }
 
     /**
@@ -165,75 +167,96 @@ class AJsonKeyIsToldItsPlaceByOneLookupTest {
                 let 色を写す (c) = c
                 """))));
 
-        assertThat(answerOf(module, "jp.写す", "[\"青\",{\"年齢\":7,\"名前\":\"a\"}]"))
+        assertThat(module.answerOf("jp.写す", "[\"青\",{\"年齢\":7,\"名前\":\"a\"}]"))
                 .isEqualTo("{\"value\":{\"名前\":\"a\",\"年齢\":7}}");
-        assertThat(answerOf(module, "jp.色を写す", "[\"赤\"]")).isEqualTo("{\"value\":\"赤\"}");
-        assertThat(answerOf(module, "jp.色を写す", "[\"青\"]")).isEqualTo("{\"value\":\"青\"}");
+        assertThat(module.answerOf("jp.色を写す", "[\"赤\"]")).isEqualTo("{\"value\":\"赤\"}");
+        assertThat(module.answerOf("jp.色を写す", "[\"青\"]")).isEqualTo("{\"value\":\"青\"}");
     }
 
     /**
-     * Past what a handful of names show: two hundred and fifty fields (the most a shape may have)
-     * read by their keys in an order that is neither the declared one nor its reverse, and three
-     * hundred tags, each in a table that has names lying beside the slot they hash to — which this
-     * requires, so that it cannot stop being so.
+     * Names in a table that has names lying beside the slot they hash to, and a tag past the last
+     * slot, in the first — which this requires, so that it cannot stop being so. Sixteen fields and
+     * twenty-six tags are the fewest names that give a table both.
      */
     @Test
-    void manyNamesAreEachFoundInATableWithCollisions() {
-        int fields = 250;
-        int tags = 300;
-        assertThat(displaced(fields)).as("field names not at the slot they hash to").isPositive();
-        assertThat(displaced(tags)).as("tags not at the slot they hash to").isPositive();
+    void namesBesideTheirSlotAndPastTheLastAreEachFound() {
+        assertThat(probed("n", 16)[0]).as("field names not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", 26)[0]).as("tags not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", 26)[1]).as("tags past the last slot, in the first").isPositive();
 
+        everyNameIsFound(16, 26);
+    }
+
+    /**
+     * Two hundred and fifty fields, the most a shape may have, and three hundred tags, more than a
+     * byte numbers: what a name's place or a table's size written narrower than it is would come
+     * apart at. The same path as a few names, and not the same thing to get wrong.
+     */
+    @Test
+    void theMostFieldsAShapeHasAndMoreTagsThanAByteNumbersAreEachFound() {
+        assertThat(probed("n", 250)[0]).as("field names not at the slot they hash to").isPositive();
+        assertThat(probed("Cn", 300)[0]).as("tags not at the slot they hash to").isPositive();
+
+        everyNameIsFound(250, 300);
+    }
+
+    /**
+     * A shape of {@code fields} fields read by its keys in an order that is neither the declared
+     * one nor its reverse, and every one of {@code tags} tags, in one list.
+     */
+    private static void everyNameIsFound(int fields, int tags) {
         String declared = IntStream.range(0, fields).mapToObj(i -> "n" + i + ": String")
                 .collect(Collectors.joining(", "));
         String cases = IntStream.range(0, tags).mapToObj(i -> "Cn" + i).collect(Collectors.joining(" | "));
         String types = IntStream.range(0, tags).mapToObj(i -> "data Cn" + i).collect(Collectors.joining("\n"));
         String source = "module many\n\ndata W = { " + declared + " }\n\n" + types + "\n\ndata K = " + cases
                 + "\n\nbehavior echo : (w: W) -> W\n\nlet echo (w) = w\n\n"
-                + "behavior kind : (k: K) -> K\n\nlet kind (k) = k\n";
+                + "behavior kinds : (ks: List<K>) -> List<K>\n\nlet kinds (ks) = ks\n";
         Running module = Running.linked(Compiled.module(Compiled.program(List.of(source))));
         List<Integer> order = new java.util.ArrayList<>(IntStream.range(0, fields).boxed().toList());
         java.util.Collections.shuffle(order, new java.util.Random(5));
         String shuffled = order.stream().map(i -> "\"n" + i + "\":\"v" + i + "\"").collect(Collectors.joining(","));
         String inOrder = IntStream.range(0, fields).mapToObj(i -> "\"n" + i + "\":\"v" + i + "\"")
                 .collect(Collectors.joining(","));
+        String every = IntStream.range(0, tags).mapToObj(i -> "\"Cn" + i + "\"")
+                .collect(Collectors.joining(",", "[", "]"));
 
-        assertThat(answerOf(module, "many.echo", "[{" + shuffled + "}]"))
+        assertThat(module.answerOf("many.echo", "[{" + shuffled + "}]"))
                 .isEqualTo("{\"value\":{" + inOrder + "}}");
-        for (int i : new int[] {0, 1, 149, 150, 298, 299}) {
-            assertThat(answerOf(module, "many.kind", "[\"Cn" + i + "\"]"))
-                    .isEqualTo("{\"value\":\"Cn" + i + "\"}");
-        }
+        assertThat(module.answerOf("many.kinds", "[" + every + "]"))
+                .isEqualTo("{\"value\":" + every + "}");
     }
 
-    /** How many of {@code n0 .. n(count-1)} are not at the slot they hash to, in the table of them. */
-    private static int displaced(int count) {
+    /**
+     * Of {@code prefix0 .. prefix(count-1)} in the table of them, how many are not at the slot they
+     * hash to, and how many of those lie at a slot before it, which a probe reached by going round
+     * past the last.
+     */
+    private static int[] probed(String prefix, int count) {
         List<NameIndex.Entry> entries = IntStream.range(0, count)
-                .mapToObj(i -> new NameIndex.Entry("n" + i, 4096 + 16 * i, i)).toList();
+                .mapToObj(i -> new NameIndex.Entry(prefix + i, 4096 + 16 * i, i)).toList();
         java.nio.ByteBuffer table = java.nio.ByteBuffer.wrap(NameIndex.of(entries))
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN);
         int mask = table.getInt(0);
         int displaced = 0;
+        int wrapped = 0;
         for (int slot = 0; slot <= mask; slot++) {
             int address = table.getInt(4 + 12 * slot);
             if (address != 0) {
-                String name = "n" + (address - 4096) / 16;
-                if (NameIndex.hash(name.getBytes(java.nio.charset.StandardCharsets.UTF_8), mask) != slot) {
+                String name = prefix + (address - 4096) / 16;
+                int hashed = NameIndex.hash(name.getBytes(java.nio.charset.StandardCharsets.UTF_8), mask);
+                if (hashed != slot) {
                     displaced++;
+                }
+                if (slot < hashed) {
+                    wrapped++;
                 }
             }
         }
-        return displaced;
+        return new int[] {displaced, wrapped};
     }
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(SOURCE))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }
