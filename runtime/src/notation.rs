@@ -51,7 +51,7 @@ pub unsafe fn held(text: u32) -> Text<'static> {
 /// ABI, whose `string` is UTF-8 on both sides of the lowering, and a pattern's image by the
 /// compiler that wrote it.
 pub unsafe fn str_at(at: u32, length: u32) -> &'static str {
-    core::str::from_utf8_unchecked(core::slice::from_raw_parts(at as *const u8, length as usize))
+    crate::run::held_text(at, length)
 }
 
 /// A `String` cell holding `text` as it is.
@@ -88,8 +88,7 @@ pub unsafe fn built(build: impl FnOnce() -> Option<String>) -> u32 {
 ///
 /// The one way text becomes a value, which is `souther_text::admitted`'s.
 pub unsafe fn admitted(at: u32, length: u32) -> Option<u32> {
-    let bytes = core::slice::from_raw_parts(at as *const u8, length as usize);
-    match souther_text::admitted(bytes, holds()) {
+    match souther_text::admitted(crate::run::held(at, length), holds()) {
         Ok(text) => Some(made(&text)),
         Err(AdmissionRefusal::NotText | AdmissionRefusal::NoPlace) => None,
     }

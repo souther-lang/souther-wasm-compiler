@@ -60,10 +60,7 @@ pub unsafe fn cell_of(amount: &Amount) -> u32 {
 /// The value a cell holds.
 pub unsafe fn amount(cell: u32) -> Amount {
     let signed = read_u32(cell + OFF_SIGNED_LENGTH) as i32;
-    let bytes = core::slice::from_raw_parts(
-        (cell + HEADER) as usize as *const u8,
-        signed.unsigned_abs() as usize,
-    );
+    let bytes = crate::run::held(cell + HEADER, signed.unsigned_abs());
     // Trusted because every cell of one was written by `cell_of` from the parts of a value.
     Amount::from_trusted_parts(signed < 0, bytes, read_u32(cell + OFF_SCALE) as i32)
 }
@@ -104,7 +101,7 @@ fn kept(text: String) -> (u32, u32) {
 /// so the choice of what "could not be read" becomes belongs to whichever of those is calling, and
 /// this stays total instead of making that choice on their behalf.
 pub unsafe fn parse(at: u32, length: u32) -> u32 {
-    let text = core::slice::from_raw_parts(at as usize as *const u8, length as usize);
+    let text = crate::run::held(at, length);
     let unsigned = match text.first() {
         Some(b'+') => &text[1..],
         _ => text,

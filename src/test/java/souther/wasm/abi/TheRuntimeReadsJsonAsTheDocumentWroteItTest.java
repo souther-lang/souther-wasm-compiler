@@ -154,6 +154,12 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
         int top = runtime.memoryBytes();
 
         assertThat(endedAs(runtime, top - 1, 2)).contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+        // Address 0 lies in memory to WebAssembly, and starts no slice Rust may hold: refused, and
+        // an empty run there is the empty document, which is none.
+        assertThat(endedAs(Running.bareRuntime(), 0, 1))
+                .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+        assertThat(endedAs(Running.bareRuntime(), 0, 0))
+                .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
         // A run whose end wraps round past the last address to a small one.
         assertThat(endedAs(Running.bareRuntime(), -16, 32))
                 .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));

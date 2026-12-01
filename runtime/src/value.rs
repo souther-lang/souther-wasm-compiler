@@ -129,13 +129,10 @@ pub unsafe extern "C" fn __souther_string_length(cell: u32) -> u32 {
 /// A cell holding a `String`, copied out of wherever the bytes were.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string(pointer: u32, length: u32) -> u32 {
+    let bytes = crate::run::held(pointer, length);
     let cell = header(TAG_STRING, length);
     let _ = alloc(length);
-    core::ptr::copy_nonoverlapping(
-        pointer as *const u8,
-        (cell as usize + HEADER) as *mut u8,
-        length as usize,
-    );
+    core::ptr::copy_nonoverlapping(bytes.as_ptr(), (cell as usize + HEADER) as *mut u8, bytes.len());
     cell
 }
 
@@ -1061,10 +1058,8 @@ unsafe fn integer(value: u32, path: u32, path_length: u32) -> u32 {
         mismatch(path, path_length, tag, b"long");
         return 0;
     }
-    let written = core::slice::from_raw_parts(
-        json::__souther_json_bytes(value) as usize as *const u8,
-        json::__souther_json_length(value) as usize,
-    );
+    let written =
+        crate::run::held(json::__souther_json_bytes(value), json::__souther_json_length(value));
     match souther_json_syntax::integer(written) {
         Ok(read) => __souther_int(read),
         // A point or an exponent means the document wrote an amount, not a whole number, however
@@ -1749,7 +1744,7 @@ unsafe fn allowed(descriptor: u32) {
     let mut names: Vec<(u32, u32)> =
         (0..descriptor::arity(descriptor)).map(|i| descriptor::name(descriptor, i)).collect();
     let bytes = |(at, length): &(u32, u32)| {
-        core::slice::from_raw_parts(*at as usize as *const u8, *length as usize)
+        crate::run::held(*at, *length)
     };
     names.sort_unstable_by(|one, other| bytes(one).cmp(bytes(other)));
     issues::meta::texts(b"allowed", names.into_iter());
@@ -1837,7 +1832,7 @@ unsafe fn entry(object: u32, name: u32, name_length: u32) -> u32 {
 /// place a step is written, whatever it names — a field, an element's index, a map's key, a tag.
 unsafe fn below(path: u32, path_length: u32, step: (u32, u32)) -> (u32, u32) {
     let (step, step_length) = step;
-    let named = core::slice::from_raw_parts(step as *const u8, step_length as usize);
+    let named = crate::run::held(step, step_length);
     let written = souther_json_syntax::reference_token_length(named);
     let total = crate::together(path_length, crate::together(1, u32::try_from(written).unwrap_or(u32::MAX)));
     let at = alloc(total);

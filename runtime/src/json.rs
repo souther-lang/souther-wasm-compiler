@@ -109,10 +109,9 @@ const _: () = assert!(AS_DEEP_AS as usize == souther_json_syntax::DEEPEST);
 /// A run that does not lie in memory is no document, and is refused before a byte of it is read:
 /// the pointer and the length are the caller's, and nothing here reads past what they say.
 unsafe fn read(pointer: u32, length: u32, outside: bool, refusal: Refusal) -> u32 {
-    if !crate::in_memory(pointer, length) {
+    let Ok(bytes) = crate::run::handed(pointer, length) else {
         malformed(refusal, pointer, pointer, length);
-    }
-    let bytes = core::slice::from_raw_parts(pointer as usize as *const u8, length as usize);
+    };
     let mut built = Built { innermost: 0, root: 0 };
     let on = |event: Event| built.event(event);
     // `read` holds a document to `DEEPEST`, which is `AS_DEEP_AS`.
@@ -178,7 +177,7 @@ impl Built {
             Event::Bool(false) => cell(TAG_FALSE, 0),
             Event::Bool(true) => cell(TAG_TRUE, 0),
             Event::Number(written) => {
-                made_of_bytes(TAG_NUMBER, written.as_ptr() as u32, written.len() as u32)
+                made_of_bytes(TAG_NUMBER, written)
             }
             Event::String(text) | Event::Key(text) => string(text),
             Event::BeginArray | Event::BeginObject => {
@@ -226,7 +225,7 @@ impl Built {
 unsafe fn string(text: souther_json_syntax::Text) -> u32 {
     let written = text.written();
     if !text.escaped() {
-        return made_of_bytes(TAG_STRING, written.as_ptr() as u32, written.len() as u32);
+        return made_of_bytes(TAG_STRING, written);
     }
     let out = cell(TAG_STRING, 0);
     let bytes = alloc(written.len() as u32) as usize;
@@ -303,7 +302,7 @@ pub unsafe extern "C" fn __souther_json_write_int(value: i64) -> u64 {
 pub(crate) unsafe fn made_of_int(value: i64) -> u32 {
     let mut digits = [0u8; 20];
     let written = int_digits(value, &mut digits);
-    made_of_bytes(TAG_NUMBER, written.as_ptr() as u32, written.len() as u32)
+    made_of_bytes(TAG_NUMBER, written)
 }
 
 /// A whole number's digits as JSON writes them, in the room handed over, answering the part of it
@@ -342,15 +341,13 @@ pub unsafe extern "C" fn __souther_json_write_bool(value: u32) -> u64 {
 /// as different text from what went in would make the boundary a place where values change.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_json_write_string(pointer: u32, length: u32) -> u64 {
-    let mut needed = 2;
-    for i in 0..length as usize {
-        needed += escaped_width(read_u8(pointer as usize + i));
-    }
+    let text = crate::run::held(pointer, length);
+    let needed = text.iter().fold(2, |needed, &byte| needed + escaped_width(byte));
     let out = alloc(needed as u32) as usize;
     let mut at = out;
     write_u8(&mut at, b'"');
-    for i in 0..length as usize {
-        escape(read_u8(pointer as usize + i), &mut at);
+    for &byte in text {
+        escape(byte, &mut at);
     }
     write_u8(&mut at, b'"');
     packed(out as u32, needed as u32)
@@ -419,10 +416,6 @@ pub fn packed(pointer: u32, length: u32) -> u64 {
     (pointer as u64) | ((length as u64) << 32)
 }
 
-unsafe fn read_u8(at: usize) -> u8 {
-    core::ptr::read(at as *const u8)
-}
-
 unsafe fn write_u8(at: &mut usize, byte: u8) {
     core::ptr::write(*at as *mut u8, byte);
     *at += 1;
@@ -459,10 +452,10 @@ pub(crate) unsafe fn made(tag: u32) -> u32 {
 
 /// A string or a number of a document nobody wrote as text, its bytes copied after its header as a
 /// parsed one's are.
-pub(crate) unsafe fn made_of_bytes(tag: u32, at: u32, length: u32) -> u32 {
-    let out = cell(tag, length);
-    let bytes = alloc(length);
-    core::ptr::copy_nonoverlapping(at as usize as *const u8, bytes as usize as *mut u8, length as usize);
+pub(crate) unsafe fn made_of_bytes(tag: u32, written: &[u8]) -> u32 {
+    let out = cell(tag, written.len() as u32);
+    let bytes = alloc(written.len() as u32);
+    core::ptr::copy_nonoverlapping(written.as_ptr(), bytes as usize as *mut u8, written.len());
     out
 }
 
@@ -494,7 +487,7 @@ pub(crate) unsafe fn holds(object: u32, count: u32) {
 /// what reads one is ready for: the grammar the reader reads a number by, and no other. Text that
 /// is one number and nothing else, whitespace included, is read as one event that is all of it.
 pub(crate) unsafe fn is_number(at: u32, length: u32) -> bool {
-    let text = core::slice::from_raw_parts(at as usize as *const u8, length as usize);
+    let text = crate::run::held(at, length);
     let mut whole = false;
     let read = souther_json_syntax::read(text, |event| {
         whole = matches!(event, Event::Number(written) if written.len() == text.len());

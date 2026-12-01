@@ -57,7 +57,8 @@ use crate::value::{
     __souther_map_key, __souther_map_length, __souther_map_value, __souther_record_get,
     __souther_string_bytes, __souther_string_length, TAG_NONE,
 };
-use crate::{abort, alloc_aligned, decimal, temporal, REASON_BACKEND_INVARIANT_BROKEN};
+use crate::run::NoSlice;
+use crate::{abort, alloc_aligned, decimal, temporal, REASON_BACKEND_INVARIANT_BROKEN, REASON_OUT_OF_MEMORY};
 
 const L_SIZE: u32 = 0;
 const L_ALIGN: u32 = 4;
@@ -269,7 +270,26 @@ unsafe fn within(case: u32, descriptor: u32) -> u32 {
 }
 
 unsafe fn text_cell(tag: u32, at: u32, length: u32) -> u32 {
-    json::made_of_bytes(tag, at, length)
+    json::made_of_bytes(tag, lowered(at, length, 1))
+}
+
+/// The `count` items `width` bytes wide from `at` that the Canonical ABI lowered: a string's
+/// bytes, a list's elements, a map's entries. Asked whether they are a run Rust may read before any
+/// of them is read, since where they are and how many are the caller's to say. The Canonical ABI
+/// lowers nothing that is not one, so a caller that hands one over called the core function
+/// itself: more than memory holds ends the call as one that ran out of room, as anything else that
+/// would take more room than there is does, and a run at address 0 as this runtime and its caller
+/// disagreeing.
+unsafe fn lowered(at: u32, count: u32, width: u32) -> &'static [u8] {
+    let run = match count.checked_mul(width) {
+        Some(bytes) => crate::run::handed(at, bytes),
+        None => Err(NoSlice::PastRoom),
+    };
+    match run {
+        Ok(run) => run,
+        Err(NoSlice::PastRoom) => abort(REASON_OUT_OF_MEMORY, 0, count as u64, width as u64),
+        Err(NoSlice::AtZero) => abort(REASON_BACKEND_INVARIANT_BROKEN, 0, at as u64, count as u64),
+    }
 }
 
 /// An amount, which a typed caller hands over as the text the JSON boundary writes one as. Whether
@@ -347,6 +367,16 @@ unsafe fn fields(descriptor: u32, mut field: impl FnMut(u32, u32) -> u32) -> u32
     object
 }
 
+/// The document a value the Canonical ABI laid out at `at` would have been written as, where the
+/// caller said it is: asked first whether all the value takes is a run that may be read. What the
+/// value holds within that is laid out as the compiler said; what it points to elsewhere — a
+/// string's bytes, a list's elements, a map's entries — is asked of as it is reached
+/// ([`lowered`]).
+unsafe fn stored_value(at: u32, descriptor: u32) -> u32 {
+    let _ = lowered(at, 1, size(descriptor));
+    loaded(at, descriptor)
+}
+
 /// The document a value laid out in memory at `at` would have been written as.
 unsafe fn loaded(at: u32, descriptor: u32) -> u32 {
     match descriptor::kind(descriptor) {
@@ -392,6 +422,7 @@ unsafe fn loaded(at: u32, descriptor: u32) -> u32 {
 unsafe fn elements(at: u32, count: u32, descriptor: u32) -> u32 {
     let element = descriptor::member(descriptor, 0);
     let stride = size(element);
+    let _ = lowered(at, count, stride);
     let array = json::made_holding(TAG_ARRAY, count);
     for i in 0..count {
         json::put_element(array, i, loaded(at + i * stride, element));
@@ -407,6 +438,7 @@ unsafe fn entries(at: u32, count: u32, descriptor: u32) -> u32 {
     let keys = descriptor::member(descriptor, 0);
     let values = descriptor::member(descriptor, 1);
     let stride = entry_size(descriptor);
+    let _ = lowered(at, count, stride);
     let object = json::made_holding(TAG_OBJECT, count);
     for i in 0..count {
         let entry = at + i * stride;
@@ -506,7 +538,7 @@ pub unsafe extern "C" fn __souther_typed_arguments(at: u32, arguments: u32) -> u
     for i in 0..arity {
         let descriptor = word(arguments + A_ARGUMENTS + 8 * i);
         let read = if in_memory {
-            loaded(at + word(arguments + A_ARGUMENTS + 8 * i + 4), descriptor)
+            stored_value(at + word(arguments + A_ARGUMENTS + 8 * i + 4), descriptor)
         } else {
             lifted(at, &mut index, descriptor)
         };
@@ -697,7 +729,7 @@ pub unsafe extern "C" fn __souther_typed_answer(at: u32, answer: u32, behavior: 
     issues::forget();
     let descriptor = word(answer + H_DESCRIPTOR);
     let document = if word(answer + H_IN_MEMORY) != 0 {
-        loaded(at, descriptor)
+        stored_value(at, descriptor)
     } else {
         lifted(at, &mut 0, descriptor)
     };

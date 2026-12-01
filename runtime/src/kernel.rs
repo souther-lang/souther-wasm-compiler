@@ -282,14 +282,14 @@ pub unsafe extern "C" fn __souther_string_split(separator: u32, text: u32, descr
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_join(separator: u32, texts: u32) -> u32 {
     let pieces = texts_of(texts);
-    built(|| souther_text::join(held(separator), pieces.iter().copied(), holds()))
+    built(|| souther_text::join(held(separator), &pieces, holds()))
 }
 
 /// `String.concat(xs)`, which is `join` with nothing between.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_concat_all(texts: u32) -> u32 {
     let pieces = texts_of(texts);
-    built(|| souther_text::join(Text::held(""), pieces.iter().copied(), holds()))
+    built(|| souther_text::join(Text::held(""), &pieces, holds()))
 }
 
 /// `String.replace(target, replacement, s)`. An empty target leaves the string alone.

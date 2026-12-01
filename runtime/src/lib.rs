@@ -40,6 +40,7 @@ mod json;
 mod notation;
 mod order;
 mod rational;
+mod run;
 mod temporal;
 mod text;
 mod tree;
@@ -679,7 +680,7 @@ pub(crate) unsafe fn alloc_aligned(size: u32, align: u32) -> u32 {
 /// `count` words from the arena, as a slice: a slice of `u32` has to begin at a multiple of four,
 /// which [`alloc`] does not.
 pub(crate) unsafe fn alloc_words(count: usize) -> &'static mut [u32] {
-    core::slice::from_raw_parts_mut(alloc_aligned(room(0, count as u32, 4), 4) as usize as *mut u32, count)
+    run::words(count)
 }
 
 /// Ending the call, for this crate's own modules.
@@ -693,14 +694,6 @@ fn align_up(n: usize) -> usize {
 
 fn memory_bytes() -> usize {
     core::arch::wasm32::memory_size(0) * PAGE
-}
-
-/// Whether the `length` bytes from `at` lie in memory: what a run a caller hands in is asked
-/// before it is read, since the pointer and the length are the caller's to say. Worked out wider
-/// than an address, so that a run ending past the last one is not read as one ending near the
-/// first.
-pub(crate) fn in_memory(at: u32, length: u32) -> bool {
-    at as u64 + length as u64 <= core::arch::wasm32::memory_size(0) as u64 * PAGE as u64
 }
 
 /// A panic in this crate ends the call as `BACKEND_INVARIANT_BROKEN`, with the record written, as
