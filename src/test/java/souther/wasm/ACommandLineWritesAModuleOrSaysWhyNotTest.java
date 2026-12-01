@@ -535,15 +535,25 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
     /**
      * A program Souther takes and an interface cannot name — two modules one package would call
      * by one interface — is refused by every way of writing it that writes an interface, and by
-     * none that does not: a core module names no interface, and is written.
+     * none that does not: a core module names no interface.
+     *
+     * <p>Where it is refused is before anything is lowered: the program also holds a behavior this
+     * backend does not write yet, which is found only by lowering it. Every way that writes an
+     * interface says the program is refused for its names, and so never got to lowering; the core
+     * module, held to no interface, gets there and says it is not written yet.
      */
     @Test
-    void refusesWhatAnInterfaceCannotNameWhereverOneIsWrittenAndNowhereElse(@TempDir Path room)
+    void refusesWhatAnInterfaceCannotNameBeforeLoweringAndOnlyWhereOneIsWritten(@TempDir Path room)
             throws IOException {
         Path first = Files.writeString(room.resolve("dotted.sou"), """
                 module shared.money
 
                 behavior one : (n: Int) -> Int
+
+                behavior price : (n: Int) -> Int
+
+                behavior quote : (n: Int) -> Int
+                    depends on price
 
                 let one (n) = n
                 """);
@@ -570,15 +580,18 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
 
             assertThat(ran.status()).describedAs(String.join(" ", writing)).isEqualTo(1);
             assertThat(ran.complained()).describedAs(String.join(" ", writing))
-                    .contains("the modules shared.money and shared_money would both be");
+                    .contains("the modules shared.money and shared_money would both be")
+                    .doesNotContain("does not write that yet");
             assertThat(into).describedAs(String.join(" ", writing)).doesNotExist();
             assertThat(offers).describedAs(String.join(" ", writing)).doesNotExist();
         }
 
         Ran core = run(sources.toArray(String[]::new));
 
-        assertThat(core.status()).describedAs(core.complained()).isZero();
-        assertThat(into).exists();
+        assertThat(core.status()).isEqualTo(1);
+        assertThat(core.complained()).contains("this backend does not write that yet")
+                .doesNotContain("would both be");
+        assertThat(into).doesNotExist();
     }
 
     @Test

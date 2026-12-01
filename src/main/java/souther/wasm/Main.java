@@ -23,6 +23,7 @@ import souther.compiler.io.Place;
 import souther.compiler.io.WholeFile;
 import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
+import souther.wasm.link.Offering;
 import souther.wasm.link.ProgramRefused;
 import souther.wasm.link.TypedComponent;
 import souther.wasm.link.TypedOffering;
@@ -199,9 +200,16 @@ public final class Main implements TargetCommand {
         try {
             CheckedProgram program = CheckedProgram.of(read, ModulePath.EMPTY,
                     environment.compileTerms());
-            // A typed component and the interfaces written of it come of one compile, so that
-            // what the file says the component offers is what the component was built to.
-            TypedOffering typedOffering = null;
+            // What the program offers is settled before anything is lowered, where an interface
+            // is written at all: a program it refuses is refused before the work of writing a
+            // module it will not be given, and the component and the text are written from the
+            // one offering. A typed compile settles its own first (WitTypes), and a typed
+            // component and the interfaces written of it come of that one compile, so that what
+            // the file says the component offers is what the component was built to.
+            Offering jsonOffering = !typed && (component || offering != null)
+                    ? WasmCompiler.offering(program) : null;
+            TypedOffering typedOffering = typed && !component && offering != null
+                    ? WasmCompiler.typedOffering(program) : null;
             if (!component) {
                 written = WasmCompiler.compile(program);
             } else if (typed) {
@@ -209,15 +217,10 @@ public final class Main implements TargetCommand {
                 written = TypedComponent.around(compiled.core(), compiled.build());
                 typedOffering = compiled.build().offering();
             } else {
-                written = WasmCompiler.compileAsComponent(program);
+                written = WasmCompiler.compileAsComponent(program, jsonOffering);
             }
             if (offering != null) {
-                if (typed) {
-                    offers = TypedWitText.written(typedOffering != null
-                            ? typedOffering : WasmCompiler.typedOffering(program));
-                } else {
-                    offers = WitText.written(WasmCompiler.offering(program));
-                }
+                offers = typed ? TypedWitText.written(typedOffering) : WitText.written(jsonOffering);
             }
         } catch (CompileException e) {
             Refusal.lines(e, read).forEach(problems::println);

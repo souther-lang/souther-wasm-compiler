@@ -149,9 +149,26 @@ public final class WasmCompiler {
      * @return the component
      */
     public static byte[] compileAsComponent(CheckedProgram program, byte[] runtime) {
+        return compileAsComponent(program, offering(program), runtime);
+    }
+
+    /**
+     * Compiles a checked program as a component offering what was already settled of it, so that
+     * a program the offering refuses is refused before anything is lowered, and a caller writing
+     * the interfaces too writes them from the same offering.
+     *
+     * @param program what a Souther compile checked
+     * @param offering what {@link #offering} answered for {@code program}
+     * @return the component
+     */
+    public static byte[] compileAsComponent(CheckedProgram program, Offering offering) {
+        return compileAsComponent(program, offering, runtimeModule());
+    }
+
+    private static byte[] compileAsComponent(CheckedProgram program, Offering offering,
+            byte[] runtime) {
         return Component.around(Linker.link(written(program, runtime, Lifting.JSON, null, null,
-                LeafTelling.BY_COST)),
-                offering(program));
+                LeafTelling.BY_COST)), offering);
     }
 
     /**
