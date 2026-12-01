@@ -50,7 +50,8 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
     /** A call straight to a host's behavior, through every way a call crosses in. */
     @TestFactory
     Stream<DynamicNode> holdsAHostsAnswerWhereItsOwnExportIsCalled() {
-        return BehaviorCases.in(Path.of("src/test/resources/souther/wasm/lower/ensures"));
+        return BehaviorCases.throughTheWasmModule(
+                Path.of("src/test/resources/souther/wasm/lower/ensures"));
     }
 
     private static final String INJECTED = """

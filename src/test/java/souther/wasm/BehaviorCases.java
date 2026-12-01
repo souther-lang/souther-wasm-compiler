@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicNode;
@@ -33,25 +34,30 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Calls stated as a fixture, each made through every way a call crosses into a module this backend
- * writes.
+ * Calls stated as a fixture, each made through every way a backend is called that the fixture is
+ * held through.
  *
  * <p>A fixture is a model and its cases, in order: what is called with which arguments, what a
  * host answers for each behavior the model leaves to one, and what comes back — {@code value}, or
  * the run ending for the reason Souther names ({@code abort}, an {@code AbortKind}, or a
  * {@code WasmFault} where the reason is this backend's own). What a case states is said once, and
- * the ways in are listed here once ({@link Crossing}), so every case is made through every way in
- * and a way in added is one every case is made through: none is a pair someone remembered to
- * write.
+ * the ways a backend is called are listed once each ({@link #throughTheWasmModule},
+ * {@link #throughTheJvm}), so every case is made through every way in it is held through and a way
+ * in added is one every case is made through: none is a pair someone remembered to write.
  *
  * <p>Every way in is held to the same thing. A call comes to an {@link Outcome}, which is either
- * the value it answered, read back as the document a case states it as, or what it ended with, and
- * nothing in between; a way in says which, and the case is held to it whichever way it came. What
- * a call took of the arena is handed back by this and not by each way in, and is asked to be all of
- * it, so a case after one that ended is a call made as the first one was.
+ * the value it answered, read back as the document a case states it as, or the name of the reason
+ * it ended for, and nothing in between; a way in says which, and the case is held to it whichever
+ * way it came. What a way in observes past that is its own to hold, where it is observed: what a
+ * wasm call took of the arena is handed back and asked to be all of it, and the record a host is
+ * handed where a call ended is asked to be the module's own record of this call
+ * ({@link #wasm}). None of it is compared across backends, which observe the reason each their own
+ * way.
  *
- * <p>The cases of a fixture are made in order on one instance for each way in, so a case after
- * one that ended is also a call answered after a call ended.
+ * <p>The cases of a fixture are made in order on one instance for each way into the wasm module,
+ * so a case after one that ended is also a call answered after a call ended. The JVM builds the
+ * behavior a case calls for that case ({@link JvmCalling}), since a class it wrote holds nothing
+ * one call leaves for the next.
  */
 public final class BehaviorCases {
 
@@ -61,26 +67,44 @@ public final class BehaviorCases {
     private BehaviorCases() {
     }
 
-    /** Every fixture in {@code directory}, a container each, through every way in. */
-    public static Stream<DynamicNode> in(Path directory) {
+    /** Every fixture in {@code directory}, a container each, through every way into a module. */
+    public static Stream<DynamicNode> throughTheWasmModule(Path directory) {
+        List<Way> ways = new ArrayList<>();
+        for (Crossing crossing : Crossing.values()) {
+            ways.add(new Way(crossing.name(),
+                    sources -> wasm(crossing.instance(Compiled.program(sources)))));
+        }
+        return in(directory, ways);
+    }
+
+    /** Every fixture in {@code directory}, a container each, through the classes the JVM writes. */
+    public static Stream<DynamicNode> throughTheJvm(Path directory) {
+        return in(directory, List.of(new Way("JVM", JvmCalling::of)));
+    }
+
+    /** A way a backend is called, and how one is made for a model's sources. */
+    private record Way(String name, Function<List<String>, Calling> opening) {
+    }
+
+    private static Stream<DynamicNode> in(Path directory, List<Way> ways) {
         List<DynamicNode> files = new ArrayList<>();
         for (Path file : fixtures(directory)) {
             JsonNode fixture = JSON.readTree(read(file));
-            CheckedProgram program = Compiled.program(List.of(fixture.get("model").asString()));
+            List<String> sources = List.of(fixture.get("model").asString());
             List<DynamicNode> crossings = new ArrayList<>();
-            for (Crossing crossing : Crossing.values()) {
-                // One instance for the whole of a way in, made when its first case runs.
+            for (Way way : ways) {
+                // One for the whole of a way in, made when its first case runs.
                 Calling[] calling = new Calling[1];
                 List<DynamicNode> cases = new ArrayList<>();
                 for (JsonNode each : fixture.get("cases")) {
                     cases.add(DynamicTest.dynamicTest(each.get("about").asString(), () -> {
                         if (calling[0] == null) {
-                            calling[0] = crossing.calling(program);
+                            calling[0] = way.opening().apply(sources);
                         }
                         held(calling[0], each);
                     }));
                 }
-                crossings.add(DynamicContainer.dynamicContainer(crossing.name(), cases));
+                crossings.add(DynamicContainer.dynamicContainer(way.name(), cases));
             }
             files.add(DynamicContainer.dynamicContainer(file.getFileName().toString(), crossings));
         }
@@ -89,37 +113,74 @@ public final class BehaviorCases {
 
     /** One case made through one way in, held to what it states. */
     private static void held(Calling calling, JsonNode each) {
-        Running running = calling.running();
-        calling.answering(each.get("host"));
-        String export = each.get("call").asString();
+        String called = each.get("call").asString();
         JsonNode expected = each.get("expect");
-        int snapshot = running.call(RuntimeAbi.FAILURE_GENERATION);
-        int mark = running.call(RuntimeAbi.ALLOC_MARK);
-        Outcome outcome;
-        try {
-            outcome = calling.call(export, each.get("arguments"));
-        } finally {
-            running.call(RuntimeAbi.ALLOC_RESET, mark);
-        }
-        assertThat(running.call(RuntimeAbi.ALLOC_MARK)).describedAs("the arena handed back")
-                .isEqualTo(mark);
-        switch (outcome) {
+        switch (calling.call(called, each.get("arguments"), each.get("host"))) {
             case Outcome.Answered answered -> assertThat(answered.document())
-                    .describedAs("%s answered", export).isEqualTo(expected);
+                    .describedAs("%s answered", called).isEqualTo(expected);
             case Outcome.Ended ended -> {
                 assertThat(expected.has("abort"))
-                        .describedAs("%s ended with %s, where %s was expected", export, ended,
-                                expected)
+                        .describedAs("%s ended for %s, where %s was expected", called,
+                                ended.reason(), expected)
                         .isTrue();
-                FailureRecord record = running.failureRecord();
-                assertThat(record.describesTrapAfter(snapshot)).describedAs("a record of this call")
-                        .isTrue();
-                assertThat(nameOf(record)).isEqualTo(expected.get("abort").asString());
-                // What a host is handed where the call ended is the record, whichever way it came.
-                assertThat(ended.record()).isEqualTo(new CanonicalValues.Ended(record.reason(),
-                        record.descriptor(), record.aux0(), record.aux1()));
+                assertThat(ended.reason()).describedAs("what %s ended for", called)
+                        .isEqualTo(expected.get("abort").asString());
             }
         }
+    }
+
+    /** What a call came to: the value it answered, or the reason it ended for. */
+    sealed interface Outcome {
+
+        /** The document a call answers, {@code {"value": ...}} or the issues. */
+        record Answered(JsonNode document) implements Outcome {
+        }
+
+        /** The name Souther gives the reason, or the backend's own where it is its own. */
+        record Ended(String reason) implements Outcome {
+        }
+    }
+
+    /** A backend made for one model, called as a case says with the host a case says behind it. */
+    interface Calling {
+
+        /** The call made with {@code host} answering for it, and what it came to. */
+        Outcome call(String behavior, JsonNode arguments, JsonNode host);
+    }
+
+    /**
+     * A wasm way in, held past what it answered to what it leaves: the arena a call took handed
+     * back whole, and an ended call's record, as a host is handed it, the module's record of this
+     * call.
+     */
+    private static Calling wasm(Instance instance) {
+        return (export, arguments, host) -> {
+            Running running = instance.running();
+            instance.answering(host);
+            int snapshot = running.call(RuntimeAbi.FAILURE_GENERATION);
+            int mark = running.call(RuntimeAbi.ALLOC_MARK);
+            Came came;
+            try {
+                came = instance.call(export, arguments);
+            } finally {
+                running.call(RuntimeAbi.ALLOC_RESET, mark);
+            }
+            assertThat(running.call(RuntimeAbi.ALLOC_MARK)).describedAs("the arena handed back")
+                    .isEqualTo(mark);
+            return switch (came) {
+                case Came.Answered answered -> new Outcome.Answered(answered.document());
+                case Came.Ended ended -> {
+                    FailureRecord record = running.failureRecord();
+                    assertThat(record.describesTrapAfter(snapshot))
+                            .describedAs("a record of this call").isTrue();
+                    // What a host is handed where the call ended is the record, whichever way it
+                    // came.
+                    assertThat(ended.record()).isEqualTo(new CanonicalValues.Ended(record.reason(),
+                            record.descriptor(), record.aux0(), record.aux1()));
+                    yield new Outcome.Ended(nameOf(record));
+                }
+            };
+        };
     }
 
     private static String nameOf(FailureRecord record) {
@@ -131,27 +192,27 @@ public final class BehaviorCases {
                 .orElse("reason " + record.reason());
     }
 
-    /** What a call came to: the value it answered, or what it ended with. */
-    private sealed interface Outcome {
+    /** What a call into a wasm module came to, as the way in hands it to a host. */
+    private sealed interface Came {
 
         /** The document a JSON export answers, {@code {"value": ...}} or the issues. */
-        record Answered(JsonNode document) implements Outcome {
+        record Answered(JsonNode document) implements Came {
         }
 
         /** The record of a call that ended, as the way in hands it to a host. */
-        record Ended(CanonicalValues.Ended record) implements Outcome {
+        record Ended(CanonicalValues.Ended record) implements Came {
         }
     }
 
     /** A module written for one way in, with a host behind it answering what a case says. */
-    private interface Calling {
+    private interface Instance {
 
         Running running();
 
         void answering(JsonNode host);
 
         /** The call made, and what it came to read before its arena is handed back. */
-        Outcome call(String export, JsonNode arguments);
+        Came call(String export, JsonNode arguments);
     }
 
     /**
@@ -162,22 +223,22 @@ public final class BehaviorCases {
 
         CORE_JSON {
             @Override
-            Calling calling(CheckedProgram program) {
+            Instance instance(CheckedProgram program) {
                 return new JsonHost(Compiled.module(program)) {
                     @Override
-                    public Outcome call(String export, JsonNode arguments) {
+                    public Came call(String export, JsonNode arguments) {
                         Running running = running();
                         String written = arguments.toString();
                         try {
                             long[] answer = running.callWithString(export,
                                     running.staged(written),
                                     written.getBytes(StandardCharsets.UTF_8).length);
-                            return new Outcome.Answered(JSON.readTree(new String(
+                            return new Came.Answered(JSON.readTree(new String(
                                     running.read((int) answer[0], (int) answer[1]),
                                     StandardCharsets.UTF_8)));
                         } catch (ChicoryException ended) {
                             FailureRecord record = running.failureRecord();
-                            return new Outcome.Ended(new CanonicalValues.Ended(record.reason(),
+                            return new Came.Ended(new CanonicalValues.Ended(record.reason(),
                                     record.descriptor(), record.aux0(), record.aux1()));
                         }
                     }
@@ -187,24 +248,24 @@ public final class BehaviorCases {
 
         COMPONENT_JSON {
             @Override
-            Calling calling(CheckedProgram program) {
+            Instance instance(CheckedProgram program) {
                 CanonicalValues protocol = CanonicalValues.ofTheProtocol();
                 // What a JSON component's function answers, laid out where the typed one's is.
                 WitType answers = new WitType.ResultOf(WitType.STRING,
                         new WitType.Named(null, TypedOffering.ENDED));
                 return new JsonHost(Compiled.insideComponent(program)) {
                     @Override
-                    public Outcome call(String export, JsonNode arguments) {
+                    public Came call(String export, JsonNode arguments) {
                         Running running = running();
                         String written = arguments.toString();
                         int area = running.call(Component.Lifted.wrapping(export),
                                 running.staged(written),
                                 written.getBytes(StandardCharsets.UTF_8).length);
                         int held = area + protocol.abi().payloadOffset(answers);
-                        Outcome outcome = running.instance().memory().read(area) == 0
-                                ? new Outcome.Answered(JSON.readTree(
+                        Came outcome = running.instance().memory().read(area) == 0
+                                ? new Came.Answered(JSON.readTree(
                                         protocol.textAt(running.instance(), held)))
-                                : new Outcome.Ended(protocol.endedRecordAt(running.instance(), held));
+                                : new Came.Ended(protocol.endedRecordAt(running.instance(), held));
                         running.run(Component.Lifted.POST_RETURN);
                         return outcome;
                     }
@@ -214,7 +275,7 @@ public final class BehaviorCases {
 
         TYPED {
             @Override
-            Calling calling(CheckedProgram program) {
+            Instance instance(CheckedProgram program) {
                 WasmCompiler.TypedCompiled compiled = Compiled.typed(program);
                 taggedAsRead(compiled.core());
                 TypedOffering offering = compiled.build().offering();
@@ -231,7 +292,7 @@ public final class BehaviorCases {
                             lowered.answerInMemory(), (int) at[2]);
                     return new long[] {0};
                 });
-                return new Calling() {
+                return new Instance() {
                     @Override
                     public Running running() {
                         return running;
@@ -243,7 +304,7 @@ public final class BehaviorCases {
                     }
 
                     @Override
-                    public Outcome call(String export, JsonNode arguments) {
+                    public Came call(String export, JsonNode arguments) {
                         TypedOffering.Function function = functionOf(offering.behaviors(), export);
                         List<WitType> parameters = parametersOf(function);
                         if (abi.lifted(parameters, function.refusing()).argumentsInMemory()) {
@@ -261,8 +322,8 @@ public final class BehaviorCases {
                                 function.refusing(), area);
                         // Its ok read back as the document a JSON export answers it as, so the
                         // case is held to one thing whichever way it came in.
-                        Outcome outcome = ended != null ? new Outcome.Ended(ended)
-                                : new Outcome.Answered(JSON.readTree("{\"value\":"
+                        Came outcome = ended != null ? new Came.Ended(ended)
+                                : new Came.Answered(JSON.readTree("{\"value\":"
                                         + values.read(running.instance(), function.answers(),
                                                 area + abi.payloadOffset(function.refusing()))
                                         + "}"));
@@ -273,7 +334,7 @@ public final class BehaviorCases {
             }
         };
 
-        abstract Calling calling(CheckedProgram program);
+        abstract Instance instance(CheckedProgram program);
     }
 
     /**
@@ -310,7 +371,7 @@ public final class BehaviorCases {
     }
 
     /** A way in whose host answers the document a case states for the behavior reached. */
-    private abstract static class JsonHost implements Calling {
+    private abstract static class JsonHost implements Instance {
 
         private final Running running;
         private JsonNode host;
