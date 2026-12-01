@@ -529,22 +529,44 @@ pub unsafe extern "C" fn __souther_typed_slots(count: u32) -> u32 {
 /// A function's arguments, as the array of them the JSON boundary reads a call's arguments from:
 /// read from the slots they were spilled into, or from the record of them in memory where they
 /// were too many to flatten.
+///
+/// Where the record lies is the caller's to say, so all of it is asked whether it may be read
+/// before where any argument lies in it is worked out, as a list's elements are: an argument's
+/// place is the record's start and how far into it the argument lies, which only stays in the
+/// record, and in memory, once the record is known to.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_typed_arguments(at: u32, arguments: u32) -> u32 {
     let arity = word(arguments + A_ARITY);
     let in_memory = word(arguments + A_IN_MEMORY) != 0;
+    if in_memory {
+        let _ = lowered(at, 1, record_size(arguments, arity));
+    }
     let array = json::made_holding(TAG_ARRAY, arity);
     let mut index = 0;
     for i in 0..arity {
         let descriptor = word(arguments + A_ARGUMENTS + 8 * i);
         let read = if in_memory {
-            stored_value(at + word(arguments + A_ARGUMENTS + 8 * i + 4), descriptor)
+            loaded(at + word(arguments + A_ARGUMENTS + 8 * i + 4), descriptor)
         } else {
             lifted(at, &mut index, descriptor)
         };
         json::put_element(array, i, read);
     }
     array
+}
+
+/// How far the record of a function's arguments reaches: past the argument that ends furthest into
+/// it, as the compiler wrote where each lies.
+unsafe fn record_size(arguments: u32, arity: u32) -> u32 {
+    let mut reaches = 0;
+    for i in 0..arity {
+        let ends = crate::together(
+            word(arguments + A_ARGUMENTS + 8 * i + 4),
+            size(word(arguments + A_ARGUMENTS + 8 * i)),
+        );
+        reaches = reaches.max(ends);
+    }
+    reaches
 }
 
 /// Writes a value as the Canonical ABI lays it out, at `at`.

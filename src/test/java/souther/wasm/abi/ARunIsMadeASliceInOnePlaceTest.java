@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
  * JSON reader once asked only whether the run lay in memory, which address 0 does. {@code run.rs}
  * asks what Rust asks, once, and says whether the run is a caller's, refused where it is no slice,
  * or this runtime's own, which ends the call as this runtime broken where it is not. This holds
- * every other file of the runtime to going through it.
+ * every other source file of the runtime, in whatever directory, to going through it.
  */
 class ARunIsMadeASliceInOnePlaceTest {
 
@@ -33,16 +33,16 @@ class ARunIsMadeASliceInOnePlaceTest {
     @Test
     void noFileButRunMakesASliceOfAnAddress() throws IOException {
         List<String> made = new ArrayList<>();
-        try (Stream<Path> files = Files.list(SOURCE)) {
-            for (Path each : files.sorted().toList()) {
-                if (each.getFileName().toString().equals("run.rs")) {
+        try (Stream<Path> files = Files.walk(SOURCE)) {
+            for (Path each : files.filter(file -> file.toString().endsWith(".rs")).sorted().toList()) {
+                if (each.equals(SOURCE.resolve("run.rs"))) {
                     continue;
                 }
                 List<String> lines = Files.readAllLines(each, StandardCharsets.UTF_8);
                 for (int i = 0; i < lines.size(); i++) {
                     String line = lines.get(i).strip();
                     if (!line.startsWith("//") && MAKES_A_SLICE.matcher(line).find()) {
-                        made.add(each.getFileName() + ":" + (i + 1) + " " + line);
+                        made.add(SOURCE.relativize(each) + ":" + (i + 1) + " " + line);
                     }
                 }
             }

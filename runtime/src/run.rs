@@ -26,6 +26,20 @@ pub(crate) enum NoSlice {
     AtZero,
 }
 
+/// Where `length` bytes from `at` end, where that is an extent a slice may have: no longer than an
+/// `isize` counts, and ending at or before the last address there is rather than past it, where the
+/// end wraps round to a small one. Nothing, where it is not.
+///
+/// The one place that is asked. The arena hands out nothing it does not admit
+/// ([`crate::__ronto_alloc`]), so a run of the arena's is a slice's extent by how it was handed
+/// out; a run a caller hands over is asked it here ([`handed`]).
+pub(crate) fn spans(at: usize, length: usize) -> Option<usize> {
+    if length > isize::MAX as usize {
+        return None;
+    }
+    at.checked_add(length)
+}
+
 /// The `length` bytes from `at`, where a caller handed them over, or why they are not a slice Rust
 /// may hold. An empty run is the empty slice wherever it says it starts. What a refusal ends the
 /// call as is the caller's door's to say.
@@ -33,10 +47,9 @@ pub(crate) unsafe fn handed(at: u32, length: u32) -> Result<&'static [u8], NoSli
     if length == 0 {
         return Ok(&[]);
     }
-    let in_memory = at as u64 + length as u64
-        <= core::arch::wasm32::memory_size(0) as u64 * crate::PAGE as u64;
-    if length as u64 > isize::MAX as u64 || !in_memory {
-        return Err(NoSlice::PastRoom);
+    match spans(at as usize, length as usize) {
+        Some(end) if end as u64 <= crate::memory_bytes() => {}
+        _ => return Err(NoSlice::PastRoom),
     }
     if at == 0 {
         return Err(NoSlice::AtZero);
@@ -51,9 +64,9 @@ pub(crate) unsafe fn handed(at: u32, length: u32) -> Result<&'static [u8], NoSli
 /// empty may. The rest holds of every such run by how it was made, and is not asked again on every
 /// string compared or read. One that is not empty does not start at 0: the arena starts past the
 /// failure record and the static data, and the static data where the linker puts it, at 1024. And
-/// none is longer than an `isize` counts: a string is at most 2^30 bytes, and every other run this
-/// runtime holds is a cell of a value it built or a piece of a document a caller handed over, which
-/// [`handed`] held to that.
+/// every one lies within a run that [`spans`] admitted: a cell or text the arena handed out, which
+/// it hands out nothing else as, or a piece of a document a caller handed over, which [`handed`]
+/// asked.
 #[inline]
 pub(crate) unsafe fn held(at: u32, length: u32) -> &'static [u8] {
     if length == 0 {
@@ -71,7 +84,8 @@ pub(crate) unsafe fn held_text(at: u32, length: u32) -> &'static str {
 
 /// `count` words from the arena, as a slice: a slice of `u32` has to begin at a multiple of four,
 /// which [`crate::alloc`] does not, so they are taken from [`crate::alloc_aligned`], which pads
-/// first and never answers address 0.
+/// first and never answers address 0. The rest of what a slice is held to is the arena's: what it
+/// hands out is an extent [`spans`] admits, or the call ends as one that ran out of room.
 pub(crate) unsafe fn words(count: usize) -> &'static mut [u32] {
     let bytes = crate::room(0, u32::try_from(count).unwrap_or(u32::MAX), 4);
     core::slice::from_raw_parts_mut(crate::alloc_aligned(bytes, 4) as usize as *mut u32, count)

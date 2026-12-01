@@ -94,6 +94,26 @@ class ATypedCallCrossesThroughMemoryWhereItIsTooBigForCoreValuesTest {
         assertThat(longAt(module, area + 8)).isEqualTo(5L + "h".length());
     }
 
+    /**
+     * Where the record of the arguments lies is the caller's to say, and one that calls the core
+     * function itself may say anywhere. The whole record is asked whether it may be read before any
+     * argument in it is: past the end of memory ends the call as one that ran out of room (reason
+     * 1), and at address 0, which lies in memory and is no slice Rust may hold, as this runtime and
+     * its caller disagreeing (reason 7).
+     */
+    @Test
+    void endsACallWhoseArgumentsLieWhereTheyMayNotBeRead() {
+        Running module = Running.linked(Compiled.typedCore(Compiled.program(List.of(WIDE))));
+        String sum = Component.Lifted.typed("wide.sumOfSeventeen");
+
+        for (int[] handed : new int[][] {{-8, 1}, {0, 7}}) {
+            int area = (int) module.callWith(sum, handed[0])[0];
+            assertThat(byteAt(module, area + 8)).describedAs("ended at %d", handed[0]).isEqualTo(1);
+            assertThat(wordAt(module, area + 16)).describedAs("reason at %d", handed[0])
+                    .isEqualTo(handed[1]);
+        }
+    }
+
     @Test
     void reachesOutWithArgumentsAndAnAnswerThatBothLieInMemory() {
         // What answers: the record it was handed, laid out where the answer goes, its Int raised.
