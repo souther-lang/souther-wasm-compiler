@@ -157,6 +157,12 @@ class ABehaviorBecomesAnExportThatAnswersJsonTest {
         assertThat(module.answerOf("strict.echo", "[1.5]")).contains("\"code\":\"type_mismatch\"");
         assertThat(module.answerOf("strict.echo", "[99999999999999999999]"))
                 .contains("\"messageKey\":\"type_mismatch.numeric_range\"");
+        // How it was written is asked before how large it is, as Raoh asks it: an amount past
+        // what an Int holds is an amount, and not a whole number out of range.
+        assertThat(module.answerOf("strict.echo", "[9223372036854775809.0]")).isEqualTo(
+                "{\"issues\":[{\"path\":\"/0\",\"code\":\"type_mismatch\","
+                        + "\"messageKey\":\"type_mismatch\","
+                        + "\"meta\":{\"actual\":\"number\",\"expected\":\"long\"}}]}");
     }
 
     @Test

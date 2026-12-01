@@ -129,11 +129,14 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
     @Test
     void endsTheCallOnTextThatIsNoJsonTextHoweverWellItParses() {
         // What a host other than the glue may hand over: bytes that are not UTF-8, among them a
-        // character an escape interrupts, and an object naming one member twice.
+        // character an escape interrupts, a control character written bare in a string, and an
+        // object naming one member twice, spelled alike or once through an escape.
         for (byte[] written : new byte[][] {
                 {'"', (byte) 0xff, '"'},
                 {'"', (byte) 0xc3, '\\', 'u', '0', '0', '4', '1', '"'},
+                {'"', 'a', '\n', 'b', '"'},
                 "{\"a\":1,\"b\":2,\"a\":3}".getBytes(StandardCharsets.UTF_8),
+                "{\"a\":1,\"\\u0061\":2}".getBytes(StandardCharsets.UTF_8),
         }) {
             Running runtime = Running.bareRuntime();
             int address = runtime.call(RuntimeAbi.ALLOC, written.length);
@@ -151,6 +154,12 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
         int top = runtime.memoryBytes();
 
         assertThat(endedAs(runtime, top - 1, 2)).contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+        // Address 0 lies in memory to WebAssembly, and starts no slice Rust may hold: refused, and
+        // an empty run there is the empty document, which is none.
+        assertThat(endedAs(Running.bareRuntime(), 0, 1))
+                .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
+        assertThat(endedAs(Running.bareRuntime(), 0, 0))
+                .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
         // A run whose end wraps round past the last address to a small one.
         assertThat(endedAs(Running.bareRuntime(), -16, 32))
                 .contains(new FailureCause.Wasm(WasmFault.MALFORMED_JSON));
@@ -204,12 +213,13 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
     @Test
     void readsAsManyContainersSideBySideAsADocumentHolds() {
         // How deep a value stands is what is bounded, not how many containers a document holds.
-        // A list of a thousand records each holding a list is two containers deep.
-        String written = "[" + "{\"tags\":[\"a\"]},".repeat(999) + "{\"tags\":[\"a\"]}]";
+        // A list of records each holding a list is two containers deep, however many there are:
+        // one more than a document may be nested deep is enough to say so.
+        String written = "[" + "{\"tags\":[\"a\"]},".repeat(200) + "{\"tags\":[\"a\"]}]";
         Running runtime = Running.bareRuntime();
 
         int array = parsed(runtime, written);
-        assertThat(runtime.call(RuntimeAbi.JSON_LENGTH, array)).isEqualTo(1000);
+        assertThat(runtime.call(RuntimeAbi.JSON_LENGTH, array)).isEqualTo(201);
     }
 
     @Test

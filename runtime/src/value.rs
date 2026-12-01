@@ -49,6 +49,7 @@ use crate::{
     abort, alloc, REASON_INVALID_HOST_ANSWER, REASON_NOT_A_VALUE, REASON_REQUIRED_FORM_HAS_NO_PLACE,
 };
 use heap::vec::Vec;
+use souther_json_syntax::NotAnInt;
 
 /// The one value a type with a single value has. `+4` is which type.
 pub const TAG_UNIT: u32 = 0;
@@ -128,38 +129,40 @@ pub unsafe extern "C" fn __souther_string_length(cell: u32) -> u32 {
 /// A cell holding a `String`, copied out of wherever the bytes were.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string(pointer: u32, length: u32) -> u32 {
+    let bytes = crate::run::held(pointer, length);
     let cell = header(TAG_STRING, length);
     let _ = alloc(length);
-    core::ptr::copy_nonoverlapping(
-        pointer as *const u8,
-        (cell as usize + HEADER) as *mut u8,
-        length as usize,
-    );
+    core::ptr::copy_nonoverlapping(bytes.as_ptr(), (cell as usize + HEADER) as *mut u8, bytes.len());
     cell
 }
 
-/// A string made of pieces written one after another, each copied once.
-pub unsafe fn __souther_string_of(pieces: &[&str]) -> u32 {
-    let length: usize = pieces.iter().map(|piece| piece.len()).sum();
-    let cell = header(TAG_STRING, length as u32);
-    let mut at = alloc(length as u32) as usize;
-    for piece in pieces {
-        core::ptr::copy_nonoverlapping(piece.as_ptr(), at as *mut u8, piece.len());
-        at += piece.len();
-    }
-    cell
+/// The header of a `String` cell whose bytes are yet to be written after it, holding none until
+/// [`string_adopting`] says how many it holds.
+pub(crate) unsafe fn string_header() -> u32 {
+    header(TAG_STRING, 0)
 }
 
-/// A string of `times` copies of `text`, written straight into the cell.
-pub unsafe fn __souther_string_repeated(text: &str, times: u32) -> u32 {
-    let length = crate::room(0, times, text.len() as u32);
-    let cell = header(TAG_STRING, length);
-    let mut at = alloc(length) as usize;
-    for _ in 0..times {
-        core::ptr::copy_nonoverlapping(text.as_ptr(), at as *mut u8, text.len());
-        at += text.len();
+/// The cell [`string_header`] began, holding `text`.
+///
+/// Where `text` was built straight after the header and is the last thing the arena handed out —
+/// as text grown in place at the arena's top is — its bytes already stand where the cell's do: the
+/// cell takes them as they are, and the room the growing took past them goes back. Otherwise they
+/// are copied into a cell of their own, and the header is left behind with the rest of what the
+/// call made.
+pub(crate) unsafe fn string_adopting(cell: u32, text: heap::string::String) -> u32 {
+    let at = text.as_ptr() as usize;
+    let bytes = cell as usize + HEADER;
+    if text.is_empty() {
+        return cell;
     }
-    cell
+    if at == bytes && at + text.capacity() == crate::next_free() as usize {
+        let length = text.len() as u32;
+        core::mem::forget(text);
+        core::ptr::write_unaligned((cell as usize + 4) as *mut u32, length);
+        crate::give_back_past(bytes as u32 + length);
+        return cell;
+    }
+    __souther_string(at as u32, text.len() as u32)
 }
 
 /// The one value of a type that has one.
@@ -440,11 +443,12 @@ pub unsafe extern "C" fn __souther_compare(left: u32, right: u32, descriptor: u3
     order::ranked(left, right, descriptor)
 }
 
-/// Two strings joined, canonicalized. Each side is NFC, but NFC is not closed under joining: a
-/// letter followed by a combining mark composes into one code point at the seam.
+/// Two strings joined, as `souther_text::append` joins them.
 ///
 /// Not an entry of its own: `++` on strings is `String.append`, and reaches this through
-/// `__souther_string_append` like any other call of it.
+/// `__souther_string_append` like any other call of it. The empty string is `append`'s identity
+/// for every string a cell holds, so a side that is empty answers the other cell and builds
+/// nothing.
 pub unsafe fn joined(left: u32, right: u32) -> u32 {
     if __souther_string_length(right) == 0 {
         return left;
@@ -452,7 +456,7 @@ pub unsafe fn joined(left: u32, right: u32) -> u32 {
     if __souther_string_length(left) == 0 {
         return right;
     }
-    notation::joined(&[notation::str_of(left), notation::str_of(right)])
+    notation::built(|| souther_text::append(notation::held(left), notation::held(right), notation::holds()))
 }
 
 // A map:
@@ -1054,34 +1058,20 @@ unsafe fn integer(value: u32, path: u32, path_length: u32) -> u32 {
         mismatch(path, path_length, tag, b"long");
         return 0;
     }
-    let bytes = json::__souther_json_bytes(value) as usize;
-    let length = json::__souther_json_length(value) as usize;
-    let negative = core::ptr::read(bytes as *const u8) == b'-';
-    let mut at = usize::from(negative);
-    let mut magnitude: u128 = 0;
-    while at < length {
-        let digit = core::ptr::read((bytes + at) as *const u8);
-        if !digit.is_ascii_digit() {
-            // A point or an exponent means the document wrote an amount, not a whole number.
+    let written =
+        crate::run::held(json::__souther_json_bytes(value), json::__souther_json_length(value));
+    match souther_json_syntax::integer(written) {
+        Ok(read) => __souther_int(read),
+        // A point or an exponent means the document wrote an amount, not a whole number, however
+        // large the whole number before the point is.
+        Err(NotAnInt::WrittenAsAnAmount) => {
             mismatch(path, path_length, tag, b"long");
-            return 0;
+            0
         }
-        magnitude = magnitude * 10 + (digit - b'0') as u128;
-        if magnitude > 1u128 << 63 {
+        Err(NotAnInt::OutOfRange) => {
             wider_than_long(path, path_length);
-            return 0;
+            0
         }
-        at += 1;
-    }
-    let limit = if negative { 1u128 << 63 } else { i64::MAX as u128 };
-    if magnitude > limit {
-        wider_than_long(path, path_length);
-        return 0;
-    }
-    if negative {
-        __souther_int((magnitude as i128).wrapping_neg() as i64)
-    } else {
-        __souther_int(magnitude as i64)
     }
 }
 
@@ -1754,7 +1744,7 @@ unsafe fn allowed(descriptor: u32) {
     let mut names: Vec<(u32, u32)> =
         (0..descriptor::arity(descriptor)).map(|i| descriptor::name(descriptor, i)).collect();
     let bytes = |(at, length): &(u32, u32)| {
-        core::slice::from_raw_parts(*at as usize as *const u8, *length as usize)
+        crate::run::held(*at, *length)
     };
     names.sort_unstable_by(|one, other| bytes(one).cmp(bytes(other)));
     issues::meta::texts(b"allowed", names.into_iter());
@@ -1842,27 +1832,16 @@ unsafe fn entry(object: u32, name: u32, name_length: u32) -> u32 {
 /// place a step is written, whatever it names — a field, an element's index, a map's key, a tag.
 unsafe fn below(path: u32, path_length: u32, step: (u32, u32)) -> (u32, u32) {
     let (step, step_length) = step;
-    let named = core::slice::from_raw_parts(step as *const u8, step_length as usize);
-    let escaped = named.iter().filter(|&&byte| byte == b'~' || byte == b'/').count() as u32;
-    let written = crate::together(step_length, escaped);
-    let total = crate::room(path_length, 1, crate::together(1, written));
+    let named = crate::run::held(step, step_length);
+    let written = souther_json_syntax::reference_token_length(named);
+    let total = crate::together(path_length, crate::together(1, u32::try_from(written).unwrap_or(u32::MAX)));
     let at = alloc(total);
     core::ptr::copy_nonoverlapping(path as *const u8, at as *mut u8, path_length as usize);
     let mut out = (at + path_length) as *mut u8;
     core::ptr::write(out, b'/');
-    out = out.add(1);
-    for &byte in named {
-        let (first, second) = match byte {
-            b'~' => (b'~', Some(b'0')),
-            b'/' => (b'~', Some(b'1')),
-            other => (other, None),
-        };
-        core::ptr::write(out, first);
+    for byte in souther_json_syntax::reference_token(named) {
         out = out.add(1);
-        if let Some(second) = second {
-            core::ptr::write(out, second);
-            out = out.add(1);
-        }
+        core::ptr::write(out, byte);
     }
     (at, total)
 }

@@ -579,7 +579,7 @@ struct Amount {
 
 impl Amount {
     unsafe fn of(at: u32, length: u32) -> Amount {
-        let bytes = core::slice::from_raw_parts(at as usize as *const u8, length as usize);
+        let bytes = crate::run::held(at, length);
         let mut i = 0;
         let negative = bytes.first() == Some(&b'-');
         if negative {
@@ -716,8 +716,8 @@ fn sign_of_difference(m: u32, n: u32) -> i32 {
 
 /// Two runs of bytes, byte by byte, the shorter first where one begins the other.
 unsafe fn bytewise(at: u32, length: u32, other: u32, other_length: u32) -> i32 {
-    let a = core::slice::from_raw_parts(at as usize as *const u8, length as usize);
-    let b = core::slice::from_raw_parts(other as usize as *const u8, other_length as usize);
+    let a = crate::run::held(at, length);
+    let b = crate::run::held(other, other_length);
     match a.cmp(b) {
         core::cmp::Ordering::Less => -1,
         core::cmp::Ordering::Equal => 0,
@@ -726,7 +726,7 @@ unsafe fn bytewise(at: u32, length: u32, other: u32, other_length: u32) -> i32 {
 }
 
 unsafe fn text(left: u32, right: u32) -> i32 {
-    notation199x::compare(notation::str_of(left), notation::str_of(right)) as i32
+    souther_text::compare(notation::held(left), notation::held(right)) as i32
 }
 
 unsafe fn elements(left: u32, right: u32, descriptor: u32) -> i32 {
