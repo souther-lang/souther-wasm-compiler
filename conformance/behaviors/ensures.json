@@ -1,5 +1,5 @@
 {
-  "model": "module ensured\n\ndata Order   = { total: Int }\ndata Priced  = { total: Int }\ndata Refused = { total: Int }\ndata Shipped = { total: Int }\n\ndata Found    = { id: Int }\ndata NotFound = { id: Int }\ndata Gone     = { id: Int }\ndata Errors   = NotFound | Gone\n\nbehavior next : (n: Int) -> Int\n    ensures larger = value > n\n    ensures near = value < n + 10\n\nbehavior asked : (n: Int) -> Int depends on next\n\nlet asked (n, next) = next(n) + 0\n\nbehavior source : (n: Int) -> Int\n\nbehavior raised : (n: Int) -> Int depends on source\n    ensures larger = value > n\n\nlet raised (n, source) = source(n)\n\nbehavior twice : (n: Int) -> Int depends on raised\n\nlet twice (n, raised) = raised(n) + raised(n)\n\nbehavior priceIt : (o: Order) -> Priced | Refused\n    ensures Priced -> value.total > o.total\n    ensures Refused -> value.total == o.total\n\nbehavior shipIt : (p: Priced) -> Shipped constructs Shipped\n\nlet shipIt (p) = Shipped { total = p.total + 1 }\n\nbehavior process = priceIt >-> shipIt\n\nbehavior quote : (o: Order) -> Priced | Refused\n\nbehavior discounted : (o: Order) -> Priced | Refused depends on quote\n    ensures Priced -> value.total < o.total\n\nlet discounted (o, quote) = quote(o)\n\nbehavior settle = discounted >-> shipIt\n\nbehavior find : (id: Int) -> Found | Errors\n    ensures Found -> value.id == id\n    ensures Errors -> id >= 0\n    ensures NotFound -> value.id == id\n\nbehavior looked : (id: Int) -> Found | Errors depends on find\n\nlet looked (id, find) = find(id)\n",
+  "model": "module ensured\n\ndata Order   = { total: Int }\ndata Priced  = { total: Int }\ndata Refused = { total: Int }\ndata Shipped = { total: Int }\n\ndata Found    = { id: Int }\ndata NotFound = { id: Int }\ndata Gone     = { id: Int }\ndata Errors   = NotFound | Gone\n\nbehavior next : (n: Int) -> Int\n    ensures larger = value > n\n    ensures near = value < n + 10\n\nbehavior asked : (n: Int) -> Int depends on next\n\nlet asked (n, next) = next(n) + 0\n\nbehavior source : (n: Int) -> Int\n\nbehavior raised : (n: Int) -> Int depends on source\n    ensures larger = value > n\n\nlet raised (n, source) = source(n)\n\nbehavior twice : (n: Int) -> Int depends on raised\n\nlet twice (n, raised) = raised(n) + raised(n)\n\nbehavior priceIt : (o: Order) -> Priced | Refused\n    ensures Priced -> value.total > o.total\n    ensures Refused -> value.total == o.total\n\nbehavior shipIt : (p: Priced) -> Shipped constructs Shipped\n\nlet shipIt (p) = Shipped { total = p.total + 1 }\n\nbehavior process = priceIt >-> shipIt\n\nbehavior quote : (o: Order) -> Priced | Refused\n\nbehavior discounted : (o: Order) -> Priced | Refused depends on quote\n    ensures Priced -> value.total < o.total\n\nlet discounted (o, quote) = quote(o)\n\nbehavior settle = discounted >-> shipIt\n\nbehavior find : (id: Int) -> Found | Errors\n    ensures Found -> value.id == id\n    ensures Errors -> id >= 0\n    ensures NotFound -> value.id == id\n\nbehavior looked : (id: Int) -> Found | Errors depends on find\n\nlet looked (id, find) = find(id)\n\nbehavior left : (n: Int) -> Int\n    ensures larger = value > n\n\nbehavior right : (n: Int) -> Int\n    ensures smaller = value < n\n\nbehavior apart : (n: Int) -> Int depends on left, right\n\nlet apart (n, left, right) = left(n) - right(n)\n\nbehavior seed : () -> Int\n\nbehavior between : (low: Int, high: Int) -> Int depends on seed\n    ensures wider = value > high - low\n\nlet between (low, high, seed) = high - low + seed()\n\nbehavior seeded : () -> Int depends on seed\n\nlet seeded (seed) = seed() + 1\n\nbehavior sum : (a: Int, b: Int) -> Int\n    ensures above = value > a\n\nbehavior summed : (n: Int) -> Int depends on sum\n\nlet summed (n, sum) = sum(n, 1)\n\nbehavior doubled : (o: Order) -> Priced constructs Priced\n    ensures larger = value.total > o.total\n\nlet doubled (o) = Priced { total = o.total * 2 }\n\nbehavior quoted : (o: Order) -> Priced\n    ensures larger = value.total > o.total\n\nbehavior requoted : (o: Order) -> Priced depends on quoted\n\nlet requoted (o, quoted) = quoted(o)\n",
   "cases": [
     {
       "about": "a host's answer that keeps every rule, through a body that calls it",
@@ -126,6 +126,83 @@
       "arguments": [3],
       "host": { "ensured.find": { "type": "Gone", "id": 5 } },
       "expect": { "value": { "type": "Gone", "id": 5 } }
+    },
+    {
+      "about": "two requirements of one type, each called where its own name is, kept",
+      "call": "ensured.apart",
+      "arguments": [5],
+      "host": { "ensured.left": 10, "ensured.right": 3 },
+      "expect": { "value": 7 }
+    },
+    {
+      "about": "two requirements of one type, the second's rule broken by its own answer",
+      "call": "ensured.apart",
+      "arguments": [5],
+      "host": { "ensured.left": 10, "ensured.right": 6 },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a behavior of two inputs, each read where it was given, that keeps its rule",
+      "call": "ensured.between",
+      "arguments": [2, 10],
+      "host": { "ensured.seed": 1 },
+      "expect": { "value": 9 }
+    },
+    {
+      "about": "a behavior of two inputs whose answer, from one of no inputs, breaks its rule",
+      "call": "ensured.between",
+      "arguments": [2, 10],
+      "host": { "ensured.seed": 0 },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a behavior of no inputs, through the one of no inputs it requires",
+      "call": "ensured.seeded",
+      "arguments": [],
+      "host": { "ensured.seed": 4 },
+      "expect": { "value": 5 }
+    },
+    {
+      "about": "a host's answer to a behavior of two inputs that keeps its rule",
+      "call": "ensured.summed",
+      "arguments": [3],
+      "host": { "ensured.sum": 10 },
+      "expect": { "value": 10 }
+    },
+    {
+      "about": "a host's answer to a behavior of two inputs that breaks its rule",
+      "call": "ensured.summed",
+      "arguments": [3],
+      "host": { "ensured.sum": 3 },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a behavior that requires nothing, answering a declared type that keeps its rule",
+      "call": "ensured.doubled",
+      "arguments": [{ "total": 3 }],
+      "host": {},
+      "expect": { "value": { "total": 6 } }
+    },
+    {
+      "about": "a behavior that requires nothing, answering a declared type that breaks its rule",
+      "call": "ensured.doubled",
+      "arguments": [{ "total": 0 }],
+      "host": {},
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a host's answer of a declared type that keeps its rule",
+      "call": "ensured.requoted",
+      "arguments": [{ "total": 3 }],
+      "host": { "ensured.quoted": { "total": 4 } },
+      "expect": { "value": { "total": 4 } }
+    },
+    {
+      "about": "a host's answer of a declared type that breaks its rule",
+      "call": "ensured.requoted",
+      "arguments": [{ "total": 3 }],
+      "host": { "ensured.quoted": { "total": 3 } },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
     }
   ]
 }

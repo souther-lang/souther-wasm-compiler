@@ -50,7 +50,8 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
     /** A call straight to a host's behavior, through every way a call crosses in. */
     @TestFactory
     Stream<DynamicNode> holdsAHostsAnswerWhereItsOwnExportIsCalled() {
-        return BehaviorCases.in(Path.of("src/test/resources/souther/wasm/lower/ensures"));
+        return BehaviorCases.throughTheWasmModule(
+                Path.of("src/test/resources/souther/wasm/lower/ensures"));
     }
 
     private static final String INJECTED = """
@@ -196,8 +197,8 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
      */
     @Test
     void saysWhereEachBehaviorsRulesAreHeldAndOfWhichCase() {
-        JsonNode overlapping = surfaceOf(OVERLAPPING);
-        JsonNode surface = surfaceOf(INJECTED);
+        JsonNode overlapping = surfaceOf(OVERLAPPING, LeafTelling.COMPARING);
+        JsonNode surface = surfaceOf(INJECTED, LeafTelling.BY_COST);
 
         JsonNode rules = ensuresOf(overlapping, "overlapping", "find").get("rules");
         assertThat(ensuresOf(overlapping, "overlapping", "find").get("held").asString())
@@ -217,10 +218,15 @@ class AnAnswerKeepsWhatItsBehaviorEnsuresTest {
         assertThat(ensuresOf(surface, "ensured", "asked")).isNull();
     }
 
-    /** What the module {@link #answering} runs for {@code source} says of itself. */
-    private static JsonNode surfaceOf(String source) {
+    /**
+     * What a module {@link #answering} runs for {@code source} says of itself, read off the one
+     * told as {@code telling} says. What the surface says of a behavior's rules is the program's and
+     * not how a leaf is told, so it is read off a module another test here already asks for, rather
+     * than off one compiled only to be read.
+     */
+    private static JsonNode surfaceOf(String source, LeafTelling telling) {
         return new ObjectMapper().readTree(Running.customSection(Compiled.module(
-                Compiled.program(List.of(source)), LeafTelling.BY_COST), "souther:surface"));
+                Compiled.program(List.of(source)), telling), "souther:surface"));
     }
 
     private static JsonNode ensuresOf(JsonNode surface, String module, String behavior) {

@@ -46,7 +46,7 @@ public final class Compiled {
     private Compiled() {
     }
 
-    private static final Recent<List<String>, ClassLoader> JVM = new Recent<>(KEPT);
+    private static final Recent<List<String>, Defined> JVM = new Recent<>(KEPT);
 
     /**
      * The classes the JVM backend writes for {@code sources}, defined in a loader of their own,
@@ -54,6 +54,11 @@ public final class Compiled {
      * asking leaves for the next.
      */
     public static ClassLoader jvm(List<String> sources) {
+        return jvmClasses(sources);
+    }
+
+    /** {@link #jvm}, as the loader a class standing beside the written ones is defined into. */
+    static Defined jvmClasses(List<String> sources) {
         return JVM.of(List.copyOf(sources), kept -> kept, written -> new Defined(
                 Compiler.compileModules(written), Compiled.class.getClassLoader()));
     }
@@ -145,8 +150,12 @@ public final class Compiled {
 
     private static final int SEC_CORE_MODULE = 1;
 
-    /** Classes the JVM wrote, defined as they are asked for. */
-    private static final class Defined extends ClassLoader {
+    /**
+     * Classes the JVM wrote, defined as they are asked for, and any a test defines beside them: in
+     * this loader, a class of a written class's package is of its runtime package, so it extends a
+     * base the module does not expose.
+     */
+    static final class Defined extends ClassLoader {
 
         private final Map<String, ClassFileImage> classes;
 
@@ -166,6 +175,23 @@ public final class Compiled {
             }
             byte[] bytes = image.bytes();
             return defineClass(name, bytes, 0, bytes.length);
+        }
+
+        /**
+         * The class {@code name}, defined from {@code bytes} the first time it is asked for. A name
+         * the JVM wrote a class under is refused, since defining it here would stand in for that
+         * class for every test that loads it.
+         */
+        synchronized Class<?> beside(String name, java.util.function.Supplier<byte[]> bytes) {
+            if (classes.containsKey(name) || classes.containsKey(name.replace('.', '/'))) {
+                throw new IllegalArgumentException(name + " is a class the JVM wrote");
+            }
+            Class<?> defined = findLoadedClass(name);
+            if (defined != null) {
+                return defined;
+            }
+            byte[] written = bytes.get();
+            return defineClass(name, written, 0, written.length);
         }
     }
 }

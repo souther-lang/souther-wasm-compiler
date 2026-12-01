@@ -21,14 +21,23 @@ import souther.wasm.BehaviorCases;
  * here could say what both backends answer. This backend's export of one is held by
  * {@code AnAnswerKeepsWhatItsBehaviorEnsuresTest}.
  *
- * <p>The wasm module is made to answer each case through every way a call crosses into it
- * ({@link BehaviorCases}). The JVM, which runs a host's answer through a Java class of its own, is
- * not yet (#86).
+ * <p>Each backend is made to answer every case, and neither is the other's oracle: the wasm module
+ * through every way a call crosses into it, and the JVM through the classes it writes, built as a
+ * Java caller builds them with a Java class of the host's standing in for each behavior the model
+ * leaves to one ({@link BehaviorCases}). A case where the two differ fails for one of them until
+ * the fixture says which is right.
  */
 class EveryBackendHoldsWhatABehaviorEnsuresTest {
 
+    private static final Path FIXTURES = Path.of("conformance/behaviors");
+
+    @TestFactory
+    Stream<DynamicNode> theJvm() {
+        return BehaviorCases.throughTheJvm(FIXTURES);
+    }
+
     @TestFactory
     Stream<DynamicNode> theWasmModule() {
-        return BehaviorCases.in(Path.of("conformance/behaviors"));
+        return BehaviorCases.throughTheWasmModule(FIXTURES);
     }
 }
