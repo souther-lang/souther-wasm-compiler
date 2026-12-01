@@ -1,6 +1,7 @@
 package souther.wasm;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -11,18 +12,22 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.ServiceLoader;
+import java.util.function.UnaryOperator;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import souther.compiler.command.Environment;
 import souther.compiler.command.TargetCommand;
+import souther.wasm.abi.RuntimeAbi;
 
 /**
  * The jars the build wrote, read as the souther CLI reads them.
@@ -118,6 +123,53 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
     @Test
     void theJarLoadedBesideSouthersCompilerWritesAModule(@TempDir Path directory)
             throws Exception {
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+
+        int ended = compiled(backend(), directory, printed);
+
+        assertThat(ended).as(printed.toString(StandardCharsets.UTF_8)).isZero();
+        assertThat(Files.readAllBytes(directory.resolve("out/adding.wasm")))
+                .as("a module, which begins with what every module begins with")
+                .startsWith(0x00, 0x61, 0x73, 0x6d);
+    }
+
+    /**
+     * A jar whose runtime is of another ABI is a backend built wrong, and the program it is handed
+     * is a right one. So the command does not answer as for a program refused, nor say anything as
+     * one: what it found goes on to the command line as thrown, which says it as a failure of its
+     * own with everything that caused it ({@link TargetCommand}). The link throws it as
+     * {@link IllegalArgumentException}, which the command once read as the program refused; a
+     * command that read any failure of its own so would fail here too, so one jar built wrong is
+     * asked and not one for each way of building it wrong. Read off the jar as the CLI loads it,
+     * because the runtime a command links against is the one its own jar carries.
+     */
+    @Test
+    void aJarBuiltWrongIsSaidAsTheBackendsOwnFailureAndNotAsTheProgramRefused(
+            @TempDir Path room) throws Exception {
+        Path anotherAbi = withRuntime(backend(), room.resolve("another-abi.jar"), runtime -> {
+            byte[] answering = {0x04, 0x00, 0x41, (byte) RuntimeAbi.VERSION, 0x0b};
+            int at = indexOf(runtime, answering);
+            assertThat(at).as("where the runtime answers its ABI").isNotNegative();
+            runtime[at + 3] = (byte) (RuntimeAbi.VERSION - 1);
+            return runtime;
+        });
+        Path directory = Files.createDirectories(room.resolve("run"));
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+
+        assertThatThrownBy(() -> compiled(anotherAbi, directory, printed))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("this runtime is ABI " + (RuntimeAbi.VERSION - 1));
+        assertThat(printed.toString(StandardCharsets.UTF_8))
+                .as("said by the command, as a program refused is").isEmpty();
+        assertThat(directory.resolve("out/adding.wasm")).doesNotExist();
+    }
+
+    /**
+     * Loads {@code jar} as the CLI loads it and runs the one command it provides on a right
+     * program, in {@code directory}, answering what the run answered and throwing what it threw.
+     */
+    private static int compiled(Path jar, Path directory, ByteArrayOutputStream printed)
+            throws IOException {
         Files.writeString(directory.resolve("adding.sou"), """
                 module calculation exposing ( add )
 
@@ -125,7 +177,6 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
 
                 let add (a, b) = a + b
                 """);
-        ByteArrayOutputStream printed = new ByteArrayOutputStream();
         PrintStream out = new PrintStream(printed, true, StandardCharsets.UTF_8);
         Environment process = Environment.ofThisProcess();
         Environment environment = new Environment(process.variables(), process.properties(),
@@ -133,11 +184,10 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
 
         Thread thread = Thread.currentThread();
         ClassLoader before = thread.getContextClassLoader();
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {backend().toUri().toURL()},
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()},
                 new WithoutThisBuild(before))) {
             // As the CLI does it: the loader is the thread's from before the command is made.
             thread.setContextClassLoader(loader);
-            int ended;
             try {
                 List<ServiceLoader.Provider<TargetCommand>> provided =
                         ServiceLoader.load(TargetCommand.class, loader).stream().toList();
@@ -146,16 +196,46 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
                 assertThat(command.getClass().getClassLoader()).as("what defined the command")
                         .isSameAs(loader);
 
-                ended = command.run(List.of("-o", "out/adding.wasm", "adding.sou"), environment);
+                return command.run(List.of("-o", "out/adding.wasm", "adding.sou"), environment);
             } finally {
                 thread.setContextClassLoader(before);
             }
-
-            assertThat(ended).as(printed.toString(StandardCharsets.UTF_8)).isZero();
         }
-        assertThat(Files.readAllBytes(directory.resolve("out/adding.wasm")))
-                .as("a module, which begins with what every module begins with")
-                .startsWith(0x00, 0x61, 0x73, 0x6d);
+    }
+
+    private static final String RUNTIME = "souther/wasm/runtime.wasm";
+
+    /** {@code jar} copied to {@code into} with its runtime module as {@code changed} answers it. */
+    private static Path withRuntime(Path jar, Path into, UnaryOperator<byte[]> changed)
+            throws IOException {
+        boolean carried = false;
+        try (JarFile from = new JarFile(jar.toFile());
+                ZipOutputStream to = new ZipOutputStream(Files.newOutputStream(into))) {
+            for (JarEntry entry : Collections.list(from.entries())) {
+                byte[] held;
+                try (InputStream in = from.getInputStream(entry)) {
+                    held = in.readAllBytes();
+                }
+                if (entry.getName().equals(RUNTIME)) {
+                    carried = true;
+                    held = changed.apply(held);
+                }
+                to.putNextEntry(new ZipEntry(entry.getName()));
+                to.write(held);
+                to.closeEntry();
+            }
+        }
+        assertThat(carried).as("the jar carries " + RUNTIME).isTrue();
+        return into;
+    }
+
+    private static int indexOf(byte[] in, byte[] sought) {
+        for (int i = 0; i <= in.length - sought.length; i++) {
+            if (Arrays.equals(in, i, i + sought.length, sought, 0, sought.length)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**

@@ -79,9 +79,8 @@ public final class WitText {
                             .append(" }\n");
                 }
             }
-            for (String crossing : Component.namesIn(
-                    module.getKey(), module.getValue(), ends).values()) {
-                out.append("    ").append(named(crossing)).append(": func(").append(takes)
+            for (String behavior : module.getValue().keySet()) {
+                out.append("    ").append(named(Component.interfaceName(behavior))).append(": func(").append(takes)
                         .append(": string) -> ").append(answers).append(";\n");
             }
             out.append("  }\n");

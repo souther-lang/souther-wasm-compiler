@@ -1,10 +1,10 @@
 package souther.wasm.link;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import souther.wasm.abi.RuntimeAbi;
 import souther.wasm.emit.ComponentWriter;
@@ -192,9 +192,8 @@ public final class Component {
         for (Map.Entry<String, Map<String, String>> module : offering.behaviors().entrySet()) {
             Ending ending = Ending.declared(types, TAKES);
             List<Map.Entry<String, Integer>> inside = new ArrayList<>();
-            Map<String, String> named = namesIn(module.getKey(), module.getValue(), true);
             for (Map.Entry<String, String> behavior : module.getValue().entrySet()) {
-                String crossing = named.get(behavior.getKey());
+                String crossing = interfaceName(behavior.getKey());
                 int core32 = aliases.coreFunc(Lifted.wrapping(behavior.getValue()));
                 lifts.add(ComponentWriter.canonLiftMemoryReallocUtf8PostReturn(
                         core32, ending.function(), memory, realloc, afterwards));
@@ -207,12 +206,11 @@ public final class Component {
         for (Map.Entry<String, Map<String, String>> module : offering.readable().entrySet()) {
             Ending ending = Ending.declared(types, GIVEN);
             List<Map.Entry<String, Integer>> inside = new ArrayList<>();
-            Map<String, String> named = namesIn(module.getKey(), module.getValue(), true);
             for (Map.Entry<String, String> type : module.getValue().entrySet()) {
                 int core32 = aliases.coreFunc(Lifted.reading(type.getValue()));
                 lifts.add(ComponentWriter.canonLiftMemoryReallocUtf8PostReturn(
                         core32, ending.function(), memory, realloc, afterwards));
-                inside.add(Map.entry(named.get(type.getKey()), lifted++));
+                inside.add(Map.entry(interfaceName(type.getKey()), lifted++));
             }
             instances.add(ComponentWriter.componentInstanceFromTypesAndFuncs(
                     ending.named(), inside));
@@ -315,18 +313,18 @@ public final class Component {
         List<byte[]> decls = new ArrayList<>();
         decls.add(ComponentWriter.instanceDeclType(ComponentWriter.funcTypeScalars(List.of(TAKES),
                 List.of(ComponentWriter.VT_STRING), ComponentWriter.VT_STRING)));
-        for (String named : namesIn(module, reachedIn(reaches, module), false).values()) {
-            decls.add(ComponentWriter.instanceDeclExportFunc(named, 0));
+        for (String behavior : reachedIn(reaches, module)) {
+            decls.add(ComponentWriter.instanceDeclExportFunc(interfaceName(behavior), 0));
         }
         return ComponentWriter.instanceTypeOf(decls);
     }
 
     /** The behaviors of one module that are reached out for, in the order they are numbered. */
-    private static Map<String, String> reachedIn(List<Reach> reaches, String module) {
-        Map<String, String> held = new LinkedHashMap<>();
+    static List<String> reachedIn(List<Reach> reaches, String module) {
+        List<String> held = new ArrayList<>();
         for (Reach reach : reaches) {
             if (reach.module().equals(module)) {
-                held.put(reach.behavior(), reach.behavior());
+                held.add(reach.behavior());
             }
         }
         return held;
@@ -508,22 +506,28 @@ public final class Component {
         return READ_UNDER + writable(module);
     }
 
+    /**
+     * What an interface calls a module, or why it can call it nothing.
+     *
+     * <p>Asked of every module of an offering when the offering is made ({@link Offering},
+     * {@link TypedOffering}), so what writes one out later is answered and not refused.
+     *
+     * @throws ProgramRefused where the module's name comes to none an interface writes
+     */
     static String writable(String module) {
-        String held = interfaceName(module.replace('.', '-'));
-        if (!WRITABLE.matcher(held).matches()) {
-            throw new IllegalArgumentException(module + " comes to " + held
-                    + ", which is not a name an interface writes");
-        }
-        return held;
+        return InterfaceNames.refusedUnlessWritable(interfaceName(module.replace('.', '-')),
+                "the module " + module);
     }
 
     /**
-     * What an interface calls each behavior of a module, or each type of it a caller may read, or
-     * why it can call none of them that.
+     * Refuses what an interface could not call each behavior of a module, or each type of it a
+     * caller may read: a name that comes to none an interface writes, or to one another of them
+     * comes to too ({@link #interfaceName}).
      *
-     * <p>Asked here rather than where a component is built, because what a program offers is the
-     * same whether it is written as a component or only written down — and a name an interface
-     * cannot carry is not something to find out at the second of those.
+     * <p>Asked where an {@link Offering} is made rather than where a component is built, because
+     * what a program offers is the same whether it is written as a component or only written down
+     * — and a name an interface cannot carry is not something to find out at the second of those.
+     * What writes either names each one by {@link #interfaceName} and has nothing left to refuse.
      *
      * <p>An interface whose functions can end names {@link #ENDED} too, and a type and a function
      * of one interface do not share a name, so none of its functions may come to that one.
@@ -532,31 +536,21 @@ public final class Component {
      * @param behaviors the behaviors or the types of it, by the name Souther wrote
      * @param ends whether the interface's functions answer a call that ended as {@link #ENDED},
      *     which the component's own do and what it asks for does not
-     * @return each one's name, by the name Souther wrote
+     * @throws ProgramRefused where one of them cannot be named in the interface
+     * @throws IllegalArgumentException where one of them is handed twice
      */
-    public static Map<String, String> namesIn(String module, Map<String, String> behaviors,
-            boolean ends) {
-        Map<String, String> named = new LinkedHashMap<>();
-        Map<String, String> already = new LinkedHashMap<>();
-        for (String behavior : behaviors.keySet()) {
-            String crossing = interfaceName(behavior);
-            if (!WRITABLE.matcher(crossing).matches()) {
-                throw new IllegalArgumentException(behavior + " comes to " + crossing
-                        + ", which is not a name an interface writes");
+    static void namesIn(String module, Collection<String> behaviors, boolean ends) {
+        InterfaceNames names = new InterfaceNames("the interface of " + module);
+        if (ends) {
+            for (Declared record : RECORDS) {
+                names.give(record.name(), record, "the record of what a call that ended answers");
             }
-            if (ends && RECORDS.stream().anyMatch(record -> record.name().equals(crossing))) {
-                throw new IllegalArgumentException(module + " declares " + behavior
-                        + ", which an interface would name " + crossing + ", the name it gives"
-                        + " a record of what a call that ended answers");
-            }
-            String taken = already.put(crossing, behavior);
-            if (taken != null) {
-                throw new IllegalArgumentException(module + " declares " + taken + " and "
-                        + behavior + ", which an interface would name " + crossing + " both times");
-            }
-            named.put(behavior, crossing);
         }
-        return named;
+        for (String behavior : behaviors) {
+            String written = module + "." + behavior;
+            names.give(InterfaceNames.refusedUnlessWritable(interfaceName(behavior), written),
+                    behavior, written);
+        }
     }
 
     /**
@@ -589,7 +583,6 @@ public final class Component {
     }
 
     /** The shape a name has to have for an interface to be able to write it down. */
-    private static final Pattern WRITABLE = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
 
     /** The names the generated core functions a component lifts are exported under. */
     public static final class Lifted {

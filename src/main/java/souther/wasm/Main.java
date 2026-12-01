@@ -23,7 +23,8 @@ import souther.compiler.io.Place;
 import souther.compiler.io.WholeFile;
 import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
-import souther.wasm.link.TypedComponent;
+import souther.wasm.link.Offering;
+import souther.wasm.link.ProgramRefused;
 import souther.wasm.link.TypedOffering;
 import souther.wasm.link.TypedWitText;
 import souther.wasm.link.WitText;
@@ -198,32 +199,41 @@ public final class Main implements TargetCommand {
         try {
             CheckedProgram program = CheckedProgram.of(read, ModulePath.EMPTY,
                     environment.compileTerms());
-            // A typed component and the interfaces written of it come of one compile, so that
-            // what the file says the component offers is what the component was built to.
-            TypedOffering typedOffering = null;
+            // What the program offers is settled before anything is lowered, where an interface
+            // is written at all, so a program it refuses is refused before the work of writing a
+            // module it will not be given. A component comes with the offering it was built from
+            // (JsonCompiled, TypedCompiled), and the interfaces written beside it are written from
+            // that one, so what the file says the component offers is what the component was
+            // built to. Written beside a core module, they are made from the program first.
             if (!component) {
+                Offering jsonOffering = !typed && offering != null
+                        ? WasmCompiler.offering(program) : null;
+                TypedOffering typedOffering = typed && offering != null
+                        ? WasmCompiler.typedOffering(program) : null;
                 written = WasmCompiler.compile(program);
+                if (offering != null) {
+                    offers = typed ? TypedWitText.written(typedOffering)
+                            : WitText.written(jsonOffering);
+                }
             } else if (typed) {
                 WasmCompiler.TypedCompiled compiled = WasmCompiler.compiledTyped(program);
-                written = TypedComponent.around(compiled.core(), compiled.build());
-                typedOffering = compiled.build().offering();
+                written = compiled.component();
+                if (offering != null) {
+                    offers = TypedWitText.written(compiled.build().offering());
+                }
             } else {
-                written = WasmCompiler.compileAsComponent(program);
-            }
-            if (offering != null) {
-                if (typed) {
-                    offers = TypedWitText.written(typedOffering != null
-                            ? typedOffering : WasmCompiler.typedOffering(program));
-                } else {
-                    offers = WitText.written(WasmCompiler.offering(program));
+                WasmCompiler.JsonCompiled compiled = WasmCompiler.compiledJson(program);
+                written = compiled.component();
+                if (offering != null) {
+                    offers = WitText.written(compiled.offering());
                 }
             }
         } catch (CompileException e) {
             Refusal.lines(e, read).forEach(problems::println);
             return REFUSED;
-        } catch (IllegalArgumentException e) {
-            // A program that compiles but offers two behaviors one name, which is a refusal of
-            // the program rather than something this backend has not got round to.
+        } catch (ProgramRefused e) {
+            // A program the language takes and the interface it is asked to cross cannot write:
+            // two behaviors one name, a type that holds itself.
             problems.println(Why.of(e));
             return REFUSED;
         } catch (NotLowered e) {
@@ -232,6 +242,11 @@ public final class Main implements TargetCommand {
             problems.println("this backend does not write that yet: " + Why.of(e));
             return REFUSED;
         }
+        // Nothing else thrown on the way is the program's. A link that finds the runtime of
+        // another ABI, a module read back wrong, a runtime this build does not carry: each is
+        // this backend's own failure, and goes on to the command line, which says it as one with
+        // everything that caused it (TargetCommand). Said here as a program refused, it would send
+        // the program's author to look for what is wrong with their program.
 
         // Each written whole beside the place it goes, in the directory that place is in, and only
         // then moved there, the module last (WholeFile): written straight onto its path, a write

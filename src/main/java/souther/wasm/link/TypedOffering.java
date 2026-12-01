@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
-import java.util.regex.Pattern;
 
 /**
  * What a program offers and has to be given, with the type of everything that crosses: what the
@@ -120,6 +119,19 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
 
     /**
      * Copies what it is given in the order it was given, and refuses what WIT could not write.
+     *
+     * <p>What is refused as the program's is what a program written otherwise would not have
+     * asked for: a module whose name WIT does not write, two different things one interface would
+     * give one name, a type that holds itself. Everything else wrong with what was handed here is
+     * what made it: a name that names nothing declared, a record of nothing, one thing handed
+     * twice, a name WIT does not write that was made before it got here. The names inside one
+     * declaration or one function's parameters come here as WIT writes them and as nothing else,
+     * so two of them alike are one thing handed twice: they are the program's to keep apart where
+     * they are made from what Souther wrote ({@code WitTypes}), and that is where two Souther told
+     * apart and WIT would not are refused ({@link InterfaceNames}).
+     *
+     * @throws ProgramRefused where the program offers what WIT could not write
+     * @throws IllegalArgumentException where what was handed here is wrong otherwise
      */
     public TypedOffering {
         types = inOrder(types, List::copyOf);
@@ -134,10 +146,13 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
 
         Map<String, Map<String, WitType.Declaration>> declared = new LinkedHashMap<>();
         for (Map.Entry<String, List<WitType.Declaration>> module : types.entrySet()) {
-            Names names = new Names(TYPES + "/" + Component.writable(module.getKey()));
+            InterfaceNames names = new InterfaceNames(
+                    TYPES + "/" + Component.writable(module.getKey()));
             Map<String, WitType.Declaration> byName = new LinkedHashMap<>();
             for (WitType.Declaration declaration : module.getValue()) {
-                names.add(declaration.name(), "a type");
+                handed(names, declaration.name(),
+                        new WitType.Named(module.getKey(), declaration.name()),
+                        "the type " + declaration.name());
                 byName.put(declaration.name(), declaration);
                 inner(names.where(), declaration);
             }
@@ -146,7 +161,12 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
             namesUsed(names, module.getKey(), naming, true);
             declared.put(module.getKey(), byName);
         }
+        // What the boundary declares is this backend's, and so is anything wrong with it: each of
+        // its names is one thing, and given twice is that thing handed twice.
+        InterfaceNames protocol = new InterfaceNames(PROGRAM);
         for (WitType.Declaration declaration : PROTOCOL) {
+            handed(protocol, declaration.name(), declaration.name(),
+                    "the boundary's " + declaration.name());
             inner(PROGRAM, declaration);
         }
         everyNamed(declared, types, behaviors, readable, reached);
@@ -226,7 +246,7 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
                 round.add(each.module() + "." + each.name());
             }
             round.add(at.module() + "." + at.name());
-            throw new IllegalArgumentException("a typed interface cannot hold "
+            throw new ProgramRefused("a typed interface cannot hold "
                     + at.module() + "." + at.name() + ", which holds itself ("
                     + String.join(" -> ", round) + "), and WIT declares no recursive type");
         }
@@ -316,18 +336,22 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
     private static void interfaces(String held, Map<String, Map<String, Function>> modules,
             boolean refuses) {
         for (Map.Entry<String, Map<String, Function>> module : modules.entrySet()) {
-            Names names = new Names(held + "/" + Component.writable(module.getKey()));
+            InterfaceNames names = new InterfaceNames(
+                    held + "/" + Component.writable(module.getKey()));
             if (refuses) {
-                PROTOCOL.forEach(declaration ->
-                        names.add(declaration.name(), "what a call that was refused answers"));
+                PROTOCOL.forEach(declaration -> handed(names, declaration.name(),
+                        new WitType.Named(null, declaration.name()),
+                        "what a call that was refused answers"));
             }
             List<WitType> naming = new ArrayList<>();
             for (Map.Entry<String, Function> function : module.getValue().entrySet()) {
                 Function crossing = function.getValue();
-                names.add(crossing.name(), "the function for " + function.getKey());
-                Names parameters = new Names(names.where() + " " + crossing.name());
-                crossing.parameters().forEach(parameter ->
-                        parameters.add(parameter.name(), "a parameter"));
+                handed(names, crossing.name(), new FunctionFor(module.getKey(), function.getKey()),
+                        "the function for " + module.getKey() + "." + function.getKey());
+                InterfaceNames parameters = new InterfaceNames(
+                        names.where() + " " + crossing.name());
+                crossing.parameters().forEach(parameter -> handed(parameters, parameter.name(),
+                        parameter.name(), "the parameter " + parameter.name()));
                 naming.addAll(holds(crossing));
             }
             namesUsed(names, module.getKey(), naming, false);
@@ -335,13 +359,31 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
     }
 
     /** Adds the names an interface uses, each a name of the interface as its own are. */
-    private static void namesUsed(Names names, String module, List<WitType> naming,
+    private static void namesUsed(InterfaceNames names, String module, List<WitType> naming,
             boolean typesInterface) {
         for (Map.Entry<String, Set<String>> from : used(module, typesInterface, naming).entrySet()) {
             for (String name : from.getValue()) {
-                names.add(name, "a type of " + from.getKey());
+                handed(names, name, new WitType.Named(from.getKey(), name),
+                        "the type " + name + " of " + from.getKey());
             }
         }
+    }
+
+    /** A function of an interface, as what it is for: one of a module's, by the name Souther
+     *  wrote. */
+    private record FunctionFor(String module, String declared) {
+    }
+
+    /**
+     * Gives {@code name} to {@code thing} in {@code names}. A name handed here is made already, by
+     * what made the offering, so one WIT does not write is what made it and not the program.
+     */
+    private static void handed(InterfaceNames names, String name, Object thing, String what) {
+        if (!InterfaceNames.writable(name)) {
+            throw new IllegalArgumentException(names.where() + " is handed " + what + " as "
+                    + name + ", which is not a name WIT writes");
+        }
+        names.give(name, thing, what);
     }
 
     /**
@@ -349,19 +391,22 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
      * WIT gives each one thing within it.
      */
     private static void inner(String where, WitType.Declaration declaration) {
-        Names names = new Names(where + " " + declaration.name());
+        InterfaceNames names = new InterfaceNames(where + " " + declaration.name());
         switch (declaration) {
             case WitType.Record record -> {
+                // The language refuses a product with no fields (one with one value is a unit,
+                // declared as an enum), so a record of nothing is one this backend made.
                 if (record.fields().isEmpty()) {
                     throw new IllegalArgumentException(names.where()
                             + " would be a record of nothing, which WIT does not write");
                 }
-                record.fields().forEach(field -> names.add(field.name(), "a field"));
+                record.fields().forEach(field -> handed(names, field.name(), field.name(),
+                        "the field " + field.name()));
             }
-            case WitType.Variant variant ->
-                    variant.cases().forEach(each -> names.add(each.name(), "a case"));
-            case WitType.Enumeration enumeration ->
-                    enumeration.cases().forEach(each -> names.add(each, "a case"));
+            case WitType.Variant variant -> variant.cases().forEach(each ->
+                    handed(names, each.name(), each.name(), "the case " + each.name()));
+            case WitType.Enumeration enumeration -> enumeration.cases().forEach(each ->
+                    handed(names, each, each, "the case " + each));
             case WitType.Alias alias -> {
             }
         }
@@ -394,36 +439,6 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
             });
         }
     }
-
-    /** The names given within one scope, refusing one given twice and one WIT does not write. */
-    private static final class Names {
-
-        private final String where;
-        private final Map<String, String> given = new LinkedHashMap<>();
-
-        Names(String where) {
-            this.where = where;
-        }
-
-        String where() {
-            return where;
-        }
-
-        void add(String name, String what) {
-            if (!WRITABLE.matcher(name).matches()) {
-                throw new IllegalArgumentException(where + " would give " + what + " the name "
-                        + name + ", which is not a name WIT writes");
-            }
-            String taken = given.putIfAbsent(name, what);
-            if (taken != null) {
-                throw new IllegalArgumentException(where + " would give the name " + name
-                        + " to both " + taken + " and " + what
-                        + ", and WIT gives a name one thing");
-            }
-        }
-    }
-
-    private static final Pattern WRITABLE = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
 
     private static Map<String, Function> functionsInOrder(Map<String, Function> functions) {
         return Collections.unmodifiableMap(new LinkedHashMap<>(functions));

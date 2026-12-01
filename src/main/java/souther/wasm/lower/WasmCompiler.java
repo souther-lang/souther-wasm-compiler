@@ -149,9 +149,41 @@ public final class WasmCompiler {
      * @return the component
      */
     public static byte[] compileAsComponent(CheckedProgram program, byte[] runtime) {
+        return compileAsComponent(program, offering(program), runtime);
+    }
+
+    /**
+     * A JSON compile: the component, and the offering it was built from, for what writes the
+     * interfaces of the same component.
+     *
+     * @param component the component
+     * @param offering what the program offers and has to be given, which the component offers
+     */
+    public record JsonCompiled(byte[] component, Offering offering) {
+    }
+
+    /**
+     * Compiles a checked program as a component, once, for the component and for the interfaces
+     * written of it.
+     *
+     * <p>The offering is made first, so a program it refuses is refused before anything is
+     * lowered; and the component and the offering are answered together, so a caller writing the
+     * interfaces too has the ones the component was built to and no way of pairing it with
+     * another program's.
+     *
+     * @param program what a Souther compile checked
+     * @return the component and its offering
+     */
+    public static JsonCompiled compiledJson(CheckedProgram program) {
+        Offering offering = offering(program);
+        return new JsonCompiled(compileAsComponent(program, offering, runtimeModule()), offering);
+    }
+
+    /** {@code offering} is what {@link #offering} answered for {@code program}. */
+    private static byte[] compileAsComponent(CheckedProgram program, Offering offering,
+            byte[] runtime) {
         return Component.around(Linker.link(written(program, runtime, Lifting.JSON, null, null,
-                LeafTelling.BY_COST)),
-                offering(program));
+                LeafTelling.BY_COST)), offering);
     }
 
     /**
@@ -174,6 +206,11 @@ public final class WasmCompiler {
      *     module was written with
      */
     public record TypedCompiled(byte[] core, TypedBuild build) {
+
+        /** The component written around the core module, as {@link TypedComponent} writes it. */
+        public byte[] component() {
+            return TypedComponent.around(core, build);
+        }
     }
 
     /**
@@ -199,8 +236,7 @@ public final class WasmCompiler {
      * @return the component
      */
     public static byte[] compileAsTypedComponent(CheckedProgram program) {
-        TypedCompiled compiled = compiledTyped(program);
-        return TypedComponent.around(compiled.core(), compiled.build());
+        return compiledTyped(program).component();
     }
 
     /**

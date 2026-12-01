@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -528,6 +529,68 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(ran.status()).isEqualTo(1);
         assertThat(ran.complained()).contains("this backend does not write that yet")
                 .contains("quote is not written");
+        assertThat(into).doesNotExist();
+    }
+
+    /**
+     * A program Souther takes and an interface cannot name — two modules one package would call
+     * by one interface — is refused by every way of writing it that writes an interface, and by
+     * none that does not: a core module names no interface.
+     *
+     * <p>Where it is refused is before anything is lowered: the program also holds a behavior this
+     * backend does not write yet, which is found only by lowering it. Every way that writes an
+     * interface says the program is refused for its names, and so never got to lowering; the core
+     * module, held to no interface, gets there and says it is not written yet.
+     */
+    @Test
+    void refusesWhatAnInterfaceCannotNameBeforeLoweringAndOnlyWhereOneIsWritten(@TempDir Path room)
+            throws IOException {
+        Path first = Files.writeString(room.resolve("dotted.sou"), """
+                module shared.money
+
+                behavior one : (n: Int) -> Int
+
+                behavior price : (n: Int) -> Int
+
+                behavior quote : (n: Int) -> Int
+                    depends on price
+
+                let one (n) = n
+                """);
+        Path second = Files.writeString(room.resolve("underscored.sou"), """
+                module shared_money
+
+                behavior two : (n: Int) -> Int
+
+                let two (n) = n
+                """);
+        Path into = room.resolve("out.wasm");
+        Path offers = room.resolve("out.wit");
+        List<String> sources = List.of(first.toString(), second.toString(), "-o", into.toString());
+
+        for (List<String> writing : List.of(
+                List.of("--wit", offers.toString()),
+                List.of("--component"),
+                List.of("--component", "--component-abi", "typed"),
+                List.of("--wit", offers.toString(), "--component-abi", "typed"))) {
+            List<String> line = new ArrayList<>(sources);
+            line.addAll(writing);
+
+            Ran ran = run(line.toArray(String[]::new));
+
+            assertThat(ran.status()).describedAs(String.join(" ", writing)).isEqualTo(1);
+            assertThat(ran.complained()).describedAs(String.join(" ", writing))
+                    .contains("to both the module shared.money and the module shared_money")
+                    .doesNotContain("does not write that yet");
+            assertThat(into).describedAs(String.join(" ", writing)).doesNotExist();
+            assertThat(offers).describedAs(String.join(" ", writing)).doesNotExist();
+        }
+
+        Ran core = run(sources.toArray(String[]::new));
+
+        assertThat(core.status()).isEqualTo(1);
+        assertThat(core.complained()).contains("this backend does not write that yet")
+                .doesNotContain("to both the module");
         assertThat(into).doesNotExist();
     }
 
