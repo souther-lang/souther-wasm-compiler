@@ -162,6 +162,31 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 let bar (given) = given.n
                 """);
 
+        // Two behaviors whose answers come to one name, one offered and one only asked for: their
+        // functions are in two interfaces and never meet, and their answers are in one.
+        programs.put("the answer of demo.withVat and the answer of demo.with_vat", """
+                module demo exposing ( withVat, priced )
+
+                data Red
+
+                data Green
+
+                data Blue
+
+                behavior withVat : (n: Int) -> Red | Green
+
+                behavior with_vat : (n: Int) -> Green | Blue
+
+                behavior priced : (n: Int) -> Int
+                    depends on with_vat
+
+                let withVat (n) = if n > 0 then Red else Green
+
+                let priced (n, with_vat) = match with_vat(n) with
+                    | Green -> 1
+                    | Blue -> 2
+                """);
+
         programs.forEach((said, source) ->
                 assertThatThrownBy(() -> WasmCompiler.typedOffering(Compiled.program(List.of(source))))
                         .describedAs(said)

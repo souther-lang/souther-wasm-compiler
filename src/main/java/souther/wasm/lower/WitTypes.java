@@ -21,6 +21,7 @@ import souther.compiler.program.CheckedSignature;
 import souther.compiler.types.LeafScalar;
 import souther.compiler.types.Type;
 import souther.compiler.types.TypeSymbol;
+import souther.compiler.types.ValueName;
 import souther.wasm.link.Component;
 import souther.wasm.link.InterfaceNames;
 import souther.wasm.link.TypedOffering;
@@ -66,8 +67,12 @@ final class WitTypes {
      * that comes to it ({@link InterfaceNames}): a type, or the answer of a behavior nobody named.
      */
     private final Map<String, InterfaceNames> typeNames = new LinkedHashMap<>();
-    /** The behaviors whose answer nobody named is declared, by the module and the behavior. */
-    private final Set<String> answersDeclared = new HashSet<>();
+    /**
+     * The behaviors whose answer nobody named is declared, by the behavior Souther declared: what
+     * an interface calls it is not which behavior it is, and two Souther tells apart may come to
+     * one name.
+     */
+    private final Set<ValueName.Behavior> answersDeclared = new HashSet<>();
     /** Each union a behavior answers that nobody named, by the name it is declared under. */
     private final Map<Type.Union, WitType.Named> unions = new LinkedHashMap<>();
     private @Nullable TypedOffering offering;
@@ -202,7 +207,7 @@ final class WitTypes {
         String crossing = InterfaceNames.refusedUnlessWritable(
                 Component.interfaceName(behavior.name().name()), written);
         return new TypedOffering.Function(crossing, taken,
-                output(signature.output(), behavior.name().module(), crossing));
+                output(signature.output(), behavior.name(), crossing));
     }
 
     /**
@@ -210,9 +215,10 @@ final class WitTypes {
      * module's types interface, as its cases cross: the leaves its members descend to. Then it is
      * what any type is, which {@link #typeOf} says.
      */
-    private WitType output(CheckedBoundaryOutput output, String module, String behavior) {
-        unionsIn(output, module, behavior);
-        WitType.Named own = new WitType.Named(module, behavior + "-result");
+    private WitType output(CheckedBoundaryOutput output, ValueName.Behavior behavior,
+            String crossing) {
+        unionsIn(output, behavior, crossing);
+        WitType.Named own = new WitType.Named(behavior.module(), crossing + "-result");
         return typeOf(output.type(), union -> own);
     }
 
@@ -229,26 +235,32 @@ final class WitTypes {
         return name;
     }
 
-    /** Declares each union an answer holds that nobody named, wherever in it it stands. */
-    private void unionsIn(CheckedBoundaryOutput output, String module, String behavior) {
+    /**
+     * Declares each union an answer holds that nobody named, wherever in it it stands.
+     *
+     * @param behavior the behavior answering it, which Souther declared
+     * @param crossing what an interface calls the behavior
+     */
+    private void unionsIn(CheckedBoundaryOutput output, ValueName.Behavior behavior,
+            String crossing) {
         switch (output) {
             case CheckedBoundaryOutput.Scalar ignored -> {
             }
             case CheckedBoundaryOutput.Nominal ignored -> {
             }
-            case CheckedBoundaryOutput.ListOf list -> unionsIn(list.element(), module, behavior);
-            case CheckedBoundaryOutput.SetOf set -> unionsIn(set.element(), module, behavior);
-            case CheckedBoundaryOutput.MapOf map -> unionsIn(map.value(), module, behavior);
+            case CheckedBoundaryOutput.ListOf list -> unionsIn(list.element(), behavior, crossing);
+            case CheckedBoundaryOutput.SetOf set -> unionsIn(set.element(), behavior, crossing);
+            case CheckedBoundaryOutput.MapOf map -> unionsIn(map.value(), behavior, crossing);
             case CheckedBoundaryOutput.Cases cases -> {
-                WitType.Named name = new WitType.Named(module, behavior + "-result");
+                String module = behavior.module();
+                WitType.Named name = new WitType.Named(module, crossing + "-result");
                 unions.putIfAbsent(cases.type(), name);
                 // A behavior offered and reached out for is one behavior, and declares its answer
-                // once. Once is told by the behavior and not by the name: a type of the module
-                // that came to the same name is another thing, and is refused rather than read as
-                // this answer declared already.
-                String answer = "the answer of " + module + "." + behavior;
-                if (answersDeclared.add(answer)) {
-                    claim(name, answer);
+                // once. Once is told by the behavior Souther declared and not by a name: a type
+                // of the module, or another behavior, that came to the same name is another
+                // thing, and is refused rather than read as this answer declared already.
+                if (answersDeclared.add(behavior)) {
+                    claim(name, behavior, "the answer of " + module + "." + behavior.name());
                     declare(module, alternatives(module + "." + name.name(),
                             name.name(), cases.cases(), cases.representation()));
                 }
@@ -344,7 +356,7 @@ final class WitTypes {
                     }
                     name = new WitType.Named(declared.module(),
                             Component.interfaceName(declared.name()));
-                    claim(name, declared.module() + "." + declared.name());
+                    claim(name, declared, declared.module() + "." + declared.name());
                     named.put(declared, name);
                     pending.add(declared);
                 }
@@ -367,11 +379,16 @@ final class WitTypes {
      * Takes a name of a module's types interface for one thing, refusing one WIT does not write
      * and a second thing: two Souther names that come to one WIT name, or a behavior's answer
      * named as a type of its module is.
+     *
+     * @param thing what Souther declared that takes it — a type, or the behavior whose answer it
+     *     is — which tells it from every other thing; never a name, which is what two things may
+     *     share
+     * @param what the same, as a refusal says it
      */
-    private void claim(WitType.Named name, String owner) {
+    private void claim(WitType.Named name, Object thing, String what) {
         typeNames.computeIfAbsent(name.module(),
                         module -> new InterfaceNames("the typed interface of " + module))
-                .give(InterfaceNames.refusedUnlessWritable(name.name(), owner), owner, owner);
+                .give(InterfaceNames.refusedUnlessWritable(name.name(), what), thing, what);
     }
 
     private void declare(String module, WitType.Declaration declaration) {

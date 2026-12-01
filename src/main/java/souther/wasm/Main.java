@@ -25,7 +25,6 @@ import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
 import souther.wasm.link.Offering;
 import souther.wasm.link.ProgramRefused;
-import souther.wasm.link.TypedComponent;
 import souther.wasm.link.TypedOffering;
 import souther.wasm.link.TypedWitText;
 import souther.wasm.link.WitText;
@@ -201,26 +200,33 @@ public final class Main implements TargetCommand {
             CheckedProgram program = CheckedProgram.of(read, ModulePath.EMPTY,
                     environment.compileTerms());
             // What the program offers is settled before anything is lowered, where an interface
-            // is written at all: a program it refuses is refused before the work of writing a
-            // module it will not be given, and the component and the text are written from the
-            // one offering. A typed compile settles its own first (WitTypes), and a typed
-            // component and the interfaces written of it come of that one compile, so that what
-            // the file says the component offers is what the component was built to.
-            Offering jsonOffering = !typed && (component || offering != null)
-                    ? WasmCompiler.offering(program) : null;
-            TypedOffering typedOffering = typed && !component && offering != null
-                    ? WasmCompiler.typedOffering(program) : null;
+            // is written at all, so a program it refuses is refused before the work of writing a
+            // module it will not be given. A component comes with the offering it was built from
+            // (JsonCompiled, TypedCompiled), and the interfaces written beside it are written from
+            // that one, so what the file says the component offers is what the component was
+            // built to. Written beside a core module, they are made from the program first.
             if (!component) {
+                Offering jsonOffering = !typed && offering != null
+                        ? WasmCompiler.offering(program) : null;
+                TypedOffering typedOffering = typed && offering != null
+                        ? WasmCompiler.typedOffering(program) : null;
                 written = WasmCompiler.compile(program);
+                if (offering != null) {
+                    offers = typed ? TypedWitText.written(typedOffering)
+                            : WitText.written(jsonOffering);
+                }
             } else if (typed) {
                 WasmCompiler.TypedCompiled compiled = WasmCompiler.compiledTyped(program);
-                written = TypedComponent.around(compiled.core(), compiled.build());
-                typedOffering = compiled.build().offering();
+                written = compiled.component();
+                if (offering != null) {
+                    offers = TypedWitText.written(compiled.build().offering());
+                }
             } else {
-                written = WasmCompiler.compileAsComponent(program, jsonOffering);
-            }
-            if (offering != null) {
-                offers = typed ? TypedWitText.written(typedOffering) : WitText.written(jsonOffering);
+                WasmCompiler.JsonCompiled compiled = WasmCompiler.compiledJson(program);
+                written = compiled.component();
+                if (offering != null) {
+                    offers = WitText.written(compiled.offering());
+                }
             }
         } catch (CompileException e) {
             Refusal.lines(e, read).forEach(problems::println);
