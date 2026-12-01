@@ -202,6 +202,15 @@ pub(crate) unsafe fn next_free() -> u32 {
     ARENA_TOP as u32
 }
 
+/// Gives back what the arena handed out past `top`, where the last allocation ended past it and
+/// nothing after it is still wanted: text grown in place by doubling ends with room it never wrote.
+pub(crate) unsafe fn give_back_past(top: u32) {
+    let top = top as usize;
+    if top >= ARENA_BASE && top <= ARENA_TOP {
+        ARENA_TOP = top;
+    }
+}
+
 /// The arena's current top, for a caller that means to pop back to it.
 #[no_mangle]
 pub unsafe extern "C" fn __ronto_alloc_mark() -> u32 {

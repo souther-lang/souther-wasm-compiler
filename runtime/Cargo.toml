@@ -17,7 +17,16 @@ notation199x = "=0.2.0"
 # Where one is kept and what a failure ends the call as are this runtime's (`decimal`,
 # `rational`). A commit, so that what the runtime builds is the same everywhere and the carried
 # copy can be compared with it.
-souther-exact = { git = "https://github.com/souther-lang/souther-runtime-rs", rev = "2d779816a0bb7d7d6bb7b40de09f275a40113d16" }
+souther-exact = { git = "https://github.com/souther-lang/souther-runtime-rs", rev = "b23aa0535087adae7bcd51f24fdcd569361647ed" }
+# What a `String` is and what the language says of text: the one way text from outside becomes a
+# string, its order and length, and what each of the `String` module's operations answers, the
+# native runtime's answers from the same source. Where a string is kept and what a refusal ends the
+# call as are this runtime's (`notation`, `kernel`). The commit souther-exact is pinned to.
+souther-text = { git = "https://github.com/souther-lang/souther-runtime-rs", rev = "b23aa0535087adae7bcd51f24fdcd569361647ed" }
+# Which bytes are one JSON document and the events it is written as, how a number reads as an
+# `Int`, and how a step of a JSON Pointer is written, as the native runtime reads them. The cells a
+# document is kept as are this runtime's (`json`). The same commit.
+souther-json-syntax = { git = "https://github.com/souther-lang/souther-runtime-rs", rev = "b23aa0535087adae7bcd51f24fdcd569361647ed" }
 
 [lib]
 crate-type = ["cdylib"]

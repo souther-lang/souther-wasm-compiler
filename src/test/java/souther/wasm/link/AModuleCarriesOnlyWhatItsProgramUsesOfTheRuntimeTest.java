@@ -32,6 +32,11 @@ import souther.wasm.emit.WasmTreeShaker;
  * every such module about 220 KB larger, all of it data normalization reads; making those tables
  * smaller is notation-199x's, raoh-project/notation-199x#68. Until then a bound of half again would
  * let as much again through unseen, so these are held to what they are now.
+ *
+ * <p>Every module reads its arguments as a document, with the reader both runtimes read documents
+ * with (souther-json-syntax), which is about 3.5 KB more than the reader written here was: the
+ * events a reader is handed, and an object refused for naming a member twice. Each bound moved
+ * with it, by the margin it had.
  */
 class AModuleCarriesOnlyWhatItsProgramUsesOfTheRuntimeTest {
 
@@ -61,19 +66,19 @@ class AModuleCarriesOnlyWhatItsProgramUsesOfTheRuntimeTest {
             new Row("""
                     behavior fee : (total: Int) -> Int
                     let fee (total) = if total >= 5000 then 0 else 500
-                    """, Set.of(), Set.of(), 16_000),
+                    """, Set.of(), Set.of(), 20_000),
             new Row("""
                     behavior same : (s: String) -> String
                     let same (s) = s
-                    """, Set.of(Part.NORMALIZATION), Set.of(), 300_000),
+                    """, Set.of(Part.NORMALIZATION), Set.of(), 305_000),
             new Row("""
                     behavior quiet : (s: String) -> String
                     let quiet (s) = String.lowercase(s)
-                    """, Set.of(Part.NORMALIZATION, Part.CASE), Set.of(), 420_000),
+                    """, Set.of(Part.NORMALIZATION, Part.CASE), Set.of(), 425_000),
             new Row("""
                     behavior digits : (s: String) -> Bool
                     let digits (s) = String.matches("[0-9]+", s)
-                    """, Set.of(Part.NORMALIZATION, Part.PATTERN), Set.of(), 340_000),
+                    """, Set.of(Part.NORMALIZATION, Part.PATTERN), Set.of(), 345_000),
             new Row("""
                     behavior same : (d: Decimal) -> Decimal
                     let same (d) = d
@@ -85,19 +90,19 @@ class AModuleCarriesOnlyWhatItsProgramUsesOfTheRuntimeTest {
             new Row("""
                     behavior same : (xs: List<Int>) -> List<Int>
                     let same (xs) = xs
-                    """, Set.of(), Set.of(), 18_000),
+                    """, Set.of(), Set.of(), 23_000),
             // A map's keys are written and ordered by what the key's kind is written as, chosen by
             // the runtime from the kind, so a map carries the calendar's writers whatever its keys
             // are. Not this test's to settle, and left out of what it asks.
             new Row("""
                     behavior same : (m: Map<String, Int>) -> Map<String, Int>
                     let same (m) = m
-                    """, Set.of(Part.NORMALIZATION), Set.of(Part.CALENDAR), 305_000),
+                    """, Set.of(Part.NORMALIZATION), Set.of(Part.CALENDAR), 310_000),
             new Row("""
                     data P = { x: Int, y: Int }
                     behavior eq : (a: P, b: P) -> Bool
                     let eq (a, b) = a == b
-                    """, Set.of(), Set.of(), 22_000));
+                    """, Set.of(), Set.of(), 27_000));
 
     private static final Map<Integer, String> NAMES = RuntimeData.functionNames(Running.runtimeModule());
 

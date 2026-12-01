@@ -78,6 +78,14 @@ of ten a `Decimal`'s scale names — are `souther-exact` in
 runtime reads too. The runtime takes it pinned to a commit in `runtime/Cargo.toml`, and what is here is
 the cell each is kept in, how text is read into a `Decimal`, and what a failure ends the call as.
 
+What a `String` is and what JSON is are not written here either. `souther-text`, from the same
+repository and commit, is the one way text from outside becomes a string, the order and length of
+text, and what each operation of the `String` module answers, measured before it is built.
+`souther-json-syntax` is which bytes are one document and the events it is written as, how a number
+reads as an `Int`, and how a step of a JSON Pointer is written. Both are what the native backend's
+runtime answers with. What is here is the cell a string or a document is kept in, and what a
+refusal ends the call as.
+
 The crates allocate, and this runtime has no allocator of its own beyond the arena, so the arena is
 what they allocate from. Nothing is given back one allocation at a time; what a call made goes back
 with the arena.

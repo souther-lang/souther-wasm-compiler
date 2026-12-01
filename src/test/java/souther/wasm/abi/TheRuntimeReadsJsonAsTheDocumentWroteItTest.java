@@ -129,11 +129,14 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
     @Test
     void endsTheCallOnTextThatIsNoJsonTextHoweverWellItParses() {
         // What a host other than the glue may hand over: bytes that are not UTF-8, among them a
-        // character an escape interrupts, and an object naming one member twice.
+        // character an escape interrupts, a control character written bare in a string, and an
+        // object naming one member twice, spelled alike or once through an escape.
         for (byte[] written : new byte[][] {
                 {'"', (byte) 0xff, '"'},
                 {'"', (byte) 0xc3, '\\', 'u', '0', '0', '4', '1', '"'},
+                {'"', 'a', '\n', 'b', '"'},
                 "{\"a\":1,\"b\":2,\"a\":3}".getBytes(StandardCharsets.UTF_8),
+                "{\"a\":1,\"\\u0061\":2}".getBytes(StandardCharsets.UTF_8),
         }) {
             Running runtime = Running.bareRuntime();
             int address = runtime.call(RuntimeAbi.ALLOC, written.length);

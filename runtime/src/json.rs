@@ -23,10 +23,15 @@
 //! An object's entries are pairs: a key cell and a value cell, in the order the document wrote
 //! them. Nothing here sorts them — what a document said is what a decoder is handed.
 //!
-//! A document from outside is held to what a JSON text is: it lies in memory, its strings are
-//! UTF-8, and no object of it names a member twice. Text that is not is not one document, and is
-//! refused as one, so that every string cell is text and every object's names are its own: a
-//! product, a map and a sum each read a member by its name and never have to choose between two.
+//! Which bytes are one document, and what each piece of it is, is `souther-json-syntax`'s, which
+//! the native runtime reads documents with too: its strings are UTF-8 with no control character
+//! written bare, no object of it names a member twice, and one from outside is nested at most
+//! `DEEPEST` deep. Text that is not is not one document, and is refused as one, so that every
+//! string cell is text and every object's names are its own: a product, a map and a sum each read a
+//! member by its name and never have to choose between two. What is here is the cells the events
+//! are kept as, and what a document that is not one ends the call as.
+
+use souther_json_syntax::{Event, Malformed};
 
 use crate::{abort, alloc, REASON_MALFORMED_JSON};
 
@@ -72,10 +77,10 @@ pub unsafe fn parse_answer(pointer: u32, length: u32, descriptor: u32, behavior:
 
 /// Reads back a document this runtime wrote itself, to ask something of what it wrote.
 ///
-/// Not a document from outside, so not held to how deep one from outside may be, nor asked
-/// whether an object names a member twice: whatever the writer writes is read here, however deep,
-/// since a value written that deep was walked that deep to write it, and the writer writes each
-/// name once. What the boundary refuses of a stranger it does not refuse of its own writer.
+/// Not a document from outside, so not held to how deep one from outside may be: whatever the
+/// writer writes is read here, however deep, since a value written that deep was walked that deep
+/// to write it. What the boundary refuses of a stranger only for its depth it does not refuse of
+/// its own writer.
 pub unsafe fn parse_own(pointer: u32, length: u32) -> u32 {
     read(pointer, length, false, Refusal::Document)
 }
@@ -90,30 +95,148 @@ enum Refusal {
     Answer { descriptor: u32, behavior: u64 },
 }
 
-/// Reads the document at `pointer`, held to what one from outside is held to where `outside` says
+/// How far one document from outside may be nested, counting the containers open at once.
+///
+/// The number the reader both runtimes read documents with holds one to
+/// (`souther_json_syntax::DEEPEST`), written here too because a caller handing a document over reads
+/// it here, and held to be that number when this is built.
+const AS_DEEP_AS: u32 = 200;
+const _: () = assert!(AS_DEEP_AS as usize == souther_json_syntax::DEEPEST);
+
+/// Reads the document at `pointer`, held to how deep one from outside may be where `outside` says
 /// it came from there.
 ///
 /// A run that does not lie in memory is no document, and is refused before a byte of it is read:
 /// the pointer and the length are the caller's, and nothing here reads past what they say.
 unsafe fn read(pointer: u32, length: u32, outside: bool, refusal: Refusal) -> u32 {
-    let deepest = if outside { AS_DEEP_AS } else { u32::MAX };
-    let mut reader = Reader {
-        at: pointer as usize,
-        end: pointer as usize,
-        deepest,
-        outside,
-        refusal,
-    };
     if !crate::in_memory(pointer, length) {
-        reader.malformed();
+        malformed(refusal, pointer, pointer, length);
     }
-    reader.end = pointer as usize + length as usize;
-    let value = reader.value(0);
-    reader.spaces();
-    if reader.at != reader.end {
-        reader.malformed();
+    let bytes = core::slice::from_raw_parts(pointer as usize as *const u8, length as usize);
+    let mut built = Built { innermost: 0, root: 0 };
+    let on = |event: Event| built.event(event);
+    // `read` holds a document to `DEEPEST`, which is `AS_DEEP_AS`.
+    let read = if outside {
+        souther_json_syntax::read(bytes, on)
+    } else {
+        souther_json_syntax::read_at_any_depth(bytes, on)
+    };
+    if let Err(Malformed { at }) = read {
+        malformed(refusal, pointer, pointer + at as u32, length);
     }
-    value
+    built.root
+}
+
+/// Ends the call for a document that stopped being one at `at`, as `refusal` says who wrote it.
+unsafe fn malformed(refusal: Refusal, pointer: u32, at: u32, length: u32) -> ! {
+    match refusal {
+        Refusal::Document => abort(
+            REASON_MALFORMED_JSON,
+            0,
+            at as u64,
+            pointer as u64 + length as u64,
+        ),
+        Refusal::Answer { descriptor, behavior } => {
+            crate::value::refuse_unparsed_answer(descriptor, behavior)
+        }
+    }
+}
+
+/// The cells of a document being read, built as its events arrive.
+struct Built {
+    /// The innermost container open, or nothing at the top.
+    innermost: u32,
+    /// The cell the whole document is, once it is whole.
+    root: u32,
+}
+
+/// A container being read, kept in the arena while it is.
+///
+/// Its entries are held as a list while they are read: how many there are is not known until it
+/// closes, and a bump arena cannot leave room for a count it has not got. The container and the
+/// nodes are dead as soon as the entries are copied into the cell, and the arena reclaims them when
+/// the call that made them ends.
+#[repr(C)]
+struct Open {
+    /// An array's tag or an object's.
+    tag: u32,
+    /// The first node of the list of cells it holds so far, or nothing.
+    first: u32,
+    /// The last node of that list.
+    last: u32,
+    /// How many cells it holds: one per element of an array, a key and a value per member of an
+    /// object.
+    held: u32,
+    /// The container it stands in, or nothing at the top.
+    outer: u32,
+}
+
+impl Built {
+    unsafe fn event(&mut self, event: Event) {
+        let value = match event {
+            Event::Null => cell(TAG_NULL, 0),
+            Event::Bool(false) => cell(TAG_FALSE, 0),
+            Event::Bool(true) => cell(TAG_TRUE, 0),
+            Event::Number(written) => {
+                made_of_bytes(TAG_NUMBER, written.as_ptr() as u32, written.len() as u32)
+            }
+            Event::String(text) | Event::Key(text) => string(text),
+            Event::BeginArray | Event::BeginObject => {
+                let open = alloc(core::mem::size_of::<Open>() as u32) as usize as *mut Open;
+                let tag = if event == Event::BeginArray { TAG_ARRAY } else { TAG_OBJECT };
+                core::ptr::write_unaligned(
+                    open,
+                    Open { tag, first: 0, last: 0, held: 0, outer: self.innermost },
+                );
+                self.innermost = open as u32;
+                return;
+            }
+            Event::EndArray | Event::EndObject => {
+                let open = core::ptr::read_unaligned(self.innermost as usize as *const Open);
+                self.innermost = open.outer;
+                // An array's length is its elements, an object's its members; either way the
+                // payload is one pointer per cell it holds.
+                let entries = if open.tag == TAG_OBJECT { open.held / 2 } else { open.held };
+                let out = cell(open.tag, entries);
+                let _ = alloc(crate::room(0, open.held, 4));
+                let mut node = open.first;
+                for i in 0..open.held as usize {
+                    write_u32(out as usize + HEADER + 4 * i, read_u32(node as usize));
+                    node = read_u32(node as usize + 4);
+                }
+                out
+            }
+        };
+        if self.innermost == 0 {
+            self.root = value;
+            return;
+        }
+        let at = self.innermost as usize as *mut Open;
+        let mut open = core::ptr::read_unaligned(at);
+        push(&mut open.first, &mut open.last, value);
+        open.held += 1;
+        core::ptr::write_unaligned(at, open);
+    }
+}
+
+/// A string cell of the text a string says, its escapes read.
+///
+/// What an escape stands for is never longer than the escape, so what was written bounds the room
+/// the text needs; where nothing was escaped, what was written is the text.
+unsafe fn string(text: souther_json_syntax::Text) -> u32 {
+    let written = text.written();
+    if !text.escaped() {
+        return made_of_bytes(TAG_STRING, written.as_ptr() as u32, written.len() as u32);
+    }
+    let out = cell(TAG_STRING, 0);
+    let bytes = alloc(written.len() as u32) as usize;
+    let mut length = 0;
+    for byte in text.bytes() {
+        core::ptr::write((bytes + length) as *mut u8, byte);
+        length += 1;
+    }
+    write_u32(out as usize + 4, length as u32);
+    out
 }
 
 /// What kind of value a cell is.
@@ -313,377 +436,7 @@ unsafe fn write_u32(at: usize, value: u32) {
     core::ptr::write_unaligned(at as *mut u32, value);
 }
 
-/// A position in the document, and the readings that move it.
-struct Reader {
-    at: usize,
-    end: usize,
-    /// How deep a container it reads, which is the boundary's `AS_DEEP_AS` for a document from
-    /// outside and no bound for one this runtime wrote itself.
-    deepest: u32,
-    /// Whether the document is from outside, and so held to naming each member of an object once.
-    outside: bool,
-    /// What the document not being one ends the call as.
-    refusal: Refusal,
-}
-
-/// How far one document may be nested.
-///
-/// A walk into an array or an object is a call, and a machine's stack is not something a caller
-/// may write down how much of. Past this the document is refused the way anything that is not one
-/// document is refused — with what a caller can read — rather than by the stack running out, which
-/// is a fault of this module and reads as one.
-///
-/// How deep a value stands is handed to the walk that reads it, one more than its container's,
-/// rather than counted up and down beside the walk: it is then the depth of the call that reads
-/// it, and leaving a container cannot fail to give back what entering it took. Counted beside the
-/// walk, it was never given back, and a document holding two hundred containers side by side was
-/// refused as though they were nested.
-const AS_DEEP_AS: u32 = 200;
-
-impl Reader {
-    /// A value standing `depth` containers in.
-    unsafe fn value(&mut self, depth: u32) -> u32 {
-        self.spaces();
-        match self.peek() {
-            b'n' => self.keyword(b"null", TAG_NULL),
-            b't' => self.keyword(b"true", TAG_TRUE),
-            b'f' => self.keyword(b"false", TAG_FALSE),
-            b'"' => self.string(),
-            b'[' => self.array(depth + 1),
-            b'{' => self.object(depth + 1),
-            b'-' | b'0'..=b'9' => self.number(),
-            _ => self.malformed(),
-        }
-    }
-
-    unsafe fn keyword(&mut self, word: &[u8], tag: u32) -> u32 {
-        if self.end - self.at < word.len() {
-            self.malformed();
-        }
-        for (i, expected) in word.iter().enumerate() {
-            if read_u8(self.at + i) != *expected {
-                self.malformed();
-            }
-        }
-        self.at += word.len();
-        cell(tag, 0)
-    }
-
-    unsafe fn number(&mut self) -> u32 {
-        let start = self.at;
-        match number_end(start, self.end) {
-            Ok(past) => self.at = past,
-            Err(stopped) => {
-                self.at = stopped;
-                self.malformed();
-            }
-        }
-        let length = self.at - start;
-        let out = cell(TAG_NUMBER, length as u32);
-        let _ = alloc(length as u32);
-        core::ptr::copy_nonoverlapping(start as *const u8, (out as usize + HEADER) as *mut u8, length);
-        out
-    }
-
-    unsafe fn string(&mut self) -> u32 {
-        self.expect(b'"');
-        // Unescaping only shortens, so the escaped span bounds what the unescaped bytes need. The
-        // span is this string's and not the rest of the document's: a document of many strings
-        // would otherwise take room for the rest of itself once per string.
-        let room = self.escaped_span();
-        // A JSON text is UTF-8, so bytes that are not are no document. Asked of the span as it was
-        // written: an escape is ASCII, so a character an escape interrupts is not UTF-8 there
-        // either, and what an escape stands for is written as UTF-8 below.
-        if let Err(broken) =
-            core::str::from_utf8(core::slice::from_raw_parts(self.at as *const u8, room))
-        {
-            self.at += broken.valid_up_to();
-            self.malformed();
-        }
-        let out = cell(TAG_STRING, 0);
-        let _ = alloc(room as u32);
-        let mut written = 0usize;
-        let bytes = out as usize + HEADER;
-        loop {
-            if self.at >= self.end {
-                self.malformed();
-            }
-            let byte = read_u8(self.at);
-            self.at += 1;
-            match byte {
-                b'"' => break,
-                b'\\' => written += self.escapee(bytes + written),
-                other => {
-                    core::ptr::write((bytes + written) as *mut u8, other);
-                    written += 1;
-                }
-            }
-        }
-        write_u32(out as usize + 4, written as u32);
-        out
-    }
-
-    /// How many bytes from here to the quote that closes the string, which a backslash in front of
-    /// does not. A string that never closes is not read, so a document without the quote is
-    /// malformed here.
-    unsafe fn escaped_span(&self) -> usize {
-        let mut at = self.at;
-        while at < self.end {
-            match read_u8(at) {
-                b'"' => return at - self.at,
-                b'\\' => at += 2,
-                _ => at += 1,
-            }
-        }
-        self.malformed()
-    }
-
-    /// Writes what one backslash escape stands for, and answers how many bytes that took.
-    unsafe fn escapee(&mut self, out: usize) -> usize {
-        if self.at >= self.end {
-            self.malformed();
-        }
-        let byte = read_u8(self.at);
-        self.at += 1;
-        let plain = match byte {
-            b'"' => b'"',
-            b'\\' => b'\\',
-            b'/' => b'/',
-            b'b' => 0x08,
-            b'f' => 0x0c,
-            b'n' => b'\n',
-            b'r' => b'\r',
-            b't' => b'\t',
-            b'u' => return self.codepoint(out),
-            _ => self.malformed(),
-        };
-        core::ptr::write(out as *mut u8, plain);
-        1
-    }
-
-    /// Writes what a `\u` escape stands for as UTF-8, joining a surrogate pair into the one
-    /// character it is written as two halves of.
-    unsafe fn codepoint(&mut self, out: usize) -> usize {
-        let mut point = self.four_hex() as u32;
-        if (0xd800..0xdc00).contains(&point) {
-            if self.end - self.at < 2 || read_u8(self.at) != b'\\' || read_u8(self.at + 1) != b'u' {
-                self.malformed();
-            }
-            self.at += 2;
-            let low = self.four_hex() as u32;
-            if !(0xdc00..0xe000).contains(&low) {
-                self.malformed();
-            }
-            point = 0x10000 + ((point - 0xd800) << 10) + (low - 0xdc00);
-        } else if (0xdc00..0xe000).contains(&point) {
-            self.malformed();
-        }
-        let mut at = out;
-        if point < 0x80 {
-            write_u8(&mut at, point as u8);
-        } else if point < 0x800 {
-            write_u8(&mut at, 0xc0 | (point >> 6) as u8);
-            write_u8(&mut at, 0x80 | (point & 0x3f) as u8);
-        } else if point < 0x10000 {
-            write_u8(&mut at, 0xe0 | (point >> 12) as u8);
-            write_u8(&mut at, 0x80 | ((point >> 6) & 0x3f) as u8);
-            write_u8(&mut at, 0x80 | (point & 0x3f) as u8);
-        } else {
-            write_u8(&mut at, 0xf0 | (point >> 18) as u8);
-            write_u8(&mut at, 0x80 | ((point >> 12) & 0x3f) as u8);
-            write_u8(&mut at, 0x80 | ((point >> 6) & 0x3f) as u8);
-            write_u8(&mut at, 0x80 | (point & 0x3f) as u8);
-        }
-        at - out
-    }
-
-    unsafe fn four_hex(&mut self) -> u16 {
-        if self.end - self.at < 4 {
-            self.malformed();
-        }
-        let mut value = 0u16;
-        for _ in 0..4 {
-            let digit = match read_u8(self.at) {
-                d @ b'0'..=b'9' => d - b'0',
-                d @ b'a'..=b'f' => d - b'a' + 10,
-                d @ b'A'..=b'F' => d - b'A' + 10,
-                _ => self.malformed(),
-            };
-            value = (value << 4) | digit as u16;
-            self.at += 1;
-        }
-        value
-    }
-
-    /// An array that is the `depth`th container in.
-    unsafe fn array(&mut self, depth: u32) -> u32 {
-        if depth > self.deepest {
-            self.malformed();
-        }
-        self.expect(b'[');
-        self.spaces();
-        let mut first = 0u32;
-        let mut last = 0u32;
-        let mut count = 0u32;
-        if self.peek() != b']' {
-            loop {
-                let value = self.value(depth);
-                push(&mut first, &mut last, value);
-                count += 1;
-                self.spaces();
-                match self.peek() {
-                    b',' => self.at += 1,
-                    b']' => break,
-                    _ => self.malformed(),
-                }
-            }
-        }
-        self.expect(b']');
-        let out = cell(TAG_ARRAY, count);
-        let _ = alloc(crate::room(0, count, 4));
-        let mut node = first;
-        for i in 0..count as usize {
-            write_u32(out as usize + HEADER + 4 * i, read_u32(node as usize));
-            node = read_u32(node as usize + 4);
-        }
-        out
-    }
-
-    /// An object that is the `depth`th container in.
-    unsafe fn object(&mut self, depth: u32) -> u32 {
-        if depth > self.deepest {
-            self.malformed();
-        }
-        self.expect(b'{');
-        self.spaces();
-        let mut first = 0u32;
-        let mut last = 0u32;
-        let mut count = 0u32;
-        if self.peek() != b'}' {
-            loop {
-                self.spaces();
-                if self.peek() != b'"' {
-                    self.malformed();
-                }
-                let key = self.string();
-                self.spaces();
-                self.expect(b':');
-                let value = self.value(depth);
-                push(&mut first, &mut last, key);
-                push(&mut first, &mut last, value);
-                count += 1;
-                self.spaces();
-                match self.peek() {
-                    b',' => self.at += 1,
-                    b'}' => break,
-                    _ => self.malformed(),
-                }
-            }
-        }
-        self.expect(b'}');
-        let out = cell(TAG_OBJECT, count);
-        let _ = alloc(crate::room(0, count, 8));
-        let mut node = first;
-        for i in 0..2 * count as usize {
-            write_u32(out as usize + HEADER + 4 * i, read_u32(node as usize));
-            node = read_u32(node as usize + 4);
-        }
-        if self.outside && !names_each_member_once(out, count) {
-            self.malformed();
-        }
-        out
-    }
-
-    unsafe fn spaces(&mut self) {
-        while self.at < self.end {
-            match read_u8(self.at) {
-                b' ' | b'\t' | b'\n' | b'\r' => self.at += 1,
-                _ => return,
-            }
-        }
-    }
-
-    unsafe fn peek(&mut self) -> u8 {
-        if self.at >= self.end {
-            self.malformed();
-        }
-        read_u8(self.at)
-    }
-
-    unsafe fn expect(&mut self, byte: u8) {
-        if self.peek() != byte {
-            self.malformed();
-        }
-        self.at += 1;
-    }
-
-    unsafe fn malformed(&self) -> ! {
-        match self.refusal {
-            Refusal::Document => abort(REASON_MALFORMED_JSON, 0, self.at as u64, self.end as u64),
-            Refusal::Answer { descriptor, behavior } => {
-                crate::value::refuse_unparsed_answer(descriptor, behavior)
-            }
-        }
-    }
-}
-
-/// Whether no two of an object's `count` member names are the same text.
-///
-/// The names sorted, so that two that are the same stand next to each other: an object is as long
-/// as whoever sent it wanted, and comparing each name with every other costs the square of that.
-/// Merged in runs that double, which is all the sort this asks for and less code in every module
-/// than the library's.
-unsafe fn names_each_member_once(object: u32, count: u32) -> bool {
-    if count < 2 {
-        return true;
-    }
-    let count = count as usize;
-    let mut names = crate::alloc_words(count);
-    let mut room = crate::alloc_words(count);
-    for (i, name) in names.iter_mut().enumerate() {
-        *name = __souther_json_key(object, i as u32);
-    }
-    let mut width = 1;
-    while width < count {
-        let mut at = 0;
-        while at < count {
-            let middle = count.min(at + width);
-            let end = count.min(at + 2 * width);
-            let (mut left, mut right) = (at, middle);
-            for slot in room.iter_mut().take(end).skip(at) {
-                if left < middle && (right == end || text_of(names[left]) <= text_of(names[right]))
-                {
-                    *slot = names[left];
-                    left += 1;
-                } else {
-                    *slot = names[right];
-                    right += 1;
-                }
-            }
-            at += 2 * width;
-        }
-        core::mem::swap(&mut names, &mut room);
-        width *= 2;
-    }
-    names
-        .windows(2)
-        .all(|pair| text_of(pair[0]) != text_of(pair[1]))
-}
-
-/// The bytes a string cell holds.
-unsafe fn text_of(cell: u32) -> &'static [u8] {
-    core::slice::from_raw_parts(
-        (cell as usize + HEADER) as *const u8,
-        read_u32(cell as usize + 4) as usize,
-    )
-}
-
 /// Adds a cell to the end of a list being built in the arena.
-///
-/// A container's elements are held this way while they are read: how many there are is not known
-/// until the closing bracket, and a bump arena cannot leave room for a count it has not got. The
-/// nodes are dead as soon as the entries are copied into the cell, and the arena reclaims them
-/// when the call that made them ends.
 unsafe fn push(first: &mut u32, last: &mut u32, value: u32) {
     let node = alloc(8);
     write_u32(node as usize, value);
@@ -738,45 +491,15 @@ pub(crate) unsafe fn holds(object: u32, count: u32) {
 }
 
 /// Whether text is a number as JSON writes one, which is what a number cell holds and all that
-/// what reads one is ready for: the grammar the parser reads a number by, and no other.
+/// what reads one is ready for: the grammar the reader reads a number by, and no other. Text that
+/// is one number and nothing else, whitespace included, is read as one event that is all of it.
 pub(crate) unsafe fn is_number(at: u32, length: u32) -> bool {
-    let end = (at + length) as usize;
-    number_end(at as usize, end) == Ok(end)
-}
-
-/// Where a number written from `at` on ends, as JSON writes one, or where it stopped being one.
-///
-/// The one account of the grammar. A leading zero is not a way of writing a longer number, so
-/// `01` ends after the `0`: as a document it is two tokens rather than one value, and as an amount
-/// it is text that is no amount.
-unsafe fn number_end(at: usize, end: usize) -> Result<usize, usize> {
-    let digits = |from: usize| -> Result<usize, usize> {
-        let mut i = from;
-        while i < end && read_u8(i).is_ascii_digit() {
-            i += 1;
-        }
-        if i == from { Err(from) } else { Ok(i) }
-    };
-    let mut i = at;
-    if i < end && read_u8(i) == b'-' {
-        i += 1;
-    }
-    if i < end && read_u8(i) == b'0' {
-        i += 1;
-    } else {
-        i = digits(i)?;
-    }
-    if i < end && read_u8(i) == b'.' {
-        i = digits(i + 1)?;
-    }
-    if i < end && (read_u8(i) | 0x20) == b'e' {
-        i += 1;
-        if i < end && (read_u8(i) == b'+' || read_u8(i) == b'-') {
-            i += 1;
-        }
-        i = digits(i)?;
-    }
-    Ok(i)
+    let text = core::slice::from_raw_parts(at as usize as *const u8, length as usize);
+    let mut whole = false;
+    let read = souther_json_syntax::read(text, |event| {
+        whole = matches!(event, Event::Number(written) if written.len() == text.len());
+    });
+    read.is_ok() && whole
 }
 
 /// A header with room for nothing after it. Whoever wants a payload allocates it next, which the

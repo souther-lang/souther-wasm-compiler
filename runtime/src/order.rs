@@ -726,7 +726,7 @@ unsafe fn bytewise(at: u32, length: u32, other: u32, other_length: u32) -> i32 {
 }
 
 unsafe fn text(left: u32, right: u32) -> i32 {
-    notation199x::compare(notation::str_of(left), notation::str_of(right)) as i32
+    souther_text::compare(notation::held(left), notation::held(right)) as i32
 }
 
 unsafe fn elements(left: u32, right: u32, descriptor: u32) -> i32 {

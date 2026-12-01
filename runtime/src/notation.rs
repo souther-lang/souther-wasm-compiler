@@ -1,30 +1,46 @@
-//! A `String` as notation-199x reads it.
+//! A `String` as the language says what one is, kept as this runtime keeps one.
 //!
-//! What a string means — its order, its length, its case, its canonical form, which characters are
-//! white space, which text is a day or a moment, which strings a pattern accepts — is a rule
-//! Souther shares with Raoh, and notation-199x answers it. The JVM backend asks the library's Java
-//! implementation and this runtime asks its Rust one, so the two backends answer from one account
-//! rather than from two that are kept in step by hand.
+//! What a string means — the one way text from outside becomes one, its order, its length, and what
+//! each operation of the `String` module answers, measured before it is built — is `souther-text`'s,
+//! which the native runtime answers with too. What Unicode says of text, and which text is a day
+//! or a moment or which strings a pattern accepts, is notation-199x's, which the JVM backend reads
+//! in its Java implementation. So no rule of what text is is written here.
 //!
-//! This module is where a `String` cell becomes the `&str` the library takes and the library's
-//! answer becomes a cell again. Everything else here is what Souther adds: how long a `String` may
-//! be, and that every `String` is canonical.
+//! This module is where a `String` cell becomes the [`Text`] those take, and what they answer
+//! becomes a cell again: built text is written where the cell's header put it, and a refusal ends
+//! the call.
 
-use notation199x::Form;
+use heap::string::String;
+use souther_text::{AdmissionRefusal, Capacity, Text};
 
-use crate::value::{__souther_string, __souther_string_bytes, __souther_string_length};
+use crate::value::{
+    __souther_string, __souther_string_bytes, __souther_string_length, string_adopting,
+    string_header,
+};
 use crate::{abort, REASON_REQUIRED_FORM_HAS_NO_PLACE};
 
 /// The longest text, in code points, a Souther `String` holds (spec §what-a-string-holds): the
-/// number `souther.runtime.Strings.LONGEST_TEXT` states.
+/// number `souther_text::LONGEST_TEXT` states, written here as a caller reads it and held to be that
+/// number when this is built.
 pub const LONGEST_TEXT: usize = (1 << 28) - 1;
+const _: () = assert!(LONGEST_TEXT as i64 == souther_text::LONGEST_TEXT);
+
+/// What a `String` holds, as the budget an operation that builds one spends.
+pub fn holds() -> Capacity {
+    Capacity::of_code_points(souther_text::LONGEST_TEXT)
+}
 
 /// The text a `String` cell holds.
 ///
-/// Every `String` was let in by [`admitted`] or built here from ones that were, so its bytes are
-/// UTF-8 and are not asked again.
+/// Every `String` was let in by [`admitted`] or built by `souther-text` from ones that were, so its
+/// bytes are UTF-8 and are not asked again.
 pub unsafe fn str_of(text: u32) -> &'static str {
     str_at(__souther_string_bytes(text), __souther_string_length(text))
+}
+
+/// The text a `String` cell holds, as what the language says of text is asked of.
+pub unsafe fn held(text: u32) -> Text<'static> {
+    Text::held(str_of(text))
 }
 
 /// The text at a run of bytes this runtime already holds as UTF-8.
@@ -43,63 +59,38 @@ pub unsafe fn made(text: &str) -> u32 {
     __souther_string(text.as_ptr() as u32, text.len() as u32)
 }
 
-/// Ends the call where a text `code_points` long has no place: asked of the text an operation is
-/// defined as canonicalizing before it is built, so nothing no `String` holds is built.
-pub unsafe fn holds(code_points: u64) {
-    if code_points > LONGEST_TEXT as u64 {
-        abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, code_points, LONGEST_TEXT as u64);
+/// A `String` cell holding a piece of the text `whole` holds: `whole` itself where the piece is all
+/// of it, so that nothing is copied for an operation that gave the text back.
+pub unsafe fn piece_of(whole: u32, piece: Text) -> u32 {
+    if piece.as_str().len() == __souther_string_length(whole) as usize {
+        return whole;
     }
+    made(piece.as_str())
 }
 
-/// `text` canonicalized to NFC, as a `String` cell, or an end to the call where the canonical form
-/// has no place. NFC is closed neither under joining two texts nor under mapping case, so every
-/// operation that does either answers through here.
-pub unsafe fn canonical(text: &str) -> u32 {
-    match notation199x::normalize_within(Form::Nfc, text, LONGEST_TEXT) {
-        Some(held) => made(&held),
-        None => abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, text.len() as u64, LONGEST_TEXT as u64),
-    }
-}
-
-/// Whether text that starts here can follow canonical text and leave the two canonical together.
+/// A `String` cell of the text `build` built, or an end to the call where it built none: what an
+/// operation building text answers nothing for is text no `String` holds, refused before it was
+/// made.
 ///
-/// A code point below U+0300 is a starter that composes with nothing before it, which is what
-/// notation-199x's own normalization takes such a run as without working it out. U+0300 is written
-/// `CC 80`, so a first byte below `CC` is a code point below it, and so is no byte at all.
-pub fn starts_stable(text: &str) -> bool {
-    text.as_bytes().first().map_or(true, |&first| first < 0xcc)
-}
-
-/// Canonical texts joined in order, canonicalized where a seam needs it, as a `String` cell, or an
-/// end to the call where the answer has no place.
-///
-/// Where every piece after the first starts with a code point that composes with nothing before it,
-/// the pieces joined are already canonical and are copied once. Where their bytes also fit in what
-/// a `String` holds, so do their code points, since a code point is at least a byte.
-pub unsafe fn joined(pieces: &[&str]) -> u32 {
-    let bytes: u64 = pieces.iter().map(|piece| piece.len() as u64).sum();
-    if bytes <= LONGEST_TEXT as u64 && pieces.iter().skip(1).all(|piece| starts_stable(piece)) {
-        return crate::value::__souther_string_of(pieces);
+/// The cell's header is taken before the text is built, so that text built straight after it, as
+/// text grown at the top of the arena is, is the cell's bytes and is not copied again
+/// ([`string_adopting`]). Whatever `build` reads has to have been made before this is called.
+pub unsafe fn built(build: impl FnOnce() -> Option<String>) -> u32 {
+    let cell = string_header();
+    match build() {
+        Some(text) => string_adopting(cell, text),
+        None => abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, LONGEST_TEXT as u64, 0),
     }
-    holds(pieces.iter().map(|piece| notation199x::scalar_count(piece) as u64).sum());
-    canonical(&pieces.concat())
 }
 
 /// Text arriving from outside, as the `String` it is, or nothing where it is not one: its bytes
 /// are not UTF-8, or its canonical form is longer than a `String` holds.
 ///
-/// The one way text becomes a value. Refused and not repaired, as `Strings.admission` refuses it.
+/// The one way text becomes a value, which is `souther_text::admitted`'s.
 pub unsafe fn admitted(at: u32, length: u32) -> Option<u32> {
     let bytes = core::slice::from_raw_parts(at as *const u8, length as usize);
-    let text = core::str::from_utf8(bytes).ok()?;
-    // Nothing below U+0300 changes under NFC, and that many bytes are no more code points.
-    if bytes.len() <= LONGEST_TEXT && bytes.iter().all(|&byte| byte < 0xcc) {
-        return Some(made(text));
+    match souther_text::admitted(bytes, holds()) {
+        Ok(text) => Some(made(&text)),
+        Err(AdmissionRefusal::NotText | AdmissionRefusal::NoPlace) => None,
     }
-    notation199x::normalize_within(Form::Nfc, text, LONGEST_TEXT).map(|held| made(&held))
-}
-
-/// How many code points a `String` holds.
-pub unsafe fn length_of(text: u32) -> u32 {
-    notation199x::scalar_count(str_of(text)) as u32
 }

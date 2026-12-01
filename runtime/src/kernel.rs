@@ -6,13 +6,12 @@
 //! What each one means belongs to Souther. These are written against `souther.runtime`'s own
 //! account of it — a `String` is measured and cut in code points, a whole number that leaves the
 //! range ends the call, a count no string could reach ends it rather than quietly making fewer
-//! copies than were asked for — and the tests run both and require them to agree.
-
-use heap::string::String;
+//! copies than were asked for — and the tests run both and require them to agree. What each of the
+//! `String` module's answers is `souther_text`'s, which the native runtime answers with too; what
+//! is here for those is where the answer is kept and what a refusal ends the call as.
 
 use crate::descriptor;
-use crate::json;
-use crate::notation::{self, canonical, holds, made, str_of, LONGEST_TEXT};
+use crate::notation::{self, built, held, holds, made, piece_of, str_of};
 use crate::order;
 use crate::temporal;
 use crate::tree;
@@ -21,32 +20,29 @@ use crate::value::{
     __souther_list_get, __souther_list_length, __souther_list_set, __souther_string,
     __souther_string_bytes, __souther_string_length,
 };
+use souther_text::Text;
+
 use crate::{
-    abort, alloc, next_free, REASON_BACKEND_INVARIANT_BROKEN, REASON_INVALID_BOUNDS,
+    abort, alloc, REASON_BACKEND_INVARIANT_BROKEN, REASON_INVALID_BOUNDS,
     REASON_REQUIRED_FORM_HAS_NO_PLACE,
 };
 
 /// `String.length`: how many code points, which is what a character is here.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_size(text: u32) -> u32 {
-    __souther_int(code_points(text) as i64)
+    __souther_int(souther_text::code_points(held(text)) as i64)
 }
 
-/// `String.slice(fromInclusive, toExclusive, s)`, both by code point so a character is never cut.
+/// `String.slice(fromInclusive, toExclusive, s)`, both by code point so a character is never cut,
+/// and an end to the call where the string has no such index or `to` is before `from`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_slice(from: u32, to: u32, text: u32) -> u32 {
-    let held = code_points(text);
     let first = __souther_int_value(from);
     let last = __souther_int_value(to);
-    let start = offset_of(text, first, held);
-    let end = offset_of(text, last, held);
-    if end < start {
-        abort(REASON_INVALID_BOUNDS, 0, last as u64, first as u64);
+    match souther_text::slice(first, last, held(text)) {
+        Some(piece) => piece_of(text, piece),
+        None => abort(REASON_INVALID_BOUNDS, 0, last as u64, first as u64),
     }
-    if start == 0 && end == __souther_string_length(text) {
-        return text;
-    }
-    __souther_string(__souther_string_bytes(text) + start, end - start)
 }
 
 /// `String.append(a, b)`, and `a ++ b` on two strings, which is the same operation written as an
@@ -56,43 +52,24 @@ pub unsafe extern "C" fn __souther_string_append(left: u32, right: u32) -> u32 {
     value::joined(left, right)
 }
 
-/// `String.reverse`: the characters the other way round, canonicalized. Reversing can put a
-/// combining mark right after a character it composes with, so the answer is not always the code
-/// points of the text in the other order.
+/// `String.reverse`: the characters the other way round, canonicalized.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_reverse(text: u32) -> u32 {
-    canonical(&str_of(text).chars().rev().collect::<String>())
+    built(|| souther_text::reverse(held(text), holds()))
 }
 
 /// `String.repeat(n, s)`: nothing for a count of zero or less, and an end to the call for copies
-/// no string could hold. The copies are measured before they are built, and by division, so a count
-/// near the top of `Int` is not multiplied past what is counted. Canonicalized: the seam between
-/// one copy and the next is the seam `++` canonicalizes.
+/// no string could hold, measured before they are built.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_repeat(count: u32, text: u32) -> u32 {
     let times = __souther_int_value(count);
-    let held = str_of(text);
-    if times <= 0 || held.is_empty() {
-        return made("");
-    }
-    copies_hold(times, notation::length_of(text) as u64);
-    if notation::starts_stable(held) {
-        return value::__souther_string_repeated(held, times as u32);
-    }
-    canonical(&held.repeat(times as usize))
-}
-
-/// Ends the call where `copies` copies of a text `code_points` long have no place.
-unsafe fn copies_hold(copies: i64, code_points: u64) {
-    if copies as u64 > LONGEST_TEXT as u64 / code_points {
-        abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, copies as u64, code_points);
-    }
+    built(|| souther_text::repeat(times, held(text), holds()))
 }
 
 /// `String.contains(sub, s)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_contains(part: u32, text: u32) -> u32 {
-    value::__souther_bool(u32::from(index_of(text, part).is_some()))
+    value::__souther_bool(u32::from(souther_text::contains(held(part), held(text))))
 }
 
 /// `String.matches(pattern, s)`, where what the checker settled the pattern as was written ahead
@@ -202,34 +179,22 @@ pub unsafe extern "C" fn __souther_string_from_decimal(amount: u32) -> u32 {
 /// `String.toDecimal(s)`, which answers the case it is told the name of where the text is no
 /// amount — the same way `String.toInt` answers one.
 ///
-/// Which text is an amount is decimal text (spec §string-decimal-text) and nothing wider:
-/// `decimal::parse` also reads an exponent, because a JSON number is written with one, so the text
-/// is asked first.
+/// Which text is an amount is decimal text (spec §string-decimal-text), as `souther_text` reads it,
+/// and nothing wider: `decimal::parse` also reads an exponent, because a JSON number is written
+/// with one, so the text is asked first.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_to_decimal(text: u32, absent: u32) -> u32 {
     let at = __souther_string_bytes(text);
     let length = __souther_string_length(text);
-    let held = if is_decimal_text(at, length) { crate::decimal::parse(at, length) } else { 0 };
-    if held == 0 {
+    let read = if souther_text::decimal_text(held(text)).is_some() {
+        crate::decimal::parse(at, length)
+    } else {
+        0
+    };
+    if read == 0 {
         return value::__souther_unit(absent);
     }
-    held
-}
-
-/// Decimal text: an optional `+` or `-`, one or more ASCII digits, and optionally a `.` followed
-/// by one or more ASCII digits, and nothing else.
-unsafe fn is_decimal_text(at: u32, length: u32) -> bool {
-    let text = core::slice::from_raw_parts(at as *const u8, length as usize);
-    let unsigned = match text.first() {
-        Some(b'+') | Some(b'-') => &text[1..],
-        _ => text,
-    };
-    let (whole, fraction) = match unsigned.iter().position(|&b| b == b'.') {
-        Some(point) => (&unsigned[..point], Some(&unsigned[point + 1..])),
-        None => (unsigned, None),
-    };
-    let digits = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
-    digits(whole) && fraction.map_or(true, digits)
+    read
 }
 
 /// `Option.map(f, opt)`: what the block answers for what the option holds, or nothing.
@@ -244,255 +209,111 @@ pub unsafe extern "C" fn __souther_option_map(block: u32, held: u32) -> u32 {
 /// `String.startsWith(prefix, s)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_starts_with(prefix: u32, text: u32) -> u32 {
-    let held = __souther_string_length(prefix);
-    value::__souther_bool(u32::from(
-        held <= __souther_string_length(text)
-            && same(__souther_string_bytes(text), __souther_string_bytes(prefix), held),
-    ))
+    value::__souther_bool(u32::from(souther_text::starts_with(held(prefix), held(text))))
 }
 
 /// `String.endsWith(suffix, s)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_ends_with(suffix: u32, text: u32) -> u32 {
-    let held = __souther_string_length(suffix);
-    let length = __souther_string_length(text);
-    value::__souther_bool(u32::from(
-        held <= length
-            && same(
-                __souther_string_bytes(text) + (length - held),
-                __souther_string_bytes(suffix),
-                held,
-            ),
-    ))
+    value::__souther_bool(u32::from(souther_text::ends_with(held(suffix), held(text))))
 }
 
-/// `String.trim`: removes a maximal run of String whitespace (spec §string-whitespace) from each
-/// end, leaving the rest untouched. A character outside the whitespace set stops the run rather
-/// than being crossed.
+/// `String.trim`: the String whitespace (spec §string-whitespace) at either end taken off.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_trim(text: u32) -> u32 {
-    made(str_of(text).trim_matches(notation199x::is_white_space))
+    piece_of(text, souther_text::trim(held(text)))
 }
 
-/// `String.lowercase(s)`: Unicode 18.0.0's default case conversion, untailored, canonicalized.
-/// One code point can map to several, so the mapped text can have no place; the conversion stops
-/// before writing past what a `String` holds.
+/// `String.lowercase(s)`: the untailored default case conversion of the Unicode version the
+/// specification names, canonicalized, and an end to the call where the mapped text has no place.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_lowercase(text: u32) -> u32 {
-    cased(notation199x::lowercase_within(str_of(text), LONGEST_TEXT))
+    built(|| souther_text::lowercase(held(text), holds()))
 }
 
 /// `String.uppercase(s)`, by the same untailored mapping as `lowercase`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_uppercase(text: u32) -> u32 {
-    cased(notation199x::uppercase_within(str_of(text), LONGEST_TEXT))
-}
-
-unsafe fn cased(mapped: Option<String>) -> u32 {
-    match mapped {
-        Some(held) => canonical(&held),
-        None => abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, LONGEST_TEXT as u64, 0),
-    }
+    built(|| souther_text::uppercase(held(text), holds()))
 }
 
 /// `String.words(s)`: the pieces between runs of String whitespace (spec §string-whitespace),
 /// with none empty.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_words(text: u32, descriptor: u32) -> u32 {
-    let held = str_of(text);
-    let words = || held.split(notation199x::is_white_space).filter(|word| !word.is_empty());
-    let out = __souther_list(descriptor, words().count() as u32);
-    for (i, word) in words().enumerate() {
-        __souther_list_set(out, i as u32, made(word));
-    }
-    out
+    strings(descriptor, &souther_text::words(held(text)))
 }
 
-/// `String.lines(s)`: what `split` on a newline gives, after a carriage return before one is gone.
+/// `String.lines(s)`: broken at each newline, a carriage return just before one going with it.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_lines(text: u32, descriptor: u32) -> u32 {
-    let bytes = __souther_string_bytes(text);
-    let length = __souther_string_length(text);
-    let out = next_free();
-    let mut total = 0;
-    let mut at = 0;
-    while at < length {
-        let byte = core::ptr::read((bytes + at) as *const u8);
-        if byte == b'\r' && at + 1 < length && core::ptr::read((bytes + at + 1) as *const u8) == b'\n'
-        {
-            at += 1;
-            continue;
-        }
-        let piece = alloc(1);
-        core::ptr::write(piece as *mut u8, byte);
-        total += 1;
-        at += 1;
-    }
-    let joined = __souther_string(out, total);
-    let newline = __souther_string(b"\n".as_ptr() as u32, 1);
-    __souther_string_split(newline, joined, descriptor)
+    strings(descriptor, &souther_text::lines(held(text)))
 }
 
 /// `String.padLeft(width, pad, s)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_pad_left(width: u32, pad: u32, text: u32) -> u32 {
-    padded(width, pad, text, true)
+    let wanted = __souther_int_value(width);
+    built(|| souther_text::pad_left(wanted, held(pad), held(text), holds()))
 }
 
 /// `String.padRight(width, pad, s)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_pad_right(width: u32, pad: u32, text: u32) -> u32 {
-    padded(width, pad, text, false)
-}
-
-/// `s` widened to exactly `width` code points with copies of `pad`, at the start or at the end,
-/// as `Strings.pad` widens it.
-///
-/// The fill is `pad` repeated a whole number of times, canonicalized, and cut to the code points
-/// still needed; then it is joined to `s` and canonicalized at that seam. Composing where copies
-/// meet, or where the fill meets `s`, can absorb a code point, so where the join comes up short one
-/// more code point is asked for and the fill is built again.
-///
-/// An empty `pad` and an `s` already `width` wide answer `s` before the width is asked of anything.
-/// `wanted <= current` comes before any subtraction, so a hugely negative width is that and not a
-/// wrapped positive one.
-unsafe fn padded(width: u32, pad: u32, text: u32, at_start: bool) -> u32 {
     let wanted = __souther_int_value(width);
-    let current = notation::length_of(text) as i64;
-    if __souther_string_length(pad) == 0 || current >= wanted {
-        return text;
-    }
-    holds(wanted as u64);
-    let each = notation::length_of(pad) as i64;
-    let mut need = wanted - current;
-    loop {
-        let copies = 1 + (need - 1) / each;
-        copies_hold(copies, each as u64);
-        let fill = notation199x::normalize(
-            notation199x::Form::Nfc,
-            &str_of(pad).repeat(copies as usize),
-        );
-        let cut = match fill.char_indices().nth(need as usize) {
-            Some((at, _)) => &fill[..at],
-            None => &fill[..],
-        };
-        holds(notation199x::scalar_count(cut) as u64 + current as u64);
-        let mut joined = String::new();
-        if at_start {
-            joined.push_str(cut);
-            joined.push_str(str_of(text));
-        } else {
-            joined.push_str(str_of(text));
-            joined.push_str(cut);
-        }
-        let answer = canonical(&joined);
-        if notation::length_of(answer) as i64 >= wanted {
-            return answer;
-        }
-        need += 1;
-    }
+    built(|| souther_text::pad_right(wanted, held(pad), held(text), holds()))
 }
 
 /// `String.fromInt`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_from_int(number: u32) -> u32 {
-    let written = json::__souther_json_write_int(__souther_int_value(number));
-    __souther_string(written as u32, (written >> 32) as u32)
+    let value = __souther_int_value(number);
+    built(|| Some(souther_text::written(value)))
 }
 
 /// `String.split(sep, s)`, keeping every empty piece. An empty separator gives the whole string.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_split(separator: u32, text: u32, descriptor: u32) -> u32 {
-    let bytes = __souther_string_bytes(text);
-    let length = __souther_string_length(text);
-    let width = __souther_string_length(separator);
-    if width == 0 {
-        let out = __souther_list(descriptor, 1);
-        __souther_list_set(out, 0, __souther_string(bytes, length));
-        return out;
-    }
-    let mut pieces = 1;
-    let mut at = 0;
-    while at + width <= length {
-        if same(bytes + at, __souther_string_bytes(separator), width) {
-            pieces += 1;
-            at += width;
-        } else {
-            at += 1;
-        }
-    }
-    let out = __souther_list(descriptor, pieces);
-    let mut piece = 0;
-    let mut start = 0;
-    at = 0;
-    while at + width <= length {
-        if same(bytes + at, __souther_string_bytes(separator), width) {
-            __souther_list_set(out, piece, __souther_string(bytes + start, at - start));
-            piece += 1;
-            at += width;
-            start = at;
-        } else {
-            at += 1;
-        }
-    }
-    __souther_list_set(out, piece, __souther_string(bytes + start, length - start));
-    out
+    strings(descriptor, &souther_text::split(held(separator), held(text)))
 }
 
-/// `String.join(sep, xs)`, canonicalized: a seam the separator makes can leave NFC as one `++`
-/// makes can. A list can hold one string many times over, so the joined length is measured first.
+/// `String.join(sep, xs)`, canonicalized where a seam needs it, and an end to the call where the
+/// joined text has no place, measured as it is built.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_join(separator: u32, texts: u32) -> u32 {
-    let held = __souther_list_length(texts);
-    let mut pieces = heap::vec::Vec::with_capacity(2 * held as usize);
-    for i in 0..held {
-        if i > 0 {
-            pieces.push(str_of(separator));
-        }
-        pieces.push(str_of(__souther_list_get(texts, i)));
-    }
-    notation::joined(&pieces)
+    let pieces = texts_of(texts);
+    built(|| souther_text::join(held(separator), pieces.iter().copied(), holds()))
 }
 
 /// `String.concat(xs)`, which is `join` with nothing between.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_concat_all(texts: u32) -> u32 {
-    __souther_string_join(made(""), texts)
+    let pieces = texts_of(texts);
+    built(|| souther_text::join(Text::held(""), pieces.iter().copied(), holds()))
 }
 
 /// `String.replace(target, replacement, s)`. An empty target leaves the string alone.
-/// Canonicalized, since a replacement makes the seam `++` does; a long replacement for a short
-/// target lengthens the text once per occurrence, so the answer is measured first.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_replace(target: u32, with: u32, text: u32) -> u32 {
-    let wanted = str_of(target);
-    if wanted.is_empty() {
+    if __souther_string_length(target) == 0 {
         return text;
     }
-    let held = str_of(text);
-    let occurrences = held.matches(wanted).count() as i64;
-    let longer_by = notation::length_of(with) as i64 - notation::length_of(target) as i64;
-    holds((notation::length_of(text) as i64 + occurrences * longer_by) as u64);
-    canonical(&held.replace(wanted, str_of(with)))
+    built(|| souther_text::replace(held(target), held(with), held(text), holds()))
 }
 
 /// `String.characters(s)`: one string per code point.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_characters(text: u32, descriptor: u32) -> u32 {
-    let held = str_of(text);
-    let out = __souther_list(descriptor, code_points(text));
-    for (i, (at, character)) in held.char_indices().enumerate() {
-        __souther_list_set(out, i as u32, made(&held[at..at + character.len_utf8()]));
-    }
-    out
+    strings(descriptor, &souther_text::characters(held(text)))
 }
 
 /// `String.codePoints(s)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_code_points(text: u32, descriptor: u32) -> u32 {
-    let out = __souther_list(descriptor, code_points(text));
-    for (i, character) in str_of(text).chars().enumerate() {
-        __souther_list_set(out, i as u32, __souther_int(character as i64));
+    let points = souther_text::code_points_of(held(text));
+    let out = __souther_list(descriptor, points.len() as u32);
+    for (i, point) in points.into_iter().enumerate() {
+        __souther_list_set(out, i as u32, __souther_int(point));
     }
     out
 }
@@ -565,37 +386,9 @@ pub unsafe extern "C" fn __souther_int_remainder(dividend: u32, divisor: u32, ab
 /// `String.toInt(s)`: the whole number the text is, or the case it is not one.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_string_to_int(text: u32, absent: u32) -> u32 {
-    let bytes = __souther_string_bytes(text);
-    let length = __souther_string_length(text);
-    if length == 0 {
-        return value::__souther_unit(absent);
-    }
-    let negative = core::ptr::read(bytes as *const u8) == b'-';
-    let positive = core::ptr::read(bytes as *const u8) == b'+';
-    let mut at = u32::from(negative || positive);
-    if at == length {
-        return value::__souther_unit(absent);
-    }
-    let mut magnitude: u128 = 0;
-    while at < length {
-        let digit = core::ptr::read((bytes + at) as *const u8);
-        if !digit.is_ascii_digit() {
-            return value::__souther_unit(absent);
-        }
-        magnitude = magnitude * 10 + (digit - b'0') as u128;
-        if magnitude > 1u128 << 63 {
-            return value::__souther_unit(absent);
-        }
-        at += 1;
-    }
-    let limit = if negative { 1u128 << 63 } else { i64::MAX as u128 };
-    if magnitude > limit {
-        return value::__souther_unit(absent);
-    }
-    if negative {
-        __souther_int((magnitude as i128).wrapping_neg() as i64)
-    } else {
-        __souther_int(magnitude as i64)
+    match souther_text::integer(held(text)) {
+        Some(number) => __souther_int(number),
+        None => value::__souther_unit(absent),
     }
 }
 
@@ -909,53 +702,21 @@ pub unsafe extern "C" fn __souther_list_range(first: u32, last: u32, descriptor:
     out
 }
 
-/// How many code points a string holds.
-unsafe fn code_points(text: u32) -> u32 {
-    notation::length_of(text)
+/// A list of strings, each holding one of these pieces of text.
+unsafe fn strings(descriptor: u32, pieces: &[Text]) -> u32 {
+    let out = __souther_list(descriptor, pieces.len() as u32);
+    for (i, piece) in pieces.iter().enumerate() {
+        __souther_list_set(out, i as u32, made(piece.as_str()));
+    }
+    out
 }
 
-/// The byte a code point index stands at. Out of range ends the call, wherever it was written.
-///
-/// A text with as many code points as bytes has one byte per code point, so the index is the byte
-/// and nothing is walked.
-unsafe fn offset_of(text: u32, index: i64, held: u32) -> u32 {
-    if index < 0 || index > held as i64 {
-        abort(REASON_INVALID_BOUNDS, 0, index as u64, held as u64);
-    }
-    if held == __souther_string_length(text) {
-        return index as u32;
-    }
-    let held = str_of(text);
-    held.char_indices().nth(index as usize).map_or(held.len(), |(at, _)| at) as u32
-}
-
-unsafe fn index_of(text: u32, part: u32) -> Option<u32> {
-    let width = __souther_string_length(part);
-    let length = __souther_string_length(text);
-    if width > length {
-        return None;
-    }
-    for at in 0..=(length - width) {
-        if same(
-            __souther_string_bytes(text) + at,
-            __souther_string_bytes(part),
-            width,
-        ) {
-            return Some(at);
-        }
-    }
-    None
-}
-
-unsafe fn same(left: u32, right: u32, length: u32) -> bool {
-    for i in 0..length as usize {
-        if core::ptr::read((left as usize + i) as *const u8)
-            != core::ptr::read((right as usize + i) as *const u8)
-        {
-            return false;
-        }
-    }
-    true
+/// The text of each string a list of strings holds, in order: read before anything is built from
+/// them, so that what is built stands where [`built`] began it.
+unsafe fn texts_of(list: u32) -> heap::vec::Vec<Text<'static>> {
+    (0..__souther_list_length(list))
+        .map(|i| held(__souther_list_get(list, i)))
+        .collect()
 }
 
 /// `Set.empty`, `Set.singleton(value)` and the rest of what a set is asked for.
