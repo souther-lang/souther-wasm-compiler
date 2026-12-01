@@ -580,7 +580,7 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
 
             assertThat(ran.status()).describedAs(String.join(" ", writing)).isEqualTo(1);
             assertThat(ran.complained()).describedAs(String.join(" ", writing))
-                    .contains("the modules shared.money and shared_money would both be")
+                    .contains("to both the module shared.money and the module shared_money")
                     .doesNotContain("does not write that yet");
             assertThat(into).describedAs(String.join(" ", writing)).doesNotExist();
             assertThat(offers).describedAs(String.join(" ", writing)).doesNotExist();
@@ -590,7 +590,7 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
 
         assertThat(core.status()).isEqualTo(1);
         assertThat(core.complained()).contains("this backend does not write that yet")
-                .doesNotContain("would both be");
+                .doesNotContain("to both the module");
         assertThat(into).doesNotExist();
     }
 

@@ -5,7 +5,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import souther.wasm.abi.RuntimeAbi;
 import souther.wasm.emit.ComponentWriter;
@@ -516,12 +515,8 @@ public final class Component {
      * @throws ProgramRefused where the module's name comes to none an interface writes
      */
     static String writable(String module) {
-        String held = interfaceName(module.replace('.', '-'));
-        if (!WRITABLE.matcher(held).matches()) {
-            throw new ProgramRefused(module + " comes to " + held
-                    + ", which is not a name an interface writes");
-        }
-        return held;
+        return InterfaceNames.refusedUnlessWritable(interfaceName(module.replace('.', '-')),
+                "the module " + module);
     }
 
     /**
@@ -542,25 +537,19 @@ public final class Component {
      * @param ends whether the interface's functions answer a call that ended as {@link #ENDED},
      *     which the component's own do and what it asks for does not
      * @throws ProgramRefused where one of them cannot be named in the interface
+     * @throws IllegalArgumentException where one of them is handed twice
      */
     static void namesIn(String module, Collection<String> behaviors, boolean ends) {
-        Map<String, String> already = new LinkedHashMap<>();
+        InterfaceNames names = new InterfaceNames("the interface of " + module);
+        if (ends) {
+            for (Declared record : RECORDS) {
+                names.give(record.name(), record, "the record of what a call that ended answers");
+            }
+        }
         for (String behavior : behaviors) {
-            String crossing = interfaceName(behavior);
-            if (!WRITABLE.matcher(crossing).matches()) {
-                throw new ProgramRefused(behavior + " comes to " + crossing
-                        + ", which is not a name an interface writes");
-            }
-            if (ends && RECORDS.stream().anyMatch(record -> record.name().equals(crossing))) {
-                throw new ProgramRefused(module + " declares " + behavior
-                        + ", which an interface would name " + crossing + ", the name it gives"
-                        + " a record of what a call that ended answers");
-            }
-            String taken = already.put(crossing, behavior);
-            if (taken != null) {
-                throw new ProgramRefused(module + " declares " + taken + " and "
-                        + behavior + ", which an interface would name " + crossing + " both times");
-            }
+            String written = module + "." + behavior;
+            names.give(InterfaceNames.refusedUnlessWritable(interfaceName(behavior), written),
+                    behavior, written);
         }
     }
 
@@ -594,7 +583,6 @@ public final class Component {
     }
 
     /** The shape a name has to have for an interface to be able to write it down. */
-    private static final Pattern WRITABLE = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
 
     /** The names the generated core functions a component lifts are exported under. */
     public static final class Lifted {

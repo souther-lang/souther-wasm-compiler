@@ -3,7 +3,9 @@ package souther.wasm.link;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
 import souther.wasm.lower.WasmCompiler;
@@ -87,6 +89,84 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 .hasMessageContaining("demo.SkuCode")
                 .hasMessageContaining("demo.Sku_code")
                 .hasMessageContaining("sku-code");
+    }
+
+    /**
+     * Two things Souther tells apart that one scope of a typed interface would give one name, in
+     * every scope whose names are made from what Souther wrote: a record's fields, a function's
+     * parameters, a union's cases, and a module's types interface, where a type and the answer of
+     * a behavior nobody named meet whichever of the two takes the name first.
+     */
+    @Test
+    void refusesTwoThingsSoutherTellsApartInEveryScopeTheirNamesAreMadeIn() {
+        Map<String, String> programs = new LinkedHashMap<>();
+        programs.put("the record demo.Line", """
+                module demo exposing ( Line, total )
+
+                data Line = { withVat: Int, with_vat: Int }
+
+                behavior total : (line: Line) -> Int
+
+                let total (line) = line.withVat
+                """);
+        programs.put("the parameters of demo.priced", """
+                module demo exposing ( priced )
+
+                behavior priced : (withVat: Int, with_vat: Int) -> Int
+
+                let priced (withVat, with_vat) = withVat
+                """);
+        programs.put("the cases of demo.Code", """
+                module demo exposing ( Code, read )
+
+                data SkuCode
+
+                data Sku_code
+
+                data Code = SkuCode | Sku_code
+
+                behavior read : (code: Code) -> Int
+
+                let read (code) = 1
+                """);
+        // The type takes foo-result before the answer is declared: it is what foo takes.
+        programs.put("demo.Foo_result and the answer of demo.foo", """
+                module demo exposing ( Foo_result, foo )
+
+                data Red
+
+                data Green
+
+                data Foo_result = { n: Int }
+
+                behavior foo : (given: Foo_result) -> Red | Green
+
+                let foo (given) = if given.n > 0 then Red else Green
+                """);
+        // The answer takes foo-result before the type is declared: only a later behavior names it.
+        programs.put("the answer of demo.foo and demo.Foo_result", """
+                module demo exposing ( Foo_result, foo, bar )
+
+                data Red
+
+                data Green
+
+                data Foo_result = { n: Int }
+
+                behavior foo : (n: Int) -> Red | Green
+
+                behavior bar : (given: Foo_result) -> Int
+
+                let foo (n) = if n > 0 then Red else Green
+
+                let bar (given) = given.n
+                """);
+
+        programs.forEach((said, source) ->
+                assertThatThrownBy(() -> WasmCompiler.typedOffering(Compiled.program(List.of(source))))
+                        .describedAs(said)
+                        .isInstanceOf(ProgramRefused.class)
+                        .hasMessageContaining(said));
     }
 
     @Test

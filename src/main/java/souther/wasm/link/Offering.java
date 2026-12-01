@@ -37,7 +37,13 @@ public record Offering(Map<String, Map<String, String>> behaviors,
      * without one, and a program is not refused for a name it would have had in an interface it
      * is not written as.
      *
+     * <p>Two things the program declares apart and an interface would name alike are the
+     * program's to answer for. One thing handed twice — a behavior reached out for twice, which
+     * would be given two numbers to be called by — is not, and is refused as what made this was
+     * handed wrong ({@link InterfaceNames}).
+     *
      * @throws ProgramRefused where the program offers or asks for what an interface cannot name
+     * @throws IllegalArgumentException where one behavior is handed twice
      */
     public Offering {
         behaviors = inOrder(behaviors);
@@ -63,14 +69,9 @@ public record Offering(Map<String, Map<String, String>> behaviors,
      * @throws ProgramRefused where two of the program's modules come to one interface name
      */
     static void apart(Collection<String> modules, UnaryOperator<String> named) {
-        Map<String, String> already = new LinkedHashMap<>();
+        InterfaceNames interfaces = new InterfaceNames("one package");
         for (String module : modules) {
-            String interfaceName = named.apply(module);
-            String taken = already.put(interfaceName, module);
-            if (taken != null) {
-                throw new ProgramRefused("the modules " + taken + " and " + module
-                        + " would both be the interface " + interfaceName);
-            }
+            interfaces.give(named.apply(module), module, "the module " + module);
         }
     }
 

@@ -167,10 +167,10 @@ class AComponentSaysWhatEachModuleOffersTest {
 
             assertThatThrownBy(() -> Compiled.component(behavior))
                     .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("declares " + behaviorName);
+                    .hasMessageContaining("demo." + behaviorName);
             assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(behavior)))
                     .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("declares " + behaviorName);
+                    .hasMessageContaining("demo." + behaviorName);
         }
         for (String typeName : List.of("Ended", "InvalidAnswer")) {
             CheckedProgram type = Compiled.program(List.of("""
@@ -181,10 +181,10 @@ class AComponentSaysWhatEachModuleOffersTest {
 
             assertThatThrownBy(() -> Compiled.component(type))
                     .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("declares " + typeName);
+                    .hasMessageContaining("demo." + typeName);
             assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(type)))
                     .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("declares " + typeName);
+                    .hasMessageContaining("demo." + typeName);
         }
     }
 
@@ -342,7 +342,7 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         assertThatThrownBy(() -> Compiled.component(ended))
                 .isInstanceOf(ProgramRefused.class)
-                .hasMessageContaining("declares ended");
+                .hasMessageContaining("demo.ended");
         assertThatThrownBy(() -> Compiled.component(twice))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("with-vat");
