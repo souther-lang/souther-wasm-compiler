@@ -29,7 +29,6 @@ import souther.compiler.types.TypeSymbol;
 import souther.compiler.types.ValueName;
 import souther.runtime.ConstraintViolation;
 import souther.runtime.EnsuresFailure;
-import souther.runtime.InvariantFailure;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -52,7 +51,8 @@ import tools.jackson.databind.node.ObjectNode;
  * argument or an answer of a declared type through that type's own codec, and an answer of an
  * anonymous union through the encoder written for that behavior's union, which is the one that
  * writes the case it is. A shape no case here needs is refused, so a fixture that grows one fails
- * here until this reads it.
+ * here until this reads it; {@code conformance/behaviors/README.md} says which shapes a case may
+ * state.
  *
  * <p>How a call ended is read off what the runtime carries, never off a message: a
  * {@link ConstraintViolation} carries the failure it is, and one whose failure says which rule was
@@ -110,19 +110,15 @@ final class JvmCalling implements BehaviorCases.Calling {
         return new BehaviorCases.Outcome.Answered(document);
     }
 
-    /** What a call that threw ended with, where the runtime says which rule was not held. */
+    /**
+     * What a call that threw ended with, where the runtime says which rule was not held: an
+     * {@link EnsuresFailure}, the one reason a case here ends for. A failure of another kind, or a
+     * violation carrying none, is thrown as it stands until a case asks this to read it.
+     */
     private static BehaviorCases.Outcome endedBy(Throwable thrown) {
-        if (thrown instanceof ConstraintViolation violation) {
-            switch (violation.failure()) {
-                case EnsuresFailure _ -> {
-                    return new BehaviorCases.Outcome.Ended(AbortKind.ENSURES_NOT_HELD.name());
-                }
-                case InvariantFailure _ -> {
-                    return new BehaviorCases.Outcome.Ended(AbortKind.INVARIANT_NOT_HELD.name());
-                }
-                case null -> {
-                }
-            }
+        if (thrown instanceof ConstraintViolation violation
+                && violation.failure() instanceof EnsuresFailure) {
+            return new BehaviorCases.Outcome.Ended(AbortKind.ENSURES_NOT_HELD.name());
         }
         if (thrown instanceof RuntimeException unchecked) {
             throw unchecked;
@@ -294,12 +290,6 @@ final class JvmCalling implements BehaviorCases.Calling {
                 }
                 yield written.asLong();
             }
-            case BOOL -> {
-                if (!written.isBoolean()) {
-                    throw new AssertionError(written + " is no Bool");
-                }
-                yield written.asBoolean();
-            }
             default -> throw new AssertionError("a " + scalar + ", which no case here hands yet");
         };
     }
@@ -311,7 +301,7 @@ final class JvmCalling implements BehaviorCases.Calling {
         try {
             encoded = switch (output) {
                 case CheckedBoundaryOutput.Scalar(LeafScalar scalar)
-                        when scalar == LeafScalar.INT || scalar == LeafScalar.BOOL -> answer;
+                        when scalar == LeafScalar.INT -> answer;
                 case CheckedBoundaryOutput.Nominal(TypeSymbol type) ->
                         encoded(new GeneratedClass.Value(type), answer);
                 case CheckedBoundaryOutput.Cases _ -> encoded(new GeneratedClass.BehaviorResult(
