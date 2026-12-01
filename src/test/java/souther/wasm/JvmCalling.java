@@ -185,7 +185,7 @@ final class JvmCalling implements BehaviorCases.Calling {
             if (answer == null) {
                 throw new AssertionError("the case gives no answer for " + named);
             }
-            return answerOf(behavior.signature().output(), answer);
+            return answerOf(behavior, answer);
         };
         GeneratedClass.BehaviorInterface of = new GeneratedClass.BehaviorInterface(
                 behavior.name().module(), behavior.name().name());
@@ -218,13 +218,15 @@ final class JvmCalling implements BehaviorCases.Calling {
         return handed;
     }
 
-    /** What a host answers, as the behavior answers it. */
-    private Object answerOf(CheckedBoundaryOutput output, JsonNode answer) {
+    /** What a host answers, as {@code behavior} answers it. */
+    private Object answerOf(CheckedBehavior behavior, JsonNode answer) {
+        CheckedBoundaryOutput output = behavior.signature().output();
         try {
             return switch (output) {
                 case CheckedBoundaryOutput.Scalar(LeafScalar scalar) -> scalarOf(scalar, answer);
                 case CheckedBoundaryOutput.Nominal(TypeSymbol type) -> decoded(type, answer);
-                case CheckedBoundaryOutput.Cases cases -> caseOf(cases, answer);
+                case CheckedBoundaryOutput.Cases cases ->
+                        caseOf(behavior.name().module(), cases, answer);
                 default -> throw new AssertionError("an answer of " + output.type()
                         + ", which no case here gives yet");
             };
@@ -235,11 +237,11 @@ final class JvmCalling implements BehaviorCases.Calling {
 
     /**
      * The case of an anonymous union {@code answer} is: the leaf its tag names, read by that leaf's
-     * own decoder from the object the tag stands in. Only a product this module declares is the
-     * union's value as it stands; any other leaf is reached through a bridge, which no case here
-     * needs, and is refused.
+     * own decoder from the object the tag stands in. Only a product {@code unionModule}, the module
+     * the union is written in, declares is the union's value as it stands; any other leaf is reached
+     * through a bridge, which no case here needs, and is refused.
      */
-    private Object caseOf(CheckedBoundaryOutput.Cases cases, JsonNode answer)
+    private Object caseOf(String unionModule, CheckedBoundaryOutput.Cases cases, JsonNode answer)
             throws ReflectiveOperationException {
         if (!(cases.representation() instanceof CheckedAlternativesForm.Discriminated form)) {
             throw new AssertionError("an answer of " + cases.type()
@@ -249,6 +251,10 @@ final class JvmCalling implements BehaviorCases.Calling {
         TypeSymbol leaf = cases.cases().stream().filter(each -> each.name().equals(tag))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError(answer + " is no case of " + cases.type()));
+        if (!(leaf instanceof TypeSymbol.AtModule at) || !at.module().equals(unionModule)) {
+            throw new AssertionError("a case " + leaf + " declared outside " + unionModule
+                    + ", which reaches the union through a bridge no case here gives yet");
+        }
         if (!(dataOf(leaf) instanceof CheckedData.Product)) {
             throw new AssertionError("a case " + leaf + " that is not a product, which no case"
                     + " here gives yet");
