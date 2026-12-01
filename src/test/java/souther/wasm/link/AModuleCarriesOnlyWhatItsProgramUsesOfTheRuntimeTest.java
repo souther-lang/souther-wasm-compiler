@@ -34,7 +34,7 @@ import souther.wasm.emit.WasmTreeShaker;
  * let as much again through unseen, so these are held to what they are now.
  *
  * <p>Every module reads its arguments as a document, with the reader both runtimes read documents
- * with (souther-json-syntax), which is about 3.5 KB more than the reader written here was: the
+ * with (souther-json-syntax), which is about 4.5 KB more than the reader written here was: the
  * events a reader is handed, and an object refused for naming a member twice. Each bound moved
  * with it, by the margin it had.
  */

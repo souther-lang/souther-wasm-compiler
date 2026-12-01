@@ -207,12 +207,13 @@ class TheRuntimeReadsJsonAsTheDocumentWroteItTest {
     @Test
     void readsAsManyContainersSideBySideAsADocumentHolds() {
         // How deep a value stands is what is bounded, not how many containers a document holds.
-        // A list of a thousand records each holding a list is two containers deep.
-        String written = "[" + "{\"tags\":[\"a\"]},".repeat(999) + "{\"tags\":[\"a\"]}]";
+        // A list of records each holding a list is two containers deep, however many there are:
+        // one more than a document may be nested deep is enough to say so.
+        String written = "[" + "{\"tags\":[\"a\"]},".repeat(200) + "{\"tags\":[\"a\"]}]";
         Running runtime = Running.bareRuntime();
 
         int array = parsed(runtime, written);
-        assertThat(runtime.call(RuntimeAbi.JSON_LENGTH, array)).isEqualTo(1000);
+        assertThat(runtime.call(RuntimeAbi.JSON_LENGTH, array)).isEqualTo(201);
     }
 
     @Test
