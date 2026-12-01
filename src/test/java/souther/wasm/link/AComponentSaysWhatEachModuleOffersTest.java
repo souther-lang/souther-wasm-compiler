@@ -151,38 +151,24 @@ class AComponentSaysWhatEachModuleOffersTest {
                         + "    %line-item: func(value: string) -> result<string, ended>;\n  }\n");
     }
 
+    /**
+     * Refused where the offering is made, which a component and its text are both written from,
+     * so the offering is all that is asked: no compile, and no component or text written.
+     */
     @Test
     void refusesABehaviorOrATypeAnInterfaceWouldNameAsARecordOfWhatACallThatEndedAnswers() {
         // Every record an interface declares, whichever way Souther spells what comes to its name.
         assertThat(Component.RECORDS).extracting(Component.Declared::name)
                 .containsExactly("invalid-answer", "ended");
         for (String behaviorName : List.of("ended", "invalidAnswer", "invalid_answer")) {
-            CheckedProgram behavior = Compiled.program(List.of("""
-                    module demo
-
-                    behavior %1$s : (n: Int) -> Int
-
-                    let %1$s (n) = n
-                    """.formatted(behaviorName)));
-
-            assertThatThrownBy(() -> Compiled.component(behavior))
-                    .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("demo." + behaviorName);
-            assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(behavior)))
+            assertThatThrownBy(() -> Offering.ofBehaviors(
+                    Map.of("demo", Map.of(behaviorName, "demo." + behaviorName))))
                     .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining("demo." + behaviorName);
         }
         for (String typeName : List.of("Ended", "InvalidAnswer")) {
-            CheckedProgram type = Compiled.program(List.of("""
-                    module demo
-
-                    data %s = String
-                    """.formatted(typeName)));
-
-            assertThatThrownBy(() -> Compiled.component(type))
-                    .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("demo." + typeName);
-            assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(type)))
+            assertThatThrownBy(() -> new Offering(Map.of(),
+                    Map.of("demo", Map.of(typeName, "demo." + typeName)), List.of()))
                     .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining("demo." + typeName);
         }
@@ -190,27 +176,14 @@ class AComponentSaysWhatEachModuleOffersTest {
 
     @Test
     void refusesTwoModulesOnePackageWouldCallByOneInterface() {
-        CheckedProgram program = Compiled.program(List.of("""
-                module shared.money
+        Map<String, Map<String, String>> behaviors = new LinkedHashMap<>();
+        behaviors.put("shared.money", Map.of("one", "shared.money.one"));
+        behaviors.put("shared_money", Map.of("two", "shared_money.two"));
 
-                behavior one : (n: Int) -> Int
-
-                let one (n) = n
-                """, """
-                module shared_money
-
-                behavior two : (n: Int) -> Int
-
-                let two (n) = n
-                """));
-
-        assertThatThrownBy(() -> Compiled.component(program))
+        assertThatThrownBy(() -> Offering.ofBehaviors(behaviors))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("shared.money")
                 .hasMessageContaining("shared_money")
-                .hasMessageContaining("souther:program/shared-money");
-        assertThatThrownBy(() -> WitText.of(WasmCompiler.offering(program)))
-                .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("souther:program/shared-money");
     }
 
@@ -233,15 +206,11 @@ class AComponentSaysWhatEachModuleOffersTest {
 
     @Test
     void refusesTwoTypesOneInterfaceWouldCallByOneName() {
-        CheckedProgram program = Compiled.program(List.of("""
-                module demo
+        Map<String, String> types = new LinkedHashMap<>();
+        types.put("SkuCode", "demo.SkuCode");
+        types.put("Sku_code", "demo.Sku_code");
 
-                data SkuCode = String
-
-                data Sku_code = String
-                """));
-
-        assertThatThrownBy(() -> Compiled.component(program))
+        assertThatThrownBy(() -> new Offering(Map.of(), Map.of("demo", types), List.of()))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("SkuCode")
                 .hasMessageContaining("Sku_code")
@@ -340,26 +309,27 @@ class AComponentSaysWhatEachModuleOffersTest {
                 let doubled (n, ended) = ended(n) * 2
                 """));
 
-        assertThatThrownBy(() -> Compiled.component(ended))
+        // Which behaviors are offered is read off the program, and the names are refused where
+        // the offering is made, so the offering is all that is asked of each.
+        assertThatThrownBy(() -> WasmCompiler.offering(ended))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("demo.ended");
-        assertThatThrownBy(() -> Compiled.component(twice))
+        assertThatThrownBy(() -> WasmCompiler.offering(twice))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("with-vat");
-        assertThat(offered(Compiled.component(kept)).get("souther:program/demo"))
-                .containsExactly("doubled");
+        Offering keeping = WasmCompiler.offering(kept);
+        assertThat(keeping.behaviors().get("demo")).containsOnlyKeys("doubled");
+        assertThat(keeping.reaches()).containsExactly(new Component.Reach("demo", "ended"));
     }
 
     @Test
     void refusesTwoBehaviorsOneInterfaceWouldCallByOneName() {
-        byte[] core = Compiled.module(oneBehavior());
-
         for (String[] pair : new String[][] {{"doubled", "Doubled"}, {"withVat", "with_vat"}}) {
             Map<String, String> both = new LinkedHashMap<>();
             both.put(pair[0], "demo." + pair[0]);
             both.put(pair[1], "demo." + pair[1]);
 
-            assertThatThrownBy(() -> Component.around(core, Map.of("demo", both)))
+            assertThatThrownBy(() -> Offering.ofBehaviors(Map.of("demo", both)))
                     .describedAs(pair[0] + " beside " + pair[1])
                     .isInstanceOf(ProgramRefused.class)
                     .hasMessageContaining(Component.interfaceName(pair[0]));
@@ -371,8 +341,7 @@ class AComponentSaysWhatEachModuleOffersTest {
         Map<String, String> named = new LinkedHashMap<>();
         named.put("_hidden", "demo._hidden");
 
-        assertThatThrownBy(() -> Component.around(
-                        Compiled.module(oneBehavior()), Map.of("demo", named)))
+        assertThatThrownBy(() -> Offering.ofBehaviors(Map.of("demo", named)))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("not a name an interface writes");
     }

@@ -16,7 +16,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
-import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.function.UnaryOperator;
 import java.util.jar.JarEntry;
@@ -135,12 +134,14 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
     }
 
     /**
-     * A jar whose runtime is of another ABI, or that carries none, is a backend built wrong, and
-     * the program it is handed is a right one. So the command does not answer as for a program
-     * refused, nor say anything as one: what it found goes on to the command line as thrown, which
-     * says it as a failure of its own with everything that caused it ({@link TargetCommand}).
-     * Read off the jar as the CLI loads it, because the runtime a command links against is the one
-     * its own jar carries, and a copy of it anywhere else is not the one that went wrong.
+     * A jar whose runtime is of another ABI is a backend built wrong, and the program it is handed
+     * is a right one. So the command does not answer as for a program refused, nor say anything as
+     * one: what it found goes on to the command line as thrown, which says it as a failure of its
+     * own with everything that caused it ({@link TargetCommand}). The link throws it as
+     * {@link IllegalArgumentException}, which the command once read as the program refused; a
+     * command that read any failure of its own so would fail here too, so one jar built wrong is
+     * asked and not one for each way of building it wrong. Read off the jar as the CLI loads it,
+     * because the runtime a command links against is the one its own jar carries.
      */
     @Test
     void aJarBuiltWrongIsSaidAsTheBackendsOwnFailureAndNotAsTheProgramRefused(
@@ -152,22 +153,15 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
             runtime[at + 3] = (byte) (RuntimeAbi.VERSION - 1);
             return runtime;
         });
-        Path noRuntime = withRuntime(backend(), room.resolve("no-runtime.jar"), runtime -> null);
+        Path directory = Files.createDirectories(room.resolve("run"));
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
 
-        for (var built : List.of(
-                Map.entry(anotherAbi, "this runtime is ABI " + (RuntimeAbi.VERSION - 1)),
-                Map.entry(noRuntime, "this build carries no runtime module"))) {
-            Path directory = Files.createDirectories(
-                    room.resolve(built.getKey().getFileName() + ".run"));
-            ByteArrayOutputStream printed = new ByteArrayOutputStream();
-
-            assertThatThrownBy(() -> compiled(built.getKey(), directory, printed))
-                    .as(built.getKey().getFileName().toString())
-                    .hasMessageContaining(built.getValue());
-            assertThat(printed.toString(StandardCharsets.UTF_8))
-                    .as("said by the command, as a program refused is").isEmpty();
-            assertThat(directory.resolve("out/adding.wasm")).doesNotExist();
-        }
+        assertThatThrownBy(() -> compiled(anotherAbi, directory, printed))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("this runtime is ABI " + (RuntimeAbi.VERSION - 1));
+        assertThat(printed.toString(StandardCharsets.UTF_8))
+                .as("said by the command, as a program refused is").isEmpty();
+        assertThat(directory.resolve("out/adding.wasm")).doesNotExist();
     }
 
     /**
@@ -211,10 +205,7 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
 
     private static final String RUNTIME = "souther/wasm/runtime.wasm";
 
-    /**
-     * {@code jar} copied to {@code into} with its runtime module as {@code changed} answers it, or
-     * without one where it answers null.
-     */
+    /** {@code jar} copied to {@code into} with its runtime module as {@code changed} answers it. */
     private static Path withRuntime(Path jar, Path into, UnaryOperator<byte[]> changed)
             throws IOException {
         boolean carried = false;
@@ -228,9 +219,6 @@ class TheBackendJarIsWhatTheCliLoadsBesideItsOwnCompilerIT {
                 if (entry.getName().equals(RUNTIME)) {
                     carried = true;
                     held = changed.apply(held);
-                    if (held == null) {
-                        continue;
-                    }
                 }
                 to.putNextEntry(new ZipEntry(entry.getName()));
                 to.write(held);
