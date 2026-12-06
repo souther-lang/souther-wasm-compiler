@@ -161,6 +161,39 @@ describe("a value of the binding's types", () => {
     assert.equal(handed(GONE, { value: 1n }), "{}");
   });
 
+  // Whatever object meets a record's type, what is written of it is what TypeScript reads of its
+  // fields: an own property, a getter or data a prototype holds, of a Map or of anything else.
+  it("is what TypeScript reads of each field, however the object holds it", () => {
+    class Titled {
+      readonly body = "b";
+      get title() {
+        return "t";
+      }
+    }
+    class Prototyped {
+      readonly body = "b";
+      declare readonly title: string;
+    }
+    Object.defineProperty(Prototyped.prototype, "title", { value: "t" });
+    class Mapped extends Map<string, bigint> {
+      readonly body = "b";
+      readonly title = "t";
+    }
+    const bare = Object.assign(Object.create(null) as object, { body: "b", title: "t" });
+    const inherited = Object.assign(Object.create({ title: "t" }) as object, { body: "b" });
+    const proxied = new Proxy({ body: "b", title: "t" }, {});
+    for (const each of [new Titled(), new Prototyped(), new Mapped([["body", 1n]]), bare, inherited, proxied]) {
+      const read = each as { body: string; title: string };
+      assert.deepEqual([read.body, read.title], ["b", "t"]);
+      assert.equal(handed(NOTE, each), '{"body":"b","title":"t"}', each.constructor?.name ?? "no prototype");
+    }
+  });
+
+  // An array's hole is no element of nothing: it is left for Raoh, which refuses it.
+  it("leaves a hole in an array a hole", () => {
+    assert.throws(() => handed({ is: "list", of: { is: "option", of: INT } }, new Array(1)), /no element at 0/);
+  });
+
   it("reads each member once, a getter's included", () => {
     let reads = 0;
     class Read {
@@ -188,14 +221,52 @@ describe("a form's value", () => {
   const KINDS: unknown[] = [null, true, "x", 1n, [], [1n], [["a", 1n], ["a", 2n]], {}, new Map(),
     new Map([["a", "x"]]), { body: "b", other: 1n }, { type: "Note", body: "b", other: 1n },
     { type: "Gone", value: 1n }, { type: "Int", value: "x", other: 1n }, { type: "None" },
-    { counts: [["a", 1n]], notes: { body: "b" }, other: 1n }, [{ body: "b", other: 1n }]];
+    { counts: [["a", 1n]], notes: { body: "b" }, other: 1n }, [{ body: "b", other: 1n }], ...observed()];
 
+  /**
+   * Objects JavaScript can be asked of in more than one way, each holding text where a field is:
+   * a `Map` whose iterator and `entries()` answer differently, a `Map` with members of its own, an
+   * instance whose field a prototype's getter answers, an own getter, no prototype, a member that
+   * is `undefined`, and an array with a hole.
+   */
+  function observed(): unknown[] {
+    class Filtered extends Map<string, string> {
+      override [Symbol.iterator](): MapIterator<[string, string]> {
+        return new Map<string, string>().entries();
+      }
+    }
+    class Owning extends Map<string, string> {
+      readonly body = "b";
+    }
+    class Titled {
+      readonly body = "b";
+      get title() {
+        return "t";
+      }
+    }
+    const [getter] = counted({ body: "b" });
+    return [new Filtered([["body", "b"], ["type", "Note"]]), new Owning([["title", "t"]]), new Titled(), getter,
+      Object.assign(Object.create(null) as object, { body: "b" }), { body: "b", title: undefined },
+      new Map([["body", "b"], ["title", undefined]]), new Array(1)];
+  }
+
+  /** What Raoh writes of `value`, or what it says when it refuses it. */
+  function outcome(write: () => string): string {
+    try {
+      return write();
+    } catch (refused) {
+      return `refused: ${(refused as Error).message}`;
+    }
+  }
+
+  // Raoh is what says what a value nothing typed is, so what a form hands over is held to what
+  // Raoh writes of the value as it was given.
   it("is handed over as Raoh reads it, whatever kind it is where its type has any other", () => {
     for (const shape of SHAPES) {
       for (const value of KINDS) {
         for (const emptyAsNothing of [false, true]) {
-          assert.equal(formed(shape, value, emptyAsNothing), stringify(value),
-            `${JSON.stringify(shape)} of ${stringify(value)}`);
+          assert.equal(outcome(() => formed(shape, value, emptyAsNothing)), outcome(() => stringify(value)),
+            `${JSON.stringify(shape)} of ${outcome(() => stringify(value))}`);
         }
       }
     }

@@ -311,7 +311,11 @@ export function surfaceOf(module: WebAssembly.Module): [Surface, Uint8Array<Arra
     throw new Error(`this module carries ${held.length} ${SURFACE} sections, and the glue reads one`);
   }
   const bytes = new Uint8Array(held[0]);
-  const surface = JSON.parse(decoder.decode(bytes)) as Surface;
+  // Frozen all the way down: what a program reads of its surface when it is made, what it offers
+  // and how its values are read, holds for as long as the program does, so no one holding the
+  // surface can make it say something else.
+  const surface = JSON.parse(decoder.decode(bytes),
+    (_key, value: unknown) => typeof value === "object" && value !== null ? Object.freeze(value) : value) as Surface;
   if (surface.version !== READS.surface) {
     throw new Error(`this module's surface is version ${surface.version}, and this glue reads `
       + `version ${READS.surface}`);

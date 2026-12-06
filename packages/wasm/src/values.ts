@@ -101,7 +101,10 @@ export class Values {
         return this.#writtenDeclared(this.#declaration(shape), value);
       case "list":
       case "set":
-        return iterable(value) ? Array.from(value, (each) => this.written(shape.of, each)) : value;
+        // An array's hole is a place no element is at, which no type describes: it is left a hole,
+        // which Raoh refuses, and not made an element of nothing.
+        return Array.isArray(value) ? value.map((each) => this.written(shape.of, each))
+          : iterable(value) ? Array.from(value, (each) => this.written(shape.of, each)) : value;
       case "map":
         return iterable(value) ? entriesWritten(value, (each) => this.written(shape.value, each)) : value;
       case "option":
@@ -399,30 +402,33 @@ function isObject(value: unknown): value is object {
   }
 }
 
-/** An object's members as Raoh writes them to the module: a `Map`'s entries, or its own properties. */
+/**
+ * An object's members as Raoh observes them, which is what it writes to the module: a `Map`'s
+ * `entries()`, or the object's own enumerable properties. Raoh's `membersOf` reads them so and is
+ * not exported; a test holds this to what Raoh's `stringify` writes of every kind of object.
+ */
 function ownMembersOf(value: object): [string, unknown][] {
-  return value instanceof Map ? [...(value as Map<string, unknown>)] : Object.entries(value);
+  return value instanceof Map ? [...(value as Map<string, unknown>).entries()] : Object.entries(value);
 }
 
 /**
- * What reading `name` of `value` answers, as a value of a type declaring it answers it: a `Map`'s
- * entry, a property of the object's own, or a getter of a class it is an instance of. What a class
- * holds otherwise is a method, or the class itself under `constructor`, and what every object has
- * under the name is no field of the value's: each reads as nothing.
+ * What reading `name` of a record answers, as TypeScript reads a field of its type: whatever the
+ * object is, a `Map` included, since its type is a record and not a map. A property of its own, or
+ * one a prototype holds, a getter or data, is read; what `Object.prototype` holds, which every
+ * object answers, is no field of the value's. Nor is a function a prototype holds: no type a field
+ * has is a function, so that is a method, or the class itself under `constructor`. Each reads as
+ * nothing.
  */
 function fieldOf(value: object, name: string): unknown {
-  if (value instanceof Map) {
-    return (value as Map<string, unknown>).get(name);
-  }
-  if (Object.hasOwn(value, name)) {
-    return (value as Record<string, unknown>)[name];
-  }
-  for (let at = Object.getPrototypeOf(value) as object | null; at !== null && at !== Object.prototype;
-    at = Object.getPrototypeOf(at)) {
+  for (let at: object | null = value; at !== null && at !== Object.prototype; at = Object.getPrototypeOf(at)) {
     const held = Object.getOwnPropertyDescriptor(at, name);
-    if (held !== undefined) {
-      return held.get === undefined ? undefined : (value as Record<string, unknown>)[name];
+    if (held === undefined) {
+      continue;
     }
+    if (at !== value && typeof held.value === "function") {
+      return undefined;
+    }
+    return Reflect.get(value, name);
   }
   return undefined;
 }
