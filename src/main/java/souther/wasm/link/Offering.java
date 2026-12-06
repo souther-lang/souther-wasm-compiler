@@ -1,9 +1,9 @@
 package souther.wasm.link;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
@@ -27,10 +27,9 @@ public record Offering(Map<String, Map<String, String>> behaviors,
 
     /**
      * Copies what it is given in the order it was given, which is the order things are offered, and
-     * refuses what its interfaces could not be written as: two modules whose interfaces in one
-     * package would have one name, which a component cannot export or import two interfaces under
-     * and its text could not tell apart, and a module whose functions an interface could not name
-     * ({@link Component#namesIn}).
+     * refuses what its interfaces could not be written as: two modules whose packages would have
+     * one name, and two behaviors or two types of a module whose interfaces would
+     * ({@link Component#apartIn}).
      *
      * <p>So an offering there is is one a component and its text can both be written of, and
      * neither of them is where a program is found out to be refused. A core module is written
@@ -49,27 +48,26 @@ public record Offering(Map<String, Map<String, String>> behaviors,
         behaviors = inOrder(behaviors);
         readable = inOrder(readable);
         reaches = List.copyOf(reaches);
-        apart(behaviors.keySet(), Component::offeredAs);
-        apart(readable.keySet(), Component::readAs);
-        Collection<String> asking = new LinkedHashSet<>();
-        reaches.forEach(reach -> asking.add(reach.module()));
-        apart(asking, Component::askedUnder);
-        behaviors.forEach((module, named) -> Component.namesIn(module, named.keySet(), true));
-        readable.forEach((module, named) -> Component.namesIn(module, named.keySet(), true));
-        for (String module : asking) {
-            Component.namesIn(module, Component.reachedIn(reaches, module), false);
-        }
+        apart(behaviors.keySet(), Component::writable);
+        apart(readable.keySet(), Component::writable);
+        Map<String, List<String>> asking = new LinkedHashMap<>();
+        reaches.forEach(reach -> asking.computeIfAbsent(reach.module(), held -> new ArrayList<>())
+                .add(reach.behavior()));
+        apart(asking.keySet(), Component::writable);
+        behaviors.forEach((module, named) -> Component.offeredApart(module, named.keySet()));
+        readable.forEach((module, named) -> Component.readApart(module, named.keySet()));
+        asking.forEach(Component::askedApart);
     }
 
     /**
-     * Refuses two modules whose interfaces in one package would have one name: a component cannot
-     * export or import two interfaces under it, and its text could not tell them apart. Asked of
-     * the JSON interfaces and of the typed ones alike.
+     * Refuses two modules whose packages would have one name: the interfaces of the one could
+     * not be told from those of the other. Asked of the JSON interfaces and of the typed ones
+     * alike.
      *
      * @throws ProgramRefused where two of the program's modules come to one interface name
      */
     static void apart(Collection<String> modules, UnaryOperator<String> named) {
-        InterfaceNames interfaces = new InterfaceNames("one package");
+        InterfaceNames interfaces = new InterfaceNames("the packages of one kind");
         for (String module : modules) {
             interfaces.give(named.apply(module), module, "the module " + module);
         }

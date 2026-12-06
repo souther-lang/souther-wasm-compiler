@@ -23,6 +23,7 @@ import souther.compiler.io.Place;
 import souther.compiler.io.WholeFile;
 import souther.compiler.meta.ModulePath;
 import souther.compiler.program.CheckedProgram;
+import souther.wasm.link.Component;
 import souther.wasm.link.Offering;
 import souther.wasm.link.ProgramRefused;
 import souther.wasm.link.TypedOffering;
@@ -58,14 +59,14 @@ public final class Main implements TargetCommand {
                             it. The same whether a component is written or not.
               --component-abi json|typed
                             how a component's functions cross, and what --wit writes. json, the
-                            default, is the string above, under souther:program. typed takes and
-                            answers the types of the model, under souther:typed-program@%s,
+                            default, is the string above, under souther:program@%s. typed takes
+                            and answers the types of the model, under souther:typed-program@%s,
                             each module's types an interface of souther:typed-types@%s.
 
             A directory is read for the .sou files under it, in the order their paths sort; a
             link under it is refused rather than followed. A lone file with no module header is
             named after the file.
-            """.formatted(TypedOffering.VERSION, TypedOffering.VERSION);
+            """.formatted(Component.VERSION, TypedOffering.VERSION, TypedOffering.VERSION);
 
     /** For the loader that finds this as the command the jar provides. */
     public Main() {

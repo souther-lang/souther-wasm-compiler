@@ -15,9 +15,10 @@ Compatibility is kept at the boundaries this compiler offers the ones who use wh
 - the JavaScript package `@souther-lang/wasm` (`packages/wasm`);
 - what a module it writes holds a host to: the host contract and its ABI version, the
   `souther:surface` section and its version, and the interfaces a component exports and imports
-  (`souther:program/*`, `souther:decode/*`, `souther:reached/*`), and those of a typed one
-  (`souther:typed-types/*`, `souther:typed-program/*`, `souther:typed-decode/*` and
-  `souther:typed-reached/*`, all at the one version `0.2.0`).
+  (a package for each module under `souther:program-*`, `souther:decode-*` and
+  `souther:reached-*`, all at the one version `0.1.0`), and those of a typed one
+  (`souther:typed-types/*`, and a package for each module under `souther:typed-program-*`,
+  `souther:typed-decode-*` and `souther:typed-reached-*`, all at the one version `0.3.0`).
 
 Each of these that has a version moves it when it changes, and its tests fail where it changes
 without moving.
@@ -200,18 +201,29 @@ answer's text — to `layout-v<N>.txt`, each named for the ABI version, so neith
 ## As a component
 
 `--component` wraps the same core module as a WebAssembly component. A Souther
-module becomes an interface and a behavior a function of it:
+module becomes a package and a behavior an interface in it, whose one function is `call`:
 
     world root {
-      export souther:program/counting;
+      export souther:program-counting/doubled@0.1.0;
     }
-    package souther:program {
-      interface counting {
+    package souther:program-counting@0.1.0 {
+      interface doubled {
         record invalid-answer { behavior: string, issues: string }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
-        doubled: func(arguments: string) -> result<string, ended>;
+        call: func(arguments: string) -> result<string, ended>;
       }
     }
+
+Everything inside such an interface is the boundary's: the function's name and the records of a
+call that ended. The names a model gives are the package's and the interface's, so a behavior may
+be called `ended` or `call`, and `shop.order` declaring `admit`
+(`souther:program-shop-order/admit@0.1.0`) is not `shop` declaring `orderAdmit`
+(`souther:program-shop/order-admit@0.1.0`). The typed interfaces below are laid out the same way.
+
+The interfaces are at a version of their own, `0.1.0`: the version of how a call crosses as JSON
+and of where its interface is, and not of the model, whose behaviors are its own. It moves when
+either changes, so what was written against one version is handed no interface of another by the
+same name.
 
 The string is the envelope the core export answers with. What the component adds is who owns the
 memory it crosses in: the host lowers the argument through `cabi_realloc` and reads the answer out
@@ -237,39 +249,42 @@ answer a place or fail the call, nothing else. So that call never begins, and th
 failed as it would be of a trap.
 
 A type a module publishes is offered too, to be read on its own as the core module's
-`__souther_decode` reads it: one function per type, under a package of its own.
+`__souther_decode` reads it: an interface per type, whose one function is `decode`, under a
+package of its own.
 
     world root {
-      export souther:program/cart;
-      export souther:decode/cart;
+      export souther:program-cart/line-item@0.1.0;
+      export souther:decode-cart/sku@0.1.0;
+      export souther:decode-cart/line-item@0.1.0;
     }
-    package souther:decode {
-      interface cart {
+    package souther:decode-cart@0.1.0 {
+      interface sku {
         record invalid-answer { behavior: string, issues: string }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
-        sku: func(value: string) -> result<string, ended>;
-        line-item: func(value: string) -> result<string, ended>;
+        decode: func(value: string) -> result<string, ended>;
+      }
+      interface line-item {
+        // the same
       }
     }
 
 It takes one value of the type as JSON and answers `{"value": ...}` or `{"issues": [...]}`, or
-ends as a behavior does. The
-types are not functions of the interface the behaviors are in, because a type and a behavior may
-come to one name there (`LineItem` and `line_item`).
+ends as a behavior does. The types are in a package apart from the behaviors', because a type and
+a behavior may come to one interface name (`LineItem` and `line_item`).
 
-A behavior's name is not the same string on both sides — Souther writes one convention and an
-interface another — so where two behaviors of a module would come to one interface name, this
-refuses rather than exporting one of them twice. It refuses one that comes to `ended` or
-`invalid-answer` too, which the interface already gives its records, and two modules whose
-interfaces in one package would have one name (`shared.money` and `shared_money`).
+A name is not the same string on both sides — Souther writes one convention and an interface
+another — so where two behaviors of a module, or two types, would come to one interface name
+(`withVat` and `with_vat`), this refuses rather than exporting one of them twice, and so it does
+two modules whose packages would have one name (`shared.money` and `shared_money`).
 
 A behavior the program does not implement is asked for, under a package of its own, and offered
 as well where its module publishes it, since a call through the offer is read as the behavior's
 types before anything is asked of what answers it:
 
     world root {
-      import souther:reached/rates;
-      export souther:program/rates;
+      import souther:reached-rates/today@0.1.0;
+      export souther:program-rates/today@0.1.0;
+      export souther:program-rates/priced@0.1.0;
     }
 
 One interface says what the program answers and the other what it has to be given, so a name says
@@ -308,42 +323,74 @@ once.
 `--component --component-abi typed` writes a component whose functions take and answer the model's
 types, so that a caller generating bindings from the component (`jco types`, `wit-bindgen`,
 wasmtime's `bindgen!`) gets `DraftRequest` rather than a string, and `wac` checks what it composes
-by type. The interfaces are a version of their own, `0.2.0`, which is how a Souther value crosses
+by type. The interfaces are a version of their own, `0.3.0`, which is how a Souther value crosses
 typed and not any model's types.
 
     world root {
-      import souther:typed-types/trip@0.2.0;
-      export souther:typed-program/trip@0.2.0;
-      export souther:typed-decode/trip@0.2.0;
+      import souther:typed-types/trip@0.3.0;
+      export souther:typed-program-trip/submit@0.3.0;
+      export souther:typed-decode-trip/draft-request@0.3.0;
     }
-    package souther:typed-types@0.2.0 {
+    package souther:typed-types@0.3.0 {
       interface trip {
-        type employee-id = string;
-        record draft-request { applicant: employee-id, planned-cost: s64 }
-        record rejected { reason: string }
-        record submitted { applicant: employee-id, planned-cost: s64 }
-        variant submit-result { rejected(rejected), submitted(submitted) }
+        type t-employee-id = string;
+        record t-draft-request { applicant: t-employee-id, planned-cost: s64 }
+        record t-rejected { reason: string }
+        record t-submitted { applicant: t-employee-id, planned-cost: s64 }
+        variant b-submit-result { rejected(t-rejected), submitted(t-submitted) }
       }
     }
-    package souther:typed-program@0.2.0 {
-      interface trip {
-        use souther:typed-types/trip@0.2.0.{draft-request, submit-result};
+    package souther:typed-program-trip@0.3.0 {
+      interface submit {
+        use souther:typed-types/trip@0.3.0.{t-draft-request as m1-trip-t-draft-request, b-submit-result as m1-trip-b-submit-result};
         record issue { path: string, code: string, message-key: string, meta: string, message: option<string> }
         record invalid-answer { behavior: string, issues: list<issue> }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
         variant refusal { issues(list<issue>), ended(ended) }
-        submit: func(request: draft-request) -> result<submit-result, refusal>;
+        call: func(request: m1-trip-t-draft-request) -> result<m1-trip-b-submit-result, refusal>;
       }
     }
+    package souther:typed-decode-trip@0.3.0 {
+      interface draft-request {
+        use souther:typed-types/trip@0.3.0.{t-draft-request as m1-trip-t-draft-request};
+        // issue, invalid-answer, ended and refusal, as above
+        decode: func(value: m1-trip-t-draft-request) -> result<m1-trip-t-draft-request, refusal>;
+      }
+    }
+
+A behavior is an interface of its own, called what the model calls the behavior, in a package of
+its module: `souther:typed-program-trip/submit`. Its one function is `call`, whatever the behavior
+is. A type a caller reads on its own is an interface the same way, under `souther:typed-decode-*`,
+and its one function is `decode`; what the program reaches out for is under
+`souther:typed-reached-*`, and is `call` too. The module is in the package's name and the behavior
+is the interface's, so where the one ends is where the `/` is: `shop.order` declaring `admit` is
+`souther:typed-program-shop-order/admit`, and `shop` declaring `orderAdmit` is
+`souther:typed-program-shop/order-admit`.
+
+Nothing the boundary calls its own is a name a model can take. A model's behavior may be called
+`call`, and its types `Refusal` or `Issue`: an interface of functions declares none of the model's
+types and uses each under the type's module and name, `m1-trip-t-draft-request`. The number is how
+many words the module's name is, so `sales.orderLine` (`m1-sales-t-order-line`) is not
+`sales.order.Line` (`m2-sales-order-t-line`), and the name is the same in every interface that uses
+the type, whatever else that interface uses.
 
 A module's types are an interface of their own, which the component imports and which declares
 each type once. Every interface naming one uses it from there: what the program offers, what a
 caller reads on its own, and what the program reaches out for. Importing it asks nothing of a host,
 since it holds only types, and two components built to it compose by those names.
 
+A types interface holds three kinds of name, and each kind starts as no other does: a type the
+model declares is `t-` and its name (`t-draft-request`), the union a behavior answers that nobody
+named is `b-`, the behavior and `-result` (`b-submit-result`), and a type of another module it uses
+is `m`, a number and the rest, as in an interface of functions. WIT has no name a Souther name
+cannot come to, so the model's own types are marked as the made ones are: a model may declare
+`SubmitResult` beside a behavior `submit`, or `M1SalesOrder` beside a use of `sales.Order`, and
+each is the type it is. A case of a variant and a field of a record are called what the model calls
+them, since nothing else is named where they are.
+
 A product is a `record`, a newtype a `type` naming what it wraps, a sum a `variant` whose cases are
 named after their types (an `enum` where none carries anything), and a union a behavior answers
-that nobody named is `<behavior>-result`. A unit standing as a value is an `enum` of itself alone.
+that nobody named is `b-<behavior>-result`. A unit standing as a value is an `enum` of itself alone.
 A list and a set are a `list`, an optional field an `option`, and a map a `list` of `tuple`s of a
 key and a value: a WIT `map` takes no enumeration as its key, and is not yet where every runtime is.
 An `Int` is an `s64`. A `Decimal` and the four temporals are a `string`, the text the JSON
@@ -356,7 +403,7 @@ Two things a Souther type says WIT does not. A newtype is a `type` naming what i
 `product-id` over `string` are one type to WIT and to `wac`, and a caller handing one where the
 other goes is told nothing by either. Souther holds each to its own rules when it reads it, and
 does not know which of the two the caller meant where both rules hold. And an interface is named
-after its module, `souther:typed-types/customer@0.2.0`, which says nothing of which program the
+after its module, `souther:typed-types/customer@0.3.0`, which says nothing of which program the
 module is from: two programs built apart that each declare a `customer` module with types of its
 own offer interfaces of one name that are not one interface. What the typed interfaces are for is
 composing components built from one model; naming a model in them is a question of its own, and

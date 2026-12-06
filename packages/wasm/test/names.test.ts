@@ -1,14 +1,14 @@
 // What the binding calls what the model names, held to the properties names.ts says it has. None of
-// these starts a compiler: a name is a function of what the model declares, so it is read over every
-// code point, over every short name made of what is awkward about names, and over every order a set of
-// declarations can come in.
+// these starts a compiler: a name is a function of the one thing it names, so it is read over every
+// code point and over every short name made of what is awkward about names.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import ts from "typescript";
 import { bindingFor } from "../src/generate.ts";
-import { distinct, identifier, namesOf, parameterNames, RESERVED } from "../src/names.ts";
-import type { Surface } from "../src/surface.ts";
+import { identifier, parameterNames, RESERVED, typeName } from "../src/names.ts";
+import { keyOf, type Surface } from "../src/surface.ts";
+import { Values } from "../src/values.ts";
 
 const TARGET = ts.ScriptTarget.ES2020;
 
@@ -48,26 +48,36 @@ function read(written: string): string {
 const plain = (name: string): boolean => name[0] !== "_" && reads(name);
 
 describe("an identifier", () => {
-  it("is one TypeScript reads and can be read back, for every code point", () => {
-    for (let cp = 0; cp <= 0x10ffff; cp++) {
+  it("is one TypeScript reads and can be read back, for a code point of each kind", () => {
+    // What is written turns on a code point only by whether TypeScript reads it at the start of an
+    // identifier, inside one or not at all, which identifier.test.ts holds the table to for every
+    // code point, and by how many digits it is written in where it is not read: one of each.
+    const kinds: [number, string][] = [
+      [0x61, "a"], [0x24, "$"], [0x4fdd, "保"], [0x10428, "\u{10428}"],
+      [0x30, "_0"], [0x5f, "___"],
+      [0x0, "__u0000_"], [0x2d, "__u002d_"], [0x88f, "__u088f_"], [0xffff, "__uffff_"],
+      [0x1f600, "__u1f600_"], [0x10ffff, "__u10ffff_"],
+    ];
+    for (const [cp, expected] of kinds) {
       const name = String.fromCodePoint(cp);
       const written = identifier(name);
+      assert.equal(written, expected, `U+${cp.toString(16)}`);
       assert.ok(reads(written), `U+${cp.toString(16)} is written ${written}`);
       assert.equal(read(written), name, `U+${cp.toString(16)} is written ${written}`);
-      if (plain(name)) {
-        assert.equal(written, name);
-      }
+      assert.equal(plain(name), written === name, `U+${cp.toString(16)}`);
     }
   });
 
   it("is one TypeScript reads, one name's and no other's, for every short name over what is awkward", () => {
     // `_` and `u` and the digits of a code point are what an escape is made of, `1` and `-` what an
     // identifier does not begin with or hold, U+088F what Souther admits and TypeScript does not,
-    // and the rest what is kept: a name of any of these is the kind a model can make.
-    const alphabet = ["_", "u", "0", "f", "a", "1", "-", " ", "$", "࢏", "౜", "保", "\u{10428}"];
+    // and the rest what is kept: a name of any of these is the kind a model can make. What is
+    // written for a character turns on it and on the one before it, so three in a row hold every
+    // way two of them meet with something on either side.
+    const alphabet = ["_", "u", "0", "f", "a", "-", "࢏", "保", "\u{10428}"];
     const written = new Map<string, string>();
     let names = [""];
-    for (let length = 0; length <= 4; length++) {
+    for (let length = 0; length <= 3; length++) {
       for (const name of names) {
         const identifierOf = identifier(name);
         assert.ok(reads(identifierOf), `${JSON.stringify(name)} is written ${identifierOf}`);
@@ -81,7 +91,7 @@ describe("an identifier", () => {
       }
       names = names.flatMap((name) => alphabet.map((each) => name + each));
     }
-    assert.ok(written.size > 20000);
+    assert.equal(written.size, 1 + 9 + 81 + 729);
   });
 
   it("does not write a name TypeScript refuses as another that it reads", () => {
@@ -99,83 +109,107 @@ describe("an identifier", () => {
   });
 });
 
-describe("a set of names", () => {
-  it("gives a name that needs nothing to it before one that was told apart from another", () => {
-    // `class` is reserved and comes to `class_2`, which is another declaration's own name.
-    assert.deepEqual(distinct(["class", "class_2"], RESERVED), ["class_3", "class_2"]);
-    assert.deepEqual(distinct(["class_2", "class"], RESERVED), ["class_2", "class_3"]);
-  });
-
-  it("tells apart what a signature calls its parameters", () => {
-    assert.deepEqual(parameterNames(["位置", null, "argument1", "class"]), ["位置", "argument1", "argument1_2", "class_2"]);
+describe("what a signature calls its parameters", () => {
+  it("is each one's own name, marked where TypeScript reserves it, and its place where it has none", () => {
+    assert.deepEqual(parameterNames(["位置", null, "argument1", "class", "a࢏"]),
+      ["位置", "$1", "argument1", "class$", "_a_u088f_"]);
   });
 });
 
-/** Every order `items` can be in. */
-function* orders<T>(items: readonly T[]): Generator<T[]> {
-  if (items.length <= 1) {
-    yield [...items];
-    return;
-  }
-  for (let i = 0; i < items.length; i++) {
-    for (const rest of orders([...items.slice(0, i), ...items.slice(i + 1)])) {
-      yield [items[i]!, ...rest];
-    }
-  }
-}
-
-describe("what a declaration is called", () => {
-  const OWN = ["Bound", "souther"];
+describe("what a type is called", () => {
   const DECLARED = [
     { module: "a", name: "X" },
     { module: "b", name: "X" },
-    { module: "c", name: "AX" },
+    { module: "a.b", name: "C" },
+    { module: "a", name: "BC" },
+    { module: "a", name: "bC" },
     { module: "a", name: "class" },
-    { module: "a", name: "class_2" },
     { module: "a", name: "Bound" },
     { module: "p", name: "a࢏" },
     { module: "p", name: "a_u088f_" },
   ];
 
-  it("is the same whichever order the declarations are in", () => {
-    const entries = (list: readonly { module: string; name: string }[]) =>
-      JSON.stringify([...namesOf(list, OWN)].sort(([a], [b]) => a < b ? -1 : 1));
-    const first = entries(DECLARED);
-    let seen = 0;
-    for (const order of orders(DECLARED)) {
-      assert.equal(entries(order), first, order.map((each) => `${each.module}.${each.name}`).join(" "));
-      seen++;
-    }
-    assert.equal(seen, 40320);
-  });
-
-  it("is the same whichever order two declarations that come to one name are in", () => {
-    // `a.b.C` and `a.BC` are each declared by another module as well, so each is named by its module,
-    // and both are `ABC`: one of them is told apart by a number, and which one does not depend on the order.
-    const colliding = [
-      { module: "a.b", name: "C" }, { module: "z", name: "C" },
-      { module: "a", name: "BC" }, { module: "y", name: "BC" },
-    ];
-    const results = new Set<string>();
-    for (const order of orders(colliding)) {
-      results.add(JSON.stringify(Object.fromEntries([...namesOf(order, OWN)].sort(([a], [b]) => a < b ? -1 : 1))));
-    }
-    assert.deepEqual([...results].map((each) => JSON.parse(each)), [
-      { "a.BC": "ABC", "a.b.C": "ABC_2", "y.BC": "YBC", "z.C": "ZC" },
+  it("is its module and its name, whatever else is declared", () => {
+    assert.deepEqual(DECLARED.map(typeName), [
+      "a$X", "b$X", "a$b$C", "a$BC", "a$bC", "a$class", "a$Bound", "_p$a_u088f_", "p$a_u088f_",
     ]);
   });
 
-  it("gives each declaration the name it asks for where it can, and tells apart only what must be", () => {
-    const named = namesOf(DECLARED, OWN);
-    assert.deepEqual(Object.fromEntries(named), {
-      "a.X": "AX_2", "b.X": "BX", "c.AX": "AX",
-      "a.class": "class_3", "a.class_2": "class_2", "a.Bound": "Bound_2",
-      "p.a࢏": "_a_u088f_", "p.a_u088f_": "a_u088f_",
-    });
+  it("is one identifier TypeScript reads, another for each type, and none a binding declares or TypeScript reserves", () => {
+    const names = DECLARED.map(typeName);
+    assert.equal(new Set(names).size, DECLARED.length);
+    for (const name of names) {
+      assert.ok(reads(name), name);
+      assert.ok(name.includes("$"), name);
+    }
+    for (const reserved of [...RESERVED, "souther", "FINGERPRINT", "Supplied", "Bound", "load", "string", "never"]) {
+      assert.ok(!reserved.includes("$"), reserved);
+    }
+  });
+});
+
+describe("the names made with $", () => {
+  // What bears on where a module ends and a name begins, short of a `$`: a letter in each case,
+  // what puts a name under an escape, and what TypeScript reserves. How one name is escaped is
+  // held above.
+  const PARTS = ["a", "B", "_", "࢏", "class"];
+  const NAMES = PARTS.flatMap((first) => [first, ...PARTS.slice(0, 3).map((second) => first + second)]);
+
+  it("are one type's each, for every module of one or two parts and every name over what is awkward", () => {
+    const modules = [...PARTS, ...PARTS.flatMap((outer) => PARTS.map((inner) => `${outer}.${inner}`))];
+    const written = new Map<string, string>();
+    for (const module of modules) {
+      for (const name of NAMES) {
+        const called = typeName({ module, name });
+        assert.ok(reads(called), `${module} ${name} is written ${called}`);
+        assert.ok(called.includes("$"), called);
+        assert.equal(written.get(called), undefined,
+          `${module} ${name} and ${written.get(called)} are both written ${called}`);
+        written.set(called, `${module} ${name}`);
+      }
+    }
+    assert.equal(written.size, modules.length * NAMES.length);
   });
 
-  it("is a different name for each declaration", () => {
-    assert.equal(new Set(namesOf(DECLARED, OWN).values()).size, DECLARED.length);
+  it("are one parameter's each, for every two parameters that are not one name", () => {
+    const given = [null, ...NAMES, "eval", "await"];
+    for (const first of given) {
+      for (const second of given) {
+        if (first !== null && first === second) {
+          continue;
+        }
+        const [one, other] = parameterNames([first, second]);
+        assert.notEqual(one, other, `${first} and ${second}`);
+        for (const each of [one!, other!]) {
+          assert.ok(reads(each), each);
+          assert.ok(!RESERVED.has(each), each);
+        }
+      }
+    }
+  });
+
+  it("are refused what no model writes and would be another's key or identifier", () => {
+    // `a.b` declaring `C` is the key of `a` declaring `b.C`, and the identifier of `a$b` declaring `C`.
+    assert.throws(() => keyOf({ module: "a", name: "b.C" }), /no name a model declares/);
+    assert.throws(() => typeName({ module: "a$b", name: "C" }), /no name a model declares/);
+    assert.throws(() => typeName({ module: "a", name: "b$C" }), /no name a model declares/);
+    assert.throws(() => parameterNames(["class", "class$"]), /no parameter of a model/);
+    assert.throws(() => parameterNames([null, "$0"]), /no parameter of a model/);
+    assert.throws(() => parameterNames(["a", null, "a"]), /no parameter of a model/);
+    assert.deepEqual(parameterNames([null, null]), ["$0", "$1"]);
+  });
+
+  it("are refused a surface that declares one type twice, for a binding and for the values alike", () => {
+    const twice = {
+      version: 5,
+      modules: [],
+      declarations: [
+        { module: "m", name: "X", by: "module", published: true, is: "unit" },
+        { module: "m", name: "X", by: "module", published: true, is: "unit" },
+      ],
+    } satisfies Surface;
+    assert.throws(() => bindingFor(twice, "fingerprint"), /declares m\.X twice/);
+    assert.throws(() => new Values(twice), /declares m\.X twice/);
   });
 });
 

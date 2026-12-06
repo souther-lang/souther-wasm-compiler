@@ -46,8 +46,9 @@ import souther.wasm.link.WitType;
  *   <li>a sum that travels as an enumeration is an {@code enum}, and one that travels discriminated
  *       a {@code variant} whose case is named after its type and carries it, a unit carrying
  *       nothing;</li>
- *   <li>a union a behavior answers that nobody named is declared as the behavior's
- *       {@code <behavior>-result}, as the JVM names it {@code <Behavior>Result};</li>
+ *   <li>a union a behavior answers that nobody named is declared in its module's interface as
+ *       the behavior's answer ({@link TypedOffering#answerOf}), apart from every type the model
+ *       declares ({@link TypedOffering#declared});</li>
  *   <li>a list and a set are a {@code list}, an optional field an {@code option}, and a map a
  *       {@code list} of {@code tuple}s of a key and a value, since a WIT {@code map} takes no
  *       enumeration as its key and is not yet where every runtime is;</li>
@@ -159,7 +160,6 @@ final class WitTypes {
             WitType value = symbol(type);
             readable.computeIfAbsent(type.module(), held -> new LinkedHashMap<>())
                     .put(type.name(), new TypedOffering.Function(
-                            "check-" + Component.interfaceName(type.name()),
                             List.of(new WitType.Field("value", value)), value));
         }
 
@@ -206,7 +206,7 @@ final class WitTypes {
         }
         String crossing = InterfaceNames.refusedUnlessWritable(
                 Component.interfaceName(behavior.name().name()), written);
-        return new TypedOffering.Function(crossing, taken,
+        return new TypedOffering.Function(taken,
                 output(signature.output(), behavior.name(), crossing));
     }
 
@@ -218,7 +218,7 @@ final class WitTypes {
     private WitType output(CheckedBoundaryOutput output, ValueName.Behavior behavior,
             String crossing) {
         unionsIn(output, behavior, crossing);
-        WitType.Named own = new WitType.Named(behavior.module(), crossing + "-result");
+        WitType.Named own = new WitType.Named(behavior.module(), TypedOffering.answerOf(crossing));
         return typeOf(output.type(), union -> own);
     }
 
@@ -253,12 +253,12 @@ final class WitTypes {
             case CheckedBoundaryOutput.MapOf map -> unionsIn(map.value(), behavior, crossing);
             case CheckedBoundaryOutput.Cases cases -> {
                 String module = behavior.module();
-                WitType.Named name = new WitType.Named(module, crossing + "-result");
+                WitType.Named name = new WitType.Named(module, TypedOffering.answerOf(crossing));
                 unions.putIfAbsent(cases.type(), name);
                 // A behavior offered and reached out for is one behavior, and declares its answer
-                // once. Once is told by the behavior Souther declared and not by a name: a type
-                // of the module, or another behavior, that came to the same name is another
-                // thing, and is refused rather than read as this answer declared already.
+                // once. Once is told by the behavior Souther declared and not by a name:
+                // another behavior that came to the same name is another thing, and is refused
+                // rather than read as this answer declared already.
                 if (answersDeclared.add(behavior)) {
                     claim(name, behavior, "the answer of " + module + "." + behavior.name());
                     declare(module, alternatives(module + "." + name.name(),
@@ -273,7 +273,7 @@ final class WitTypes {
     }
 
     private WitType.Declaration declaration(TypeSymbol.AtModule name) {
-        String called = Component.interfaceName(name.name());
+        String called = named.get(name).name();
         String written = name.module() + "." + name.name();
         return switch (program.declaration(name).data()) {
             case CheckedData.Product product -> {
@@ -291,7 +291,7 @@ final class WitTypes {
             case CheckedData.Newtype newtype -> new WitType.Alias(called, typeOf(newtype.wrapped()));
             // A unit standing as a value is the one value of its type, which an enum of one case
             // is; as a case of a variant it is nothing, and is not declared for that.
-            case CheckedData.Unit ignored -> new WitType.Enumeration(called, List.of(called));
+            case CheckedData.Unit ignored -> new WitType.Enumeration(called, List.of(caseName(name)));
             case CheckedData.Sum sum ->
                     alternatives(written, called, sum.cases(), sum.representation());
         };
@@ -354,9 +354,11 @@ final class WitTypes {
                         throw new IllegalStateException(declared + " crosses typed, and the"
                                 + " typed interfaces declare nothing for it");
                     }
-                    name = new WitType.Named(declared.module(),
-                            Component.interfaceName(declared.name()));
-                    claim(name, declared, declared.module() + "." + declared.name());
+                    String written = declared.module() + "." + declared.name();
+                    name = new WitType.Named(declared.module(), TypedOffering.declared(
+                            InterfaceNames.refusedUnlessWritable(
+                                    Component.interfaceName(declared.name()), written)));
+                    claim(name, declared, written);
                     named.put(declared, name);
                     pending.add(declared);
                 }
@@ -377,8 +379,8 @@ final class WitTypes {
 
     /**
      * Takes a name of a module's types interface for one thing, refusing one WIT does not write
-     * and a second thing: two Souther names that come to one WIT name, or a behavior's answer
-     * named as a type of its module is.
+     * and a second thing: two types, or two behaviors, whose names Souther tells apart and WIT
+     * writes as one. A type and a behavior's answer are never one name, by how each starts.
      *
      * @param thing what Souther declared that takes it — a type, or the behavior whose answer it
      *     is — which tells it from every other thing; never a name, which is what two things may

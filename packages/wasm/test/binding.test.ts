@@ -52,7 +52,7 @@ let converted (n, rate) = n * rate("USD")
 
 /** A page reading what the model offers. */
 const PAGE = `import { Decimal } from ${JSON.stringify(RAOH)};
-import { load, type Line } from "./binding.ts";
+import { load, type shop$Line as Line } from "./binding.ts";
 
 export async function priced(bytes: Uint8Array): Promise<string> {
   const shop = await load(bytes, { "shop.rate": (pair: string) => Decimal.of(pair === "USD" ? 150 : 1) });
@@ -192,7 +192,7 @@ behavior stamp : () -> Int
   it("offers what a module publishes and the host answers, and asks the host only for what passes", async () => {
     // What the module keeps is not offered, whoever answers it: the page compiles only where
     // calling it is refused, which is asked of the same tsc as the rest of the page.
-    const { at, bytes } = await generated(STORING, `import { load, type Row } from "./binding.ts";
+    const { at, bytes } = await generated(STORING, `import { load, type store$Row as Row } from "./binding.ts";
 
 export async function stored(bytes: Uint8Array): Promise<[Row | string[], Row | string[], number]> {
   let asked = 0;
@@ -341,7 +341,7 @@ export async function ordered(bytes: Uint8Array): Promise<unknown> {
   // nothing; and what comes back leaves it out, which the same type says.
   it("takes an optional field written as null, as the boundary does", async () => {
     const { at, bytes } = await generated(MODEL, `import { Decimal } from ${JSON.stringify(RAOH)};
-import { load, type Line } from "./binding.ts";
+import { load, type shop$Line as Line } from "./binding.ts";
 
 export async function priced(bytes: Uint8Array): Promise<unknown> {
   const shop = await load(bytes, { "shop.rate": () => Decimal.of(1) });
@@ -412,18 +412,18 @@ let program (souther) = souther + 1
 behavior load : (argument1: Int, FINGERPRINT: Int) -> Int
 
 let load (argument1, FINGERPRINT) = argument1 + FINGERPRINT
-`], `import { load, type AX, type AX_2, type BX, type Bound, type Bound_2,
-  type Promise as Promised, type Readonly as Held, type Record as Recorded } from "./binding.ts";
+`], `import { load, type Bound, type a$Bound, type a$Promise, type a$Readonly, type a$Record, type a$X,
+  type b$X, type c$AX } from "./binding.ts";
 
 export async function all(bytes: Uint8Array): Promise<unknown[]> {
   const bound: Bound = await load(bytes);
-  const x: AX_2 = { n: 1n };
-  const flag: Bound_2 = { b: true };
-  const other: BX = { m: 2n };
-  const ax: AX = { k: 3n };
-  // The binding names none of TypeScript's own types, so the model's keep their names there; the
-  // page, which does name Promise, calls them otherwise.
-  const kept: [Recorded, Promised, Held] = [{ r: 3n }, { p: 4n }, { q: 5n }];
+  const x: a$X = { n: 1n };
+  const flag: a$Bound = { b: true };
+  const other: b$X = { m: 2n };
+  const ax: c$AX = { k: 3n };
+  // A type of the model's is called by its module and its name, so one called what the binding or
+  // TypeScript calls something of its own is beside it and not in its place.
+  const kept: [a$Record, a$Promise, a$Readonly] = [{ r: 3n }, { p: 4n }, { q: 5n }];
   return [
     bound.modules.decode.program(1n).value,
     bound.modules.decode.load(2n, 3n).value,
@@ -443,7 +443,7 @@ export async function all(bytes: Uint8Array): Promise<unknown[]> {
       [2n, 5n, 6n, 6n, { b: true }, { m: 2n }, { k: 3n }, { s: 1n }, { r: 3n }]);
   });
 
-  it("keeps the names a model writes as they are, and writes what TypeScript refuses as one it reads", async () => {
+  it("calls a type by its module and name, and writes what TypeScript refuses as one it reads", async () => {
     // One model for both, since each model costs a compiler started and a page checked. 保険者番号 and
     // 位置 are names TypeScript reads as they are. U+088F begins a Souther name and is a letter to
     // Node, but TypeScript's own table does not hold it.
@@ -467,7 +467,7 @@ let 読む (位置, 番号, 月) = 男性
 behavior 拒む : (\u088f: \u088f型, 位置: \u088f) -> Int
 
 let 拒む (\u088f, 位置) = 1
-`, `import { load, type 保険者番号, type 年月 } from "./binding.ts";
+`, `import { load, type careplan$共通$保険者番号 as 保険者番号, type careplan$共通$年月 as 年月 } from "./binding.ts";
 
 export async function all(bytes: Uint8Array): Promise<unknown[]> {
   const bound = await load(bytes);
@@ -478,20 +478,20 @@ export async function all(bytes: Uint8Array): Promise<unknown[]> {
 }
 `);
     const binding = await readFile(join(at, "binding.ts"), "utf8");
-    assert.match(binding, /export type 保険者番号 = string;/);
+    assert.match(binding, /export type careplan\$共通\$保険者番号 = string;/);
     // A name written as it is stays where a property or a comment says it, and is not an identifier.
     // A character TypeScript refuses is written as its code point, under a `_` that no name written as
     // it is begins with: so two of them are two names, and so is one and a name that looks like what is
     // written for it.
-    assert.match(binding, /export type __u088f_型 = string;/);
-    assert.match(binding, /export type __u088f_ = string;/);
-    assert.match(binding, /export type __u0c5c_ = string;/);
-    assert.match(binding, /export type _a_u088f_ = string;/);
-    assert.match(binding, /export type a_u088f_ = string;/);
+    assert.match(binding, /export type _careplan\$共通\$_u088f_型 = string;/);
+    assert.match(binding, /export type _careplan\$共通\$_u088f_ = string;/);
+    assert.match(binding, /export type _careplan\$共通\$_u0c5c_ = string;/);
+    assert.match(binding, /export type _careplan\$共通\$a_u088f_ = string;/);
+    assert.match(binding, /export type careplan\$共通\$a_u088f_ = string;/);
     // What a parameter is called is what a caller reads off the signature, and a page that passes
     // its arguments by position does not say it, so it is read here.
-    assert.match(binding, /"読む"\(位置: bigint, 番号: 保険者番号, 月: 年月\)/);
-    assert.match(binding, /"拒む"\(__u088f_: __u088f_型, 位置: __u088f_\)/);
+    assert.match(binding, /"読む"\(位置: bigint, 番号: careplan\$共通\$保険者番号, 月: careplan\$共通\$年月\)/);
+    assert.match(binding, /"拒む"\(__u088f_: _careplan\$共通\$_u088f_型, 位置: _careplan\$共通\$_u088f_\)/);
     assert.equal(await checked(at), "");
     const page = await import(join(at, "page.ts"));
     assert.deepEqual(await page.all(bytes), ["男性", 1n]);

@@ -90,7 +90,33 @@ export function tagOf(shape: Shape): string {
   }
 }
 
-/** A declaration's name with its module's, which is what tells it from every other. */
+/**
+ * A declaration's name with its module's, which is what tells it from every other.
+ *
+ * One key is one declaration because a name holds no `.`, so the last one is where the module
+ * ends; and what a binding calls the type is this key with a `$` for each `.`, which is one type's
+ * because neither part holds a `$`. A surface a Souther compiler wrote holds neither. One written
+ * by hand may, and `a.b` declaring `C` would then be `a` declaring `b.C`; so a part that holds
+ * one is refused here, where the two are made one string, whoever handed the surface over.
+ */
 export function keyOf(declaration: { readonly module: string; readonly name: string }): string {
-  return `${declaration.module}.${declaration.name}`;
+  const { module, name } = declaration;
+  if (module.includes("$") || name.includes("$") || name.includes(".")) {
+    throw new Error(`${JSON.stringify(name)} of the module ${JSON.stringify(module)} is no name a `
+      + "model declares: a module's name holds no $, and a declaration's neither a $ nor a .");
+  }
+  return `${module}.${name}`;
+}
+
+/** The declarations of a surface by their keys, refusing a surface that declares one twice. */
+export function declaredIn(surface: Surface): Map<string, Declaration> {
+  const declared = new Map<string, Declaration>();
+  for (const each of surface.declarations) {
+    const key = keyOf(each);
+    if (declared.has(key)) {
+      throw new Error(`this surface declares ${key} twice`);
+    }
+    declared.set(key, each);
+  }
+  return declared;
 }

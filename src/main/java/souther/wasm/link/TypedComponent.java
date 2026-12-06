@@ -46,11 +46,6 @@ public final class TypedComponent {
         return new TypedComponent.Writing(build).written(core);
     }
 
-    /** The interface a package holds for one module, versioned. */
-    static String interfaceOf(String held, String module) {
-        return held + "/" + Component.writable(module) + "@" + TypedOffering.VERSION;
-    }
-
     /** One component being written, and what each of its index spaces holds so far. */
     private static final class Writing {
 
@@ -102,14 +97,16 @@ public final class TypedComponent {
             if (reaches > 0) {
                 reachOut(memory, realloc);
             }
-            offering.behaviors().forEach((module, functions) -> offer(
-                    TypedOffering.PROGRAM, module, functions,
-                    name -> lifted.get(build.lifted().get(module).get(name)),
-                    memory, realloc, afterwards));
-            offering.readable().forEach((module, functions) -> offer(
-                    TypedOffering.DECODE, module, functions,
-                    name -> lifted.get(build.readings().get(module).get(name)),
-                    memory, realloc, afterwards));
+            offering.behaviors().forEach((module, functions) -> functions.forEach(
+                    (declared, function) -> offer(TypedOffering.PROGRAM, TypedOffering.CALL, module,
+                            declared, function,
+                            lifted.get(build.lifted().get(module).get(declared)),
+                            memory, realloc, afterwards)));
+            offering.readable().forEach((module, functions) -> functions.forEach(
+                    (declared, function) -> offer(TypedOffering.DECODE, TypedOffering.READ, module,
+                            declared, function,
+                            lifted.get(build.readings().get(module).get(declared)),
+                            memory, realloc, afterwards)));
             out.rawSection(ComponentWriter.SEC_EXPORT, ComponentWriter.vec(exports));
             return out.toByteArray();
         }
@@ -161,7 +158,8 @@ public final class TypedComponent {
             Space.Inside inside = new Space.Inside();
             usedBy(module).forEach((from, names) -> names.forEach(name -> {
                 WitType.Named used = new WitType.Named(from, name);
-                inside.name(used, inside.exported(name, inside.aliasedOut(declared.get(used))));
+                inside.name(used, inside.exported(TypedOffering.usedAs(used),
+                        inside.aliasedOut(declared.get(used))));
             }));
             for (WitType.Declaration declaration : inModuleOrder(module)) {
                 WitType.Named named = new WitType.Named(module, declaration.name());
@@ -173,7 +171,7 @@ public final class TypedComponent {
             int type = types++;
             out.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(List.of(
                     ComponentWriter.importInstance(
-                            interfaceOf(TypedOffering.TYPES, module), type))));
+                            TypedOffering.typesOf(module), type))));
             int instance = instances++;
             List<byte[]> aliases = new ArrayList<>();
             for (WitType.Declaration declaration : offering.declaredIn(module)) {
@@ -206,29 +204,27 @@ public final class TypedComponent {
             Map<String, Integer> asked = new LinkedHashMap<>();
             for (Map.Entry<String, Map<String, TypedOffering.Function>> module
                     : offering.reached().entrySet()) {
-                Space.Inside inside = new Space.Inside();
-                List<WitType> naming = new ArrayList<>();
-                module.getValue().values().forEach(each -> naming.addAll(TypedOffering.holds(each)));
-                usedNames(inside, module.getKey(), naming);
-                for (TypedOffering.Function function : module.getValue().values()) {
-                    int type = inside.define(functionType(function, function.answers(), inside));
-                    inside.decls.add(ComponentWriter.instanceDeclExportFunc(function.name(), type));
-                }
-                out.rawSection(ComponentWriter.SEC_TYPE, ComponentWriter.vec(List.of(
-                        ComponentWriter.instanceTypeOf(inside.decls))));
-                int type = types++;
-                out.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(List.of(
-                        ComponentWriter.importInstance(
-                                interfaceOf(TypedOffering.REACHED, module.getKey()), type))));
-                int instance = instances++;
-                List<byte[]> aliases = new ArrayList<>();
-                for (Map.Entry<String, TypedOffering.Function> function
+                for (Map.Entry<String, TypedOffering.Function> reached
                         : module.getValue().entrySet()) {
-                    aliases.add(ComponentWriter.aliasInstanceFunc(
-                            instance, function.getValue().name()));
-                    asked.put(module.getKey() + "\0" + function.getKey(), funcs++);
+                    TypedOffering.Function function = reached.getValue();
+                    Space.Inside inside = new Space.Inside();
+                    usedNames(inside, module.getKey(), TypedOffering.holds(function));
+                    int signature =
+                            inside.define(functionType(function, function.answers(), inside));
+                    inside.decls.add(ComponentWriter.instanceDeclExportFunc(TypedOffering.CALL,
+                            signature));
+                    out.rawSection(ComponentWriter.SEC_TYPE, ComponentWriter.vec(List.of(
+                            ComponentWriter.instanceTypeOf(inside.decls))));
+                    int type = types++;
+                    out.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(List.of(
+                            ComponentWriter.importInstance(TypedOffering.interfaceOf(
+                                    TypedOffering.REACHED, module.getKey(), reached.getKey()),
+                                    type))));
+                    int instance = instances++;
+                    out.rawSection(ComponentWriter.SEC_ALIAS, ComponentWriter.vec(List.of(
+                            ComponentWriter.aliasInstanceFunc(instance, TypedOffering.CALL))));
+                    asked.put(module.getKey() + "\0" + reached.getKey(), funcs++);
                 }
-                out.rawSection(ComponentWriter.SEC_ALIAS, ComponentWriter.vec(aliases));
             }
             // Lowered by the number a call out carries for each, which is the table's order.
             List<byte[]> lowers = new ArrayList<>();
@@ -246,7 +242,8 @@ public final class TypedComponent {
         private void usedNames(Space.Inside inside, String module, List<WitType> naming) {
             TypedOffering.used(module, false, naming).forEach((from, names) -> names.forEach(name -> {
                 WitType.Named used = new WitType.Named(from, name);
-                inside.name(used, inside.exported(name, inside.aliasedOut(declared.get(used))));
+                inside.name(used, inside.exported(TypedOffering.usedAs(used),
+                        inside.aliasedOut(declared.get(used))));
             }));
         }
 
@@ -261,9 +258,9 @@ public final class TypedComponent {
          * declaring one of its own. What a call that can refuse answers is the interface's own,
          * and is declared in it.
          */
-        private void offer(String held, String module, Map<String, TypedOffering.Function> functions,
-                java.util.function.Function<String, Integer> coreFunctionOf, int memory,
-                int realloc, int afterwards) {
+        private void offer(String held, String called, String module, String declared,
+                TypedOffering.Function offered, int coreFunction, int memory, int realloc,
+                int afterwards) {
             Space.Outside outside = new Space.Outside(this);
             Map<WitType.Named, Integer> protocol = new HashMap<>();
             for (WitType.Declaration declaration : TypedOffering.PROTOCOL) {
@@ -272,42 +269,37 @@ public final class TypedComponent {
                 outside.name(name, type);
                 protocol.put(name, type);
             }
-            Map<String, Integer> funcTypes = new LinkedHashMap<>();
-            for (Map.Entry<String, TypedOffering.Function> function : functions.entrySet()) {
-                TypedOffering.Function crossing = function.getValue();
-                funcTypes.put(function.getKey(),
-                        outside.define(functionType(crossing, crossing.refusing(), outside)));
-            }
+            int funcType = outside.define(functionType(offered, offered.refusing(), outside));
             out.rawSection(ComponentWriter.SEC_TYPE, ComponentWriter.vec(outside.defined));
 
-            List<byte[]> lifts = new ArrayList<>();
-            List<Integer> lifted = new ArrayList<>();
-            for (Map.Entry<String, TypedOffering.Function> function : functions.entrySet()) {
-                lifts.add(ComponentWriter.canonLiftMemoryReallocUtf8PostReturn(
-                        coreFunctionOf.apply(function.getKey()), funcTypes.get(function.getKey()),
-                        memory, realloc, afterwards));
-                lifted.add(funcs++);
-            }
-            out.rawSection(ComponentWriter.SEC_CANON, ComponentWriter.vec(lifts));
+            out.rawSection(ComponentWriter.SEC_CANON, ComponentWriter.vec(List.of(
+                    ComponentWriter.canonLiftMemoryReallocUtf8PostReturn(
+                            coreFunction, funcType, memory, realloc, afterwards))));
+            int lifted = funcs++;
 
-            Shim shim = new Shim(this, module, List.copyOf(functions.values()), protocol);
+            Shim shim = new Shim(this, module, called, offered, protocol);
             out.rawSection(ComponentWriter.SEC_COMPONENT, shim.written());
             int component = components++;
             out.rawSection(ComponentWriter.SEC_INSTANCE, ComponentWriter.vec(List.of(
                     shim.instantiated(component, lifted))));
-            exports.add(ComponentWriter.exportInstance(interfaceOf(held, module), instances++));
+            exports.add(ComponentWriter.exportInstance(
+                    TypedOffering.interfaceOf(held, module, declared), instances++));
         }
 
         /**
          * The component an offered interface is instantiated from: it imports each type of the
-         * model its functions name, and each function lifted; it exports the types its functions
-         * name directly, its own records of a refused call, and each function, typed by those.
+         * model its function names, and the function lifted; it exports the types its function
+         * names directly, its own records of a refused call, and the function, typed by those.
          */
         private static final class Shim {
 
+            /** What the shim imports its one function as, to be handed the one lifted. */
+            private static final String LIFTED = "import-func";
+
             private final Writing writing;
             private final String module;
-            private final List<TypedOffering.Function> functions;
+            private final String called;
+            private final TypedOffering.Function function;
             private final Map<WitType.Named, Integer> protocol;
             private final ComponentWriter inner = new ComponentWriter();
             private final List<String> argumentNames = new ArrayList<>();
@@ -315,17 +307,17 @@ public final class TypedComponent {
             private int types;
             private int funcs;
 
-            Shim(Writing writing, String module, List<TypedOffering.Function> functions,
-                    Map<WitType.Named, Integer> protocol) {
+            Shim(Writing writing, String module, String called,
+                    TypedOffering.Function function, Map<WitType.Named, Integer> protocol) {
                 this.writing = writing;
+                this.called = called;
                 this.protocol = protocol;
                 this.module = module;
-                this.functions = functions;
+                this.function = function;
             }
 
             byte[] written() {
-                List<WitType> naming = new ArrayList<>();
-                functions.forEach(each -> naming.addAll(TypedOffering.holds(each)));
+                List<WitType> naming = TypedOffering.holds(function);
 
                 Space.Within imported = new Space.Within(this);
                 for (WitType.Named name : writing.offering.closureOf(naming)) {
@@ -338,40 +330,29 @@ public final class TypedComponent {
                     imported.name(name, importType(
                             writing.definition(declaration, imported), protocol.get(name)));
                 }
-                List<Integer> taken = new ArrayList<>();
-                for (TypedOffering.Function function : functions) {
-                    int type = imported.define(
-                            writing.functionType(function, function.refusing(), imported));
-                    String argument = "import-func-f" + taken.size();
-                    inner.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(List.of(
-                            ComponentWriter.importFunc(argument, type))));
-                    taken.add(funcs++);
-                    argumentNames.add(argument);
-                    argumentSorts.add(null);
-                }
+                inner.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(List.of(
+                        ComponentWriter.importFunc(LIFTED, imported.define(
+                                writing.functionType(function, function.refusing(), imported))))));
+                int taken = funcs++;
 
                 Space.Within exported = new Space.Within(this);
                 TypedOffering.used(module, false, naming).forEach((from, names) -> names.forEach(name -> {
                     WitType.Named used = new WitType.Named(from, name);
-                    exported.name(used, exportType(name, imported.indexOf(used)));
+                    exported.name(used, exportType(TypedOffering.usedAs(used), imported.indexOf(used)));
                 }));
                 for (WitType.Declaration declaration : TypedOffering.PROTOCOL) {
                     exported.name(new WitType.Named(null, declaration.name()),
                             exportType(declaration.name(), writing.definition(declaration, exported)));
                 }
-                for (int i = 0; i < functions.size(); i++) {
-                    TypedOffering.Function function = functions.get(i);
-                    int type = exported.define(
-                            writing.functionType(function, function.refusing(), exported));
-                    int func = taken.get(i);
-                    inner.rawSection(ComponentWriter.SEC_EXPORT, ComponentWriter.vec(List.of(
-                            ComponentWriter.enc(w -> {
-                                ComponentWriter.declName(w, function.name());
-                                w.write(0x01).writeUnsignedLeb128(func);
-                                w.write(0x01).write(0x01).writeUnsignedLeb128(type);
-                            }))));
-                    funcs++;
-                }
+                int type = exported.define(
+                        writing.functionType(function, function.refusing(), exported));
+                inner.rawSection(ComponentWriter.SEC_EXPORT, ComponentWriter.vec(List.of(
+                        ComponentWriter.enc(w -> {
+                            ComponentWriter.declName(w, called);
+                            w.write(0x01).writeUnsignedLeb128(taken);
+                            w.write(0x01).write(0x01).writeUnsignedLeb128(type);
+                        }))));
+                funcs++;
                 return inner.toByteArray();
             }
 
@@ -406,21 +387,17 @@ public final class TypedComponent {
                 argumentSorts.add(ComponentWriter.enc(w -> w.write(sort).writeUnsignedLeb128(index)));
             }
 
-            /** The instance of it, handed each type it imports and each lifted function. */
-            byte[] instantiated(int component, List<Integer> lifted) {
+            /** The instance of it, handed each type it imports and the function lifted. */
+            byte[] instantiated(int component, int lifted) {
                 return ComponentWriter.enc(w -> {
                     w.write(0x00).writeUnsignedLeb128(component);
-                    w.writeUnsignedLeb128(argumentNames.size());
-                    int function = 0;
+                    w.writeUnsignedLeb128(argumentNames.size() + 1);
                     for (int i = 0; i < argumentNames.size(); i++) {
                         ComponentWriter.plainName(w, argumentNames.get(i));
-                        byte[] sort = argumentSorts.get(i);
-                        if (sort == null) {
-                            w.write(0x01).writeUnsignedLeb128(lifted.get(function++));
-                        } else {
-                            w.write((Object) sort);
-                        }
+                        w.write((Object) argumentSorts.get(i));
                     }
+                    ComponentWriter.plainName(w, LIFTED);
+                    w.write(0x01).writeUnsignedLeb128(lifted);
                 });
             }
 
