@@ -332,12 +332,62 @@ jobs:
           # A behavior and a type a caller reads are each an interface of their own, in a package
           # of their module, with the one function every such interface has; and a type an
           # interface uses is called there by its module and its name.
-          grep -qF "use souther:typed-types/shipping@$TYPED.{parcel as m1-shipping-parcel}" /tmp/asked/typed-read-back.wit
+          grep -qF "use souther:typed-types/shipping@$TYPED.{t-parcel as m1-shipping-t-parcel}" /tmp/asked/typed-read-back.wit
           grep -qF "export souther:typed-program-shipping/fee@$TYPED" /tmp/asked/typed-read-back.wit
           grep -q 'call: func(total: s64) -> result<s64, refusal>' /tmp/asked/typed-read-back.wit
           grep -qF "export souther:typed-decode-shipping/parcel@$TYPED" /tmp/asked/typed-read-back.wit
           grep -qF "import souther:typed-reached-rates/today@$TYPED" /tmp/component/typed-read-back.wit
           grep -q 'call: func(pair: string) -> string' /tmp/component/typed-read-back.wit
+          # A model whose own names are the very words a made name comes to: a type called what
+          # another module's type is used as, one called what a behavior's answer is, two types
+          # of one name from two modules in one record, and the boundary's own words. Each is the
+          # thing it is in a component the format accepts, and is called through it.
+          mkdir -p /tmp/named
+          cat > /tmp/named/sales.sou <<'SOURCE'
+          module sales exposing ( Order )
+
+          data Order = { amount: Int }
+          SOURCE
+          cat > /tmp/named/shipping.sou <<'SOURCE'
+          module shipping exposing ( Order, M1SalesOrder, Charge_result, Refusal, Parcel, call, decode, charge )
+
+          import sales
+
+          data Order = { weight: Int }
+
+          data M1SalesOrder = { n: Int }
+
+          data Charge_result = { n: Int }
+
+          data Refusal = { n: Int }
+
+          data Parcel = { sold: sales.Order, sent: Order, plain: M1SalesOrder }
+
+          data Paid
+
+          data Unpaid
+
+          behavior call : (sold: sales.Order, sent: Order, plain: M1SalesOrder) -> Parcel
+
+          let call (sold, sent, plain) = Parcel { sold = sold, sent = sent, plain = plain }
+
+          behavior decode : (given: Refusal) -> Charge_result
+
+          let decode (given) = Charge_result { n = given.n }
+
+          behavior charge : (given: Charge_result) -> Paid | Unpaid
+
+          let charge (given) = if given.n > 0 then Paid else Unpaid
+          SOURCE
+          souther compile --target wasm /tmp/named --component --component-abi typed \
+            -o /tmp/named/typed.wasm --wit /tmp/named/typed.wit
+          wasm-tools validate --features all /tmp/named/typed.wasm
+          wasm-tools component wit /tmp/named/typed.wit > /dev/null
+          wasm-tools component wit /tmp/named/typed.wasm > /tmp/named/typed-read-back.wit
+          grep -qF 'use sales.{t-order as m1-sales-t-order}' /tmp/named/typed-read-back.wit
+          grep -qF 'record t-m1-sales-order {' /tmp/named/typed-read-back.wit
+          grep -qF 'record t-charge-result {' /tmp/named/typed-read-back.wit
+          grep -qF 'enum b-charge-result {' /tmp/named/typed-read-back.wit
           answers() {
             got=$(wasmtime run --invoke "$2" "$1")
             if [ "$got" != "$3" ]; then
@@ -348,6 +398,10 @@ jobs:
           answers /tmp/asked/typed.wasm "souther:typed-program-shipping/fee.call@$TYPED(4999)" 'ok(500)'
           answers /tmp/asked/typed.wasm "souther:typed-program-shipping/fee.call@$TYPED(5000)" 'ok(0)'
           answers /tmp/asked/typed.wasm "souther:typed-decode-shipping/parcel.decode@$TYPED({weight: 2})" 'ok({weight: 2})'
+          answers /tmp/named/typed.wasm "souther:typed-program-shipping/call.call@$TYPED({amount: 1}, {weight: 2}, {n: 3})" 'ok({sold: {amount: 1}, sent: {weight: 2}, plain: {n: 3}})'
+          answers /tmp/named/typed.wasm "souther:typed-program-shipping/decode.call@$TYPED({n: 4})" 'ok({n: 4})'
+          answers /tmp/named/typed.wasm "souther:typed-program-shipping/charge.call@$TYPED({n: 4})" 'ok(paid)'
+          answers /tmp/named/typed.wasm "souther:typed-decode-shipping/parcel.decode@$TYPED({sold: {amount: 1}, sent: {weight: 2}, plain: {n: 3}})" 'ok({sold: {amount: 1}, sent: {weight: 2}, plain: {n: 3}})'
           # /tmp/worded is held to being a component and to its interfaces, and is not called:
           # wasmtime's --invoke reads `func` as WIT's word and not as a name, and takes no escape.
 

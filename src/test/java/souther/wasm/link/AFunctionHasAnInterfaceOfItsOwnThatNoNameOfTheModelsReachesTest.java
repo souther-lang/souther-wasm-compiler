@@ -73,8 +73,8 @@ class AFunctionHasAnInterfaceOfItsOwnThatNoNameOfTheModelsReachesTest {
                 let sent (sold, line, part, shipped) = sold.n + line.n + part.n + shipped.n
                 """);
 
-        assertThat(wit).contains("%call: func(%sold: %m1-sales-order, %line: %m1-sales-order-line, "
-                + "%part: %m2-sales-order-line, %shipped: %m1-shipping-order) -> "
+        assertThat(wit).contains("%call: func(%sold: %m1-sales-t-order, %line: %m1-sales-t-order-line, "
+                + "%part: %m2-sales-order-t-line, %shipped: %m1-shipping-t-order) -> "
                 + "result<s64, %refusal>;");
     }
 
@@ -94,7 +94,7 @@ class AFunctionHasAnInterfaceOfItsOwnThatNoNameOfTheModelsReachesTest {
         assertThat(wit).contains("import souther:typed-types/%record@",
                 "export souther:typed-program-record/%func@", "  interface %func {",
                 "use souther:typed-types/%record@" + TypedOffering.VERSION
-                        + ".{%variant as %m1-record-variant};");
+                        + ".{%t-variant as %m1-record-t-variant};");
     }
 
     /** What the boundary calls its own is a model's to call its own things too. */
@@ -132,10 +132,11 @@ class AFunctionHasAnInterfaceOfItsOwnThatNoNameOfTheModelsReachesTest {
         assertThat(wit).contains(
                 "export souther:typed-program-names/%call@", "export souther:typed-program-names/%decode@",
                 "export souther:typed-decode-words/%call@", "export souther:typed-decode-words/%decode@",
-                "%call: func(%refusal: %m1-names-refusal, %ended: %m1-names-ended, "
-                        + "%issue: %m1-names-issue, %answer: %m1-names-invalid-answer) -> "
-                        + "result<%m1-words-call, %refusal>;",
-                "%decode: func(%value: %m1-names-refusal) -> result<%m1-names-refusal, %refusal>;");
+                "%call: func(%refusal: %m1-names-t-refusal, %ended: %m1-names-t-ended, "
+                        + "%issue: %m1-names-t-issue, %answer: %m1-names-t-invalid-answer) -> "
+                        + "result<%m1-words-t-call, %refusal>;",
+                "%decode: func(%value: %m1-names-t-refusal) -> "
+                        + "result<%m1-names-t-refusal, %refusal>;");
     }
 
     /**

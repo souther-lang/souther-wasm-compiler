@@ -20,21 +20,21 @@ import souther.wasm.link.CanonicalAbi.Flat;
  */
 class ATypedValueLiesInMemoryAsTheCanonicalAbiLaysItOutTest {
 
-    private static final WitType.Named RECORD = new WitType.Named("m", "padded");
-    private static final WitType.Named VARIANT = new WitType.Named("m", "joined");
-    private static final WitType.Named WIDE = new WitType.Named("m", "wide");
+    private static final WitType.Named RECORD = new WitType.Named("m", "t-padded");
+    private static final WitType.Named VARIANT = new WitType.Named("m", "t-joined");
+    private static final WitType.Named WIDE = new WitType.Named("m", "t-wide");
 
     private static final CanonicalAbi ABI = CanonicalAbi.of(new TypedOffering(
             Map.of("m", List.of(
-                    new WitType.Record("padded", List.of(
+                    new WitType.Record("t-padded", List.of(
                             new WitType.Field("a", WitType.BOOL),
                             new WitType.Field("b", WitType.S64),
                             new WitType.Field("c", WitType.STRING))),
-                    new WitType.Variant("joined", List.of(
+                    new WitType.Variant("t-joined", List.of(
                             new WitType.Case("a", null),
                             new WitType.Case("b", WitType.S64),
                             new WitType.Case("c", WitType.STRING))),
-                    new WitType.Enumeration("wide", cases(300)))),
+                    new WitType.Enumeration("t-wide", cases(300)))),
             Map.of(), Map.of(), Map.of()));
 
     @Test

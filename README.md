@@ -318,28 +318,28 @@ typed and not any model's types.
     }
     package souther:typed-types@0.3.0 {
       interface trip {
-        type employee-id = string;
-        record draft-request { applicant: employee-id, planned-cost: s64 }
-        record rejected { reason: string }
-        record submitted { applicant: employee-id, planned-cost: s64 }
-        variant submit-result { rejected(rejected), submitted(submitted) }
+        type t-employee-id = string;
+        record t-draft-request { applicant: t-employee-id, planned-cost: s64 }
+        record t-rejected { reason: string }
+        record t-submitted { applicant: t-employee-id, planned-cost: s64 }
+        variant b-submit-result { rejected(t-rejected), submitted(t-submitted) }
       }
     }
     package souther:typed-program-trip@0.3.0 {
       interface submit {
-        use souther:typed-types/trip@0.3.0.{draft-request as m1-trip-draft-request, submit-result as m1-trip-submit-result};
+        use souther:typed-types/trip@0.3.0.{t-draft-request as m1-trip-t-draft-request, b-submit-result as m1-trip-b-submit-result};
         record issue { path: string, code: string, message-key: string, meta: string, message: option<string> }
         record invalid-answer { behavior: string, issues: list<issue> }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
         variant refusal { issues(list<issue>), ended(ended) }
-        call: func(request: m1-trip-draft-request) -> result<m1-trip-submit-result, refusal>;
+        call: func(request: m1-trip-t-draft-request) -> result<m1-trip-b-submit-result, refusal>;
       }
     }
     package souther:typed-decode-trip@0.3.0 {
       interface draft-request {
-        use souther:typed-types/trip@0.3.0.{draft-request as m1-trip-draft-request};
+        use souther:typed-types/trip@0.3.0.{t-draft-request as m1-trip-t-draft-request};
         // issue, invalid-answer, ended and refusal, as above
-        decode: func(value: m1-trip-draft-request) -> result<m1-trip-draft-request, refusal>;
+        decode: func(value: m1-trip-t-draft-request) -> result<m1-trip-t-draft-request, refusal>;
       }
     }
 
@@ -354,20 +354,28 @@ is the interface's, so where the one ends is where the `/` is: `shop.order` decl
 
 Nothing the boundary calls its own is a name a model can take. A model's behavior may be called
 `call`, and its types `Refusal` or `Issue`: an interface of functions declares none of the model's
-types and uses each under the type's module and name, `m1-trip-draft-request`. The number is how
-many words the module's name is, so `sales.orderLine` (`m1-sales-order-line`) is not
-`sales.order.Line` (`m2-sales-order-line`), and the name is the same in every interface that uses
-the type, whatever else that interface uses. A caller's generated bindings name the type from the
-types interface, where it is declared under its own name.
+types and uses each under the type's module and name, `m1-trip-t-draft-request`. The number is how
+many words the module's name is, so `sales.orderLine` (`m1-sales-t-order-line`) is not
+`sales.order.Line` (`m2-sales-order-t-line`), and the name is the same in every interface that uses
+the type, whatever else that interface uses.
 
 A module's types are an interface of their own, which the component imports and which declares
 each type once. Every interface naming one uses it from there: what the program offers, what a
 caller reads on its own, and what the program reaches out for. Importing it asks nothing of a host,
 since it holds only types, and two components built to it compose by those names.
 
+A types interface holds three kinds of name, and each kind starts as no other does: a type the
+model declares is `t-` and its name (`t-draft-request`), the union a behavior answers that nobody
+named is `b-`, the behavior and `-result` (`b-submit-result`), and a type of another module it uses
+is `m`, a number and the rest, as in an interface of functions. WIT has no name a Souther name
+cannot come to, so the model's own types are marked as the made ones are: a model may declare
+`SubmitResult` beside a behavior `submit`, or `M1SalesOrder` beside a use of `sales.Order`, and
+each is the type it is. A case of a variant and a field of a record are called what the model calls
+them, since nothing else is named where they are.
+
 A product is a `record`, a newtype a `type` naming what it wraps, a sum a `variant` whose cases are
 named after their types (an `enum` where none carries anything), and a union a behavior answers
-that nobody named is `<behavior>-result`. A unit standing as a value is an `enum` of itself alone.
+that nobody named is `b-<behavior>-result`. A unit standing as a value is an `enum` of itself alone.
 A list and a set are a `list`, an optional field an `option`, and a map a `list` of `tuple`s of a
 key and a value: a WIT `map` takes no enumeration as its key, and is not yet where every runtime is.
 An `Int` is an `s64`. A `Decimal` and the four temporals are a `string`, the text the JSON

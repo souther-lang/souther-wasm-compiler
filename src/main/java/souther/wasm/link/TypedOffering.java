@@ -98,14 +98,42 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
     }
 
     /**
-     * What an interface calls a type of another's that it uses: the type's module and its name,
-     * after how many words the module's name is, so that where the one ends is read off the name
-     * and {@code sales.orderLine} is not {@code sales.order.line}. It is decided by the type alone,
-     * whatever else the interface uses, and nothing the boundary declares starts as it does.
+     * What a module's types interface calls a type the model declares, {@code called} being what
+     * an interface writes the type's name as.
+     *
+     * <p>WIT has no name a name of Souther's cannot come to, so a name made here is kept from the
+     * model's by how every name of the interface starts, the model's own included: a type the
+     * model declares ({@code t-}), the answer of a behavior nobody named ({@link #answerOf},
+     * {@code b-}), a type of another interface ({@link #usedAs}, {@code m} and a number). Which of
+     * the three a name is, is read off its first word, and no two kinds share one.
+     */
+    public static String declared(String called) {
+        return "t-" + called;
+    }
+
+    /**
+     * What a module's types interface calls the union a behavior answers that nobody named,
+     * {@code called} being what an interface writes the behavior's name as.
+     */
+    public static String answerOf(String called) {
+        return "b-" + called + "-result";
+    }
+
+    /**
+     * What an interface calls a type of another's that it uses: the type's module and its name
+     * there, after how many words the module's name is, so that where the one ends is read off the
+     * name and {@code sales.orderLine} is not {@code sales.order.line}. It is decided by the type
+     * alone, whatever else the interface uses, and nothing the boundary declares starts as it
+     * does.
      */
     public static String usedAs(WitType.Named used) {
         String module = Component.writable(used.module());
         return "m" + module.split("-").length + "-" + module + "-" + used.name();
+    }
+
+    /** Whether a module's types interface declares a thing under {@code name}, by how it starts. */
+    private static boolean declares(String name) {
+        return name.startsWith("t-") || name.startsWith("b-");
     }
 
     /** What a call the boundary refused is about: where, which rule, and what the rule says. */
@@ -203,6 +231,10 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
                     TYPES + "/" + Component.writable(module.getKey()));
             Map<String, WitType.Declaration> byName = new LinkedHashMap<>();
             for (WitType.Declaration declaration : module.getValue()) {
+                if (!declares(declaration.name())) {
+                    throw new IllegalArgumentException(names.where() + " is handed "
+                            + declaration.name() + ", which starts as nothing it declares does");
+                }
                 handed(names, declaration.name(),
                         new WitType.Named(module.getKey(), declaration.name()),
                         "the type " + declaration.name());

@@ -38,28 +38,30 @@ class AnOfferingHandedWrongIsWhatMadeItAndNotTheProgramTest {
 
     @Test
     void whatATypedOfferingIsHandedWrongIsWhatMadeIt() {
-        WitType.Record line = new WitType.Record("line", List.of(
+        WitType.Record line = new WitType.Record("t-line", List.of(
                 new WitType.Field("amount", WitType.S64)));
-        WitType.Field given = new WitType.Field("given", new WitType.Named("demo", "line"));
+        WitType.Field given = new WitType.Field("given", new WitType.Named("demo", "t-line"));
         assertThatCode(() -> typed(List.of(line), List.of(given)))
                 .as("the offering each of these is one thing away from").doesNotThrowAnyException();
 
         Map<String, Supplier<TypedOffering>> handed = new LinkedHashMap<>();
-        handed.put("the type line twice", () -> typed(List.of(line, line), List.of(given)));
-        handed.put("the field amount twice", () -> typed(List.of(new WitType.Record("line",
+        handed.put("the type t-line twice", () -> typed(List.of(line, line), List.of(given)));
+        handed.put("the field amount twice", () -> typed(List.of(new WitType.Record("t-line",
                 List.of(line.fields().get(0), line.fields().get(0)))), List.of(given)));
         handed.put("the case red twice", () -> typed(List.of(line,
-                new WitType.Variant("signal", List.of(new WitType.Case("red", null),
+                new WitType.Variant("t-signal", List.of(new WitType.Case("red", null),
                         new WitType.Case("red", null)))), List.of(given)));
         handed.put("the case red twice, of an enum", () -> typed(List.of(line,
-                new WitType.Enumeration("colour", List.of("red", "red"))), List.of(given)));
+                new WitType.Enumeration("t-colour", List.of("red", "red"))), List.of(given)));
+        handed.put("starts as nothing it declares does", () -> typed(List.of(line,
+                new WitType.Alias("m1-demo-t-line", WitType.S64)), List.of(given)));
         handed.put("the parameter given twice", () -> typed(List.of(line), List.of(given, given)));
         handed.put("which is not a name WIT writes", () -> typed(List.of(new WitType.Record(
-                "line", List.of(new WitType.Field("Amount", WitType.S64)))), List.of(given)));
+                "t-line", List.of(new WitType.Field("Amount", WitType.S64)))), List.of(given)));
         handed.put("declares nothing under that name", () -> typed(List.of(line), List.of(
-                new WitType.Field("given", new WitType.Named("demo", "missing")))));
+                new WitType.Field("given", new WitType.Named("demo", "t-missing")))));
         handed.put("a record of nothing", () -> typed(List.of(line,
-                new WitType.Record("empty", List.of())), List.of(given)));
+                new WitType.Record("t-empty", List.of())), List.of(given)));
 
         handed.forEach((said, made) -> assertThatThrownBy(made::get)
                 .describedAs(said)

@@ -822,8 +822,9 @@ final class Descriptors {
                     layout.none = abi.caseNumber(type, "none");
                     layout.some = abi.caseNumber(type, "some");
                 } else if (kind == KIND_UNIT) {
-                    // A unit standing as a value is an enum of itself alone.
-                    layout.only = abi.caseNumber(type, ((WitType.Named) type).name());
+                    // A unit standing as a value is an enum of itself alone, whose one case is
+                    // the first.
+                    layout.only = 0;
                 }
             }
             case KIND_MAP -> {

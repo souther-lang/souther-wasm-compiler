@@ -41,7 +41,7 @@ public final class TypedWitText {
                         .append(" {\n");
                 List<WitType> naming = new ArrayList<>();
                 module.getValue().forEach(each -> naming.addAll(TypedOffering.holds(each)));
-                uses(out, TypedOffering.used(module.getKey(), true, naming));
+                uses(out, TypedOffering.used(module.getKey(), true, naming), true);
                 module.getValue().forEach(each -> declaration(out, each, module.getKey()));
                 out.append("  }\n");
             }
@@ -66,16 +66,19 @@ public final class TypedWitText {
             // What a Souther program offers, typed. A behavior is an interface of its own, in a
             // package of its module, and call is its function: it takes its arguments as the
             // types its signature names and answers the type it answers, as the ok of a result. A
-            // type an interface uses is called there by its module and name. The err of a call
-            // is a refusal: issues, where what it was handed is of the right shape and breaks a
-            // rule Souther holds the value to, each naming where in the arguments it is; or ended,
-            // a call the runtime ended, with what a core module's abort record holds: the reason,
-            // the descriptor and the two words, and for reason %s the words the model wrote as
-            // said. The decode of an interface under souther:typed-decode takes one value of the
-            // type the interface is called after and answers it back, or the same refusal. What a
-            // program reaches out for answers its behavior's type, and an answer that breaks one
-            // of the type's rules ends the call with reason %s, whose invalid-answer names the
-            // behavior and says what is wrong as issues.
+            // module's types interface calls a type the model declares t- and its name, and the
+            // union a behavior answers that nobody named b-, the behavior and -result; a type of
+            // another interface is called m, how many words its module's name is, the module and
+            // what it is called there. The err of a call is a refusal: issues, where what it was
+            // handed is of the right shape and breaks a rule Souther holds the value to, each
+            // naming where in the arguments it is; or ended, a call the runtime ended, with what a
+            // core module's abort record holds: the reason, the descriptor and the two words, and
+            // for reason %s the words the model wrote as said. The decode of an interface under
+            // souther:typed-decode takes one value of the type the interface is called after and
+            // answers it back, or the same refusal. What a program reaches out for answers its
+            // behavior's type, and an answer that breaks one of the type's rules ends the call
+            // with reason %s, whose invalid-answer names the behavior and says what is wrong as
+            // issues.
             //
             // An amount and a date cross as the text the JSON boundary writes them as, and a map
             // as a list of its entries. An issue's meta is JSON text: what it holds depends on its
@@ -101,7 +104,8 @@ public final class TypedWitText {
                 String path = path(TypedOffering.interfaceOf(held, module.getKey(), each.getKey()));
                 out.append("  interface ")
                         .append(path, path.indexOf('/') + 1, path.indexOf('@')).append(" {\n");
-                uses(out, TypedOffering.used(module.getKey(), false, TypedOffering.holds(function)));
+                uses(out, TypedOffering.used(module.getKey(), false, TypedOffering.holds(function)),
+                        false);
                 if (refuses) {
                     TypedOffering.PROTOCOL.forEach(declared -> declaration(out, declared, null));
                 }
@@ -118,10 +122,17 @@ public final class TypedWitText {
         }
     }
 
-    /** Each type of another interface an interface uses, under the name it calls it there. */
-    private static void uses(StringBuilder out, Map<String, Set<String>> used) {
+    /**
+     * Each type of another interface an interface uses, under the name it calls it there. A types
+     * interface names another by its name alone: the two are in one package, and a package that
+     * names itself by its path is read as depending on itself.
+     */
+    private static void uses(StringBuilder out, Map<String, Set<String>> used, boolean amongTypes) {
         for (Map.Entry<String, Set<String>> from : used.entrySet()) {
-            out.append("    use ").append(path(TypedOffering.typesOf(from.getKey()))).append(".{")
+            out.append("    use ")
+                    .append(amongTypes ? named(Component.writable(from.getKey()))
+                            : path(TypedOffering.typesOf(from.getKey())))
+                    .append(".{")
                     .append(from.getValue().stream()
                             .map(name -> named(name) + " as " + named(TypedOffering.usedAs(
                                     new WitType.Named(from.getKey(), name))))
