@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ended, InvalidSuppliedAnswer, load } from "../src/index.ts";
+import { Ended, fingerprintOf, InvalidSuppliedAnswer, load, surfaceOf } from "../src/index.ts";
 import { compiled } from "./compiled.ts";
 
 const PROBE = `module example.probe exposing (Id, Title, Row, storeRow, readRows, rowCount, titleOf)
@@ -83,6 +83,32 @@ describe("reaching out", () => {
     const title = "日本語🍣".repeat(30);
     assert.deepEqual(program.call("example.probe.storeRow", [title]).value, { id: 1n, title });
     assert.equal(rows.length, 1);
+  });
+
+  // A binding's supplied function answers a value of its types, written by its type as a typed
+  // call's argument is, so a field a getter answers is part of the answer. Anything else supplied
+  // is typed by no one and handed over as Raoh reads it, an object's own properties.
+  it("hands the module a field a getter answers where a binding supplied the function", async () => {
+    const { bytes } = await compiled(PROBE);
+    const [, held] = surfaceOf(await WebAssembly.compile(bytes));
+    class Stored {
+      readonly id = 1n;
+      readonly named: string;
+      constructor(named: string) {
+        this.named = named;
+      }
+      get title() {
+        return this.named;
+      }
+    }
+    const supplied = {
+      "example.probe.storeRow": (title: string) => new Stored(title),
+      "example.probe.readRows": () => [],
+    };
+    const typed = await load(bytes, supplied, await fingerprintOf(held));
+    assert.deepEqual(typed.call("example.probe.storeRow", ["milk"]).value, { id: 1n, title: "milk" });
+    const untyped = await load(bytes, supplied);
+    assert.throws(() => untyped.call("example.probe.storeRow", ["milk"]), InvalidSuppliedAnswer);
   });
 
   it("reads a list longer than one row once", async () => {

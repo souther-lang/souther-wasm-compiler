@@ -632,6 +632,113 @@
       }
     },
     {
+      "about": "no array is a map, an empty one included",
+      "type": "forms.Counts",
+      "input": [],
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "array",
+            "expected": "object"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected object"
+        ],
+        "ja": [
+          "object型が必要です"
+        ]
+      }
+    },
+    {
+      "about": "no array of pairs is a map, one naming a key twice included",
+      "type": "forms.Counts",
+      "input": [
+        [
+          "a",
+          1
+        ],
+        [
+          "a",
+          2
+        ]
+      ],
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "array",
+            "expected": "object"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected object"
+        ],
+        "ja": [
+          "object型が必要です"
+        ]
+      }
+    },
+    {
+      "about": "no array of numbers is a map",
+      "type": "forms.Counts",
+      "input": [
+        1
+      ],
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "array",
+            "expected": "object"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected object"
+        ],
+        "ja": [
+          "object型が必要です"
+        ]
+      }
+    },
+    {
+      "about": "no object is a list",
+      "type": "forms.Points",
+      "input": {},
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "object",
+            "expected": "array"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected array"
+        ],
+        "ja": [
+          "array型が必要です"
+        ]
+      }
+    },
+    {
       "about": "a set given a member twice",
       "type": "forms.Unique",
       "input": [

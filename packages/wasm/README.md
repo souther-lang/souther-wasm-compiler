@@ -44,8 +44,26 @@ So a case or a field renamed in the model is a type renamed in the binding, and 
 reading the old one stops compiling. A product is an object type, a newtype the type it is written
 as, a sum the union of its cases discriminated by `type`, an enumeration the union of its names, an
 `Int` a `bigint` and a `Decimal` raoh-ts's `Decimal`, as Raoh's `long()` and `decimal()` give them,
-and a temporal its text. An optional field may be left out or written as `null`, since the boundary
-reads either as nothing; a module writing one leaves it out.
+and a temporal its text. A record holds every field its type declares, both ways, and an optional
+field with nothing in it holds `null`: TypeScript reads a field an object leaves out as the member
+every object has under that name, so a field called `constructor` or `valueOf` could not be left
+out as any other could, and no field is. What a decoder or a form reads is not typed, and there a
+field left out is nothing, as the module reads it. A `Map` is a `ReadonlyMap` both ways, keyed by
+what the model keys it by, so `get` answers `undefined` for a key it does not hold, whatever the key
+is (`constructor`, `__proto__`), and the type says so.
+
+What a page hands over is one of two things, and which decides what is done to it. A value of the
+binding's types — an argument of a behavior the binding calls, or the answer of a function supplied
+through it — meets its type, and is written by it, as TypeScript reads a value of it: a record is
+the fields its type declares, each what reading it answers, a getter's included, and a map is what
+iterating it gives, whatever class implements `ReadonlyMap`. So no value that meets a type is
+written as some other value on its way to the module. A value nothing typed — what a decoder or a
+form reads, an argument of `program.call`, the answer of a function supplied to `load` without a
+binding — is the model's to judge, and is handed over as Raoh reads it: every member it holds, an
+array as an array and an object as an object, wherever in the value it stands. A form's text where
+a number or a yes or no is read as what it spells is the one thing done to it. A module never
+answers a value that is not of its type, and where one did, the call ends rather than answering it:
+a required field it left out is not read as nothing.
 
 What crosses is read as the surface says each value is, so no count or price is rounded however
 many digits it has: a `bigint` and a `Decimal` are handed over as the numbers they are and come back
@@ -72,9 +90,12 @@ const read = cart.form.cart.Cart.decode({ lines: [{ sku: "ABC-1234", quantity: "
 read.issues?.at(["lines", 0, "quantity"]).map((issue) => messageOf(issue, locale)); // ["expected long"]
 ```
 
-A binding knows which module it was generated from: the SHA-256 of that module's surface. Loading
-any other module through it is refused, rather than calling it with the first one's numbers and
-shapes; generate the binding again whenever the module is compiled again.
+A binding knows what it was generated from: the SHA-256 of that module's surface and of how this
+package represents its values, which has a number of its own (`REPRESENTATION` in `src/values.ts`).
+Loading any other module through it is refused, rather than calling it with the first one's numbers
+and shapes, and so is loading it through a package that represents values another way, which would
+hand the page values its types do not describe; generate the binding again whenever the module is
+compiled again or this package is upgraded to another representation.
 
 ## What is checked when a module is loaded
 
@@ -82,7 +103,8 @@ Each of these is a different question, and a module failing any of them is refus
 loaded, not when it is first called:
 
 - the surface's `version`, which says how what the module says is to be read;
-- the binding's fingerprint, which says the module is the one the binding was written from;
+- the binding's fingerprint, which says the module is the one the binding was written from, and
+  this package represents values as the binding was written for;
 - what the module imports, which has to be the one function this glue hands it;
 - what is supplied, which has to be a function for every behavior the program reaches out for;
 - the runtime's ABI, which says how a call into the module is made and how it ends;

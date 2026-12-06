@@ -126,7 +126,7 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
       // The arguments are named by place and nothing else, so no name the model gave a parameter
       // stands for `program` here.
       const names = behavior.parameters.map((_, at) => `argument${at}`).join(", ");
-      out.push(`        ${property(behavior.name)}: (${names}) => program.call(${JSON.stringify(behavior.export as string)}, [${names}]),`);
+      out.push(`        ${property(behavior.name)}: (${names}) => program.callTyped(${JSON.stringify(behavior.export as string)}, [${names}]),`);
     }
     out.push("      },");
   }
@@ -181,13 +181,11 @@ function declarationType(
 ): string {
   switch (declaration.is) {
     case "product": {
-      // An optional field is the boundary's to read as nothing where it is left out and where it
-      // is written as null, so its type says both: what a type says is what the boundary takes, and
-      // a field typed narrower would refuse a value every backend reads. That a module leaves it out
-      // when it writes one is how it writes, and a reader handling both loses nothing.
-      const fields = declaration.fields.map((field) => field.type.is === "option"
-        ? `readonly ${property(field.name)}?: ${typeOf(field.type)}`
-        : `readonly ${property(field.name)}: ${typeOf(field.type)}`);
+      // A record holds every field its type declares, an optional one holding nothing as null, both
+      // ways. A field left out is no part of the type: TypeScript reads a member an object leaves
+      // out as the one every object has under that name, so a field called `constructor` or
+      // `valueOf` could not be left out where any other could.
+      const fields = declaration.fields.map((field) => `readonly ${property(field.name)}: ${typeOf(field.type)}`);
       return fields.length === 0 ? NOTHING : `{ ${fields.join("; ")} }`;
     }
     case "newtype":
@@ -246,8 +244,10 @@ function written(shape: Shape, names: Map<string, string>, declared: Map<string,
     case "list":
     case "set":
       return `readonly (${typeOf(shape.of)})[]`;
+    // A map's keys are whatever the model put in it, so it is a Map: one a page asks for a key it
+    // does not hold answers undefined, and no key is a member JavaScript gives every object.
     case "map":
-      return `{ readonly [key: string]: ${typeOf(shape.value)} }`;
+      return `ReadonlyMap<${typeOf(shape.key)}, ${typeOf(shape.value)}>`;
     case "option":
       return `${typeOf(shape.of)} | null`;
     case "union":

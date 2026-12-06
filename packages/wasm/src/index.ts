@@ -10,7 +10,7 @@
 import { Decoder, type Issues, type Path, type Result, failed, parse, stringify } from "@raoh/core";
 import { issuesIn, type Reading } from "./issues.ts";
 import { type Behavior, type Shape, type Surface } from "./surface.ts";
-import { AS_TYPED, type FormPolicy, Values } from "./values.ts";
+import { REPRESENTATION, Values } from "./values.ts";
 
 export { messageOf, messagesFor } from "./issues.ts";
 export type { Reading } from "./issues.ts";
@@ -144,7 +144,10 @@ export class InvalidSuppliedAnswer extends Ended {
  * @param source where the module is
  * @param supplied what answers each behavior the program reaches out for, taken as it is now: a
  *   function put under a name afterwards is not the one the program calls
- * @param fingerprint what a binding was generated from, which the module's surface must be
+ * @param fingerprint what a binding was generated from, which the module's surface must be. Only a
+ *   binding has one, so where it is given, what is supplied is the binding's, typed by it: each
+ *   function's answer is written by its type, as a typed call's argument is. Where it is not, an
+ *   answer is handed over as Raoh reads it, for the model to judge.
  */
 export async function load(
   source: Source,
@@ -156,8 +159,12 @@ export async function load(
   if (fingerprint !== undefined) {
     const of = await fingerprintOf(held);
     if (of !== fingerprint) {
-      throw new Error(`this module's surface is not the one the binding was generated from: `
-        + `${of}, where the binding says ${fingerprint}`);
+      const before = await representationBefore(held, fingerprint);
+      throw new Error(before === undefined
+        ? `this module's surface is not the one the binding was generated from: ${of}, where the binding says ${fingerprint}`
+        : `the binding was generated for values represented as @souther-lang/wasm represented them before `
+          + `(representation ${before}), and this package represents them as representation ${REPRESENTATION}: `
+          + `generate the binding again`);
     }
   }
   const imported = WebAssembly.Module.imports(module)
@@ -187,7 +194,8 @@ export async function load(
     throw new Error(`this module's runtime is ABI ${abi}, and this glue calls ABI ${READS.abi}`);
   }
   const exports = exported(instance, surface);
-  reach = (ordinal, at, length) => reachOut(crossings, values, exports, ordinal, at, length);
+  const typed = fingerprint !== undefined;
+  reach = (ordinal, at, length) => reachOut(crossings, values, typed, exports, ordinal, at, length);
   return new Program(exports, surface, values);
 }
 
@@ -254,15 +262,33 @@ function isA(value: WebAssembly.ExportValue | undefined, kind: Kind): boolean {
 }
 
 /**
- * What identifies a surface: the SHA-256 of what the module carries, as hex.
+ * What identifies what a binding is written from: the SHA-256, as hex, of the surface the module
+ * carries and of how this package represents its values ({@link REPRESENTATION}).
  *
- * Two modules whose surfaces differ by anything a binding was written from have different ones,
- * and a binding generated from one refuses the other rather than calling it with the numbers and
- * the shapes of the first.
+ * Two modules whose surfaces differ by anything a binding was written from have different ones, and
+ * so do two packages that represent a value differently: a binding generated from one refuses the
+ * other rather than calling it with the numbers and the shapes of the first, or handing a page
+ * values its types do not describe. A binding written for the first representation was written from
+ * the surface alone, and its fingerprint is the surface's.
  */
-export async function fingerprintOf(surface: Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", surface));
+export async function fingerprintOf(surface: Uint8Array<ArrayBuffer>, representation = REPRESENTATION):
+  Promise<string> {
+  const said = representation === 1 ? new Uint8Array() : encoder.encode(`representation ${representation}\n`);
+  const written = new Uint8Array(said.length + surface.length);
+  written.set(said);
+  written.set(surface, said.length);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", written));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The representation a binding carrying `fingerprint` was written for, of the ones before this package's. */
+async function representationBefore(surface: Uint8Array<ArrayBuffer>, fingerprint: string): Promise<number | undefined> {
+  for (let representation = 1; representation < REPRESENTATION; representation++) {
+    if (await fingerprintOf(surface, representation) === fingerprint) {
+      return representation;
+    }
+  }
+  return undefined;
 }
 
 async function asBytes(source: Source): Promise<BufferSource> {
@@ -285,7 +311,11 @@ export function surfaceOf(module: WebAssembly.Module): [Surface, Uint8Array<Arra
     throw new Error(`this module carries ${held.length} ${SURFACE} sections, and the glue reads one`);
   }
   const bytes = new Uint8Array(held[0]);
-  const surface = JSON.parse(decoder.decode(bytes)) as Surface;
+  // Frozen all the way down: what a program reads of its surface when it is made, what it offers
+  // and how its values are read, holds for as long as the program does, so no one holding the
+  // surface can make it say something else.
+  const surface = JSON.parse(decoder.decode(bytes),
+    (_key, value: unknown) => typeof value === "object" && value !== null ? Object.freeze(value) : value) as Surface;
   if (surface.version !== READS.surface) {
     throw new Error(`this module's surface is version ${surface.version}, and this glue reads `
       + `version ${READS.surface}`);
@@ -337,8 +367,8 @@ class Program {
   readonly #surface: Surface;
   readonly #decodable: ReadonlyMap<string, number>;
   readonly #values: Values;
-  /** What each behavior a caller calls answers, by what it is exported as. */
-  readonly #answers: ReadonlyMap<string, Shape>;
+  /** Each behavior a caller calls, by what it is exported as. */
+  readonly #offered: ReadonlyMap<string, Behavior>;
   /**
    * The generation of the last failure record a call was told it ended with.
    *
@@ -353,10 +383,10 @@ class Program {
   constructor(exports: Exports, surface: Surface, values: Values) {
     this.#exports = exports;
     this.#told = exports.__souther_failure_generation();
-    this.#answers = new Map(surface.modules
+    this.#offered = new Map(surface.modules
       .flatMap((module) => module.behaviors)
       .filter((behavior) => behavior.export !== undefined)
-      .map((behavior) => [behavior.export as string, behavior.answers]));
+      .map((behavior) => [behavior.export as string, behavior]));
     this.#values = values;
     this.#surface = surface;
     // Resolved once, by name: the numbers are this module's, and only its own surface says which
@@ -390,19 +420,40 @@ class Program {
   }
 
   /**
-   * Calls a behavior.
+   * Calls a behavior with arguments nothing typed, which the model judges: each is handed over as
+   * Raoh reads it, every member it holds included, and the model says what is wrong with it.
    *
    * @param behavior the name the model declares it under, module and all
    * @param args the call's arguments, in the order the behavior declares them
    */
   call<T = unknown>(behavior: string, args: readonly unknown[]): Reading<T> {
+    return this.#called<T>(behavior, () => args);
+  }
+
+  /**
+   * Calls a behavior with values of the types a binding declares for its parameters, which is how
+   * a binding calls it: each is written by its type, as TypeScript reads a value of it, a record as
+   * the fields its type declares, a getter's included, and a map as what iterating it gives,
+   * whatever class implements `ReadonlyMap`.
+   *
+   * @param behavior the name the model declares it under, module and all
+   * @param args the call's arguments, in the order the behavior declares them
+   */
+  callTyped<T = unknown>(behavior: string, args: readonly unknown[]): Reading<T> {
+    return this.#called<T>(behavior, (parameters) => args.map((each, at) => {
+      const parameter = parameters[at];
+      return parameter === undefined ? each : this.#values.written(parameter.type, each);
+    }));
+  }
+
+  #called<T>(behavior: string, handed: (parameters: Behavior["parameters"]) => readonly unknown[]): Reading<T> {
     const reach = this.#exports[behavior] as ((at: number, length: number) => [number, number])
       | undefined;
-    const answers = this.#answers.get(behavior);
-    if (reach === undefined || answers === undefined) {
+    const offered = this.#offered.get(behavior);
+    if (reach === undefined || offered === undefined) {
       throw new Error(`${behavior} is not a behavior this program offers`);
     }
-    return this.#crossed(args, reach, answers) as Reading<T>;
+    return this.#crossed(handed(offered.parameters), reach, offered.answers) as Reading<T>;
   }
 
   /**
@@ -440,12 +491,12 @@ class Program {
    * @param type the type, module and all: `cart.Cart`
    */
   formDecoder<T = unknown>(type: string): FormDecoder<T> {
-    return this.#form<T>(type, AS_TYPED);
+    return this.#form<T>(type, false);
   }
 
-  #form<T>(type: string, policy: FormPolicy): FormDecoder<T> {
+  #form<T>(type: string, emptyAsNothing: boolean): FormDecoder<T> {
     const shape = this.#shapeOf(type);
-    return new FormDecoder<T>(this.#read<T>(type, (input) => this.#values.typed(shape, input, policy)),
+    return new FormDecoder<T>(this.#read<T>(type, (input) => this.#values.formed(shape, input, emptyAsNothing)),
       (chosen) => this.#form<T>(type, chosen));
   }
 
@@ -614,7 +665,7 @@ export type { Program };
  * What answers is called once, and its answer put in the module's arena, where the call that reached
  * out reads it: answered with where it is in the low half and how long in the high half.
  */
-function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, exports: Runtime,
+function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, typed: boolean, exports: Runtime,
   ordinal: number, at: number, length: number): bigint {
   const crossing = crossings.get(ordinal);
   if (crossing === undefined) {
@@ -627,7 +678,10 @@ function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, expo
     throw new Error(`${crossing.named} was asked something other than its ${parameters.length} arguments`);
   }
   const asked = written.map((each, place) => values.read(parameters[place]!.type, each)) as never[];
-  const answer = encoder.encode(stringify(Reflect.apply(crossing.answer, undefined, asked)));
+  // A binding's supplied function answers a value of the binding's types, written by its type as a
+  // typed call's argument is; any other's is handed over as Raoh reads it, for the model to judge.
+  const answered = Reflect.apply(crossing.answer, undefined, asked);
+  const answer = encoder.encode(stringify(typed ? values.written(crossing.behavior.answers, answered) : answered));
   const into = exports.__ronto_alloc(answer.length) >>> 0;
   // Read after allocating: growing the memory leaves the buffer read before it detached.
   new Uint8Array(exports.memory.buffer).set(answer, into);
@@ -654,9 +708,9 @@ class ModuleDecoder<T> extends Decoder<T> {
  * read beyond what the text spells.
  */
 export class FormDecoder<T> extends ModuleDecoder<T> {
-  readonly #chosen: (policy: FormPolicy) => FormDecoder<T>;
+  readonly #chosen: (emptyAsNothing: boolean) => FormDecoder<T>;
 
-  constructor(read: (input: unknown) => Reading<T>, chosen: (policy: FormPolicy) => FormDecoder<T>) {
+  constructor(read: (input: unknown) => Reading<T>, chosen: (emptyAsNothing: boolean) => FormDecoder<T>) {
     super(read);
     this.#chosen = chosen;
   }
@@ -667,6 +721,6 @@ export class FormDecoder<T> extends ModuleDecoder<T> {
    * empty string. An empty box where a value is required is still handed over as it is.
    */
   emptyAsNothing(): FormDecoder<T> {
-    return this.#chosen({ emptyAsNothing: true });
+    return this.#chosen(true);
   }
 }
