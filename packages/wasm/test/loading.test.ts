@@ -71,6 +71,16 @@ describe("loading", () => {
     assert.equal(instantiate.mock.callCount(), 1);
   });
 
+  // A binding is written from a module and for how this package represents its values, and a page
+  // holding one written for another representation would read values its types do not describe.
+  it("refuses a binding written for another representation, saying so, and loads one written for this", async () => {
+    const { bytes } = await compiled(CLOCK);
+    const [, held] = glue.surfaceOf(await WebAssembly.compile(bytes));
+    await assert.rejects(load(bytes, SUPPLIED, await glue.fingerprintOf(held, 1)),
+      /represented them before \(representation 1\).*generate the binding again/);
+    await load(bytes, SUPPLIED, await glue.fingerprintOf(held));
+  });
+
   it("makes a program by loading one and in no other way", () => {
     assert.equal("Program" in glue, false);
   });

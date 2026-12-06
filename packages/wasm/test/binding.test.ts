@@ -44,6 +44,10 @@ behavior kept : (tally: Tally) -> Tally
 
 let kept (tally) = tally
 
+behavior lined : (line: Line) -> Line
+
+let lined (line) = line
+
 behavior rate : (pair: String) -> Decimal
 
 behavior doubled : (n: Decimal) -> Decimal
@@ -407,7 +411,29 @@ export async function kept(bytes: Uint8Array): Promise<unknown> {
   return [[...counts].sort(), counts.get("toString"), read.valueOf, read.constructor,
     Object.hasOwn(read, "constructor"), shop.modules.shop.kept(read).value];
 }
+
+/** A line whose note is what a getter answers, which meets the type as a field does. */
+class Noted {
+  readonly sku = "ABC-1234";
+  readonly quantity = 1n;
+  get note() {
+    return "n";
+  }
+}
+
+export async function noted(bytes: Uint8Array): Promise<unknown> {
+  const shop = await load(bytes, { "shop.rate": () => Decimal.of(1) });
+  return [shop.modules.shop.lined(new Noted()).value?.note, shop.decode.shop.Line.decode(new Noted()).value?.note];
+}
 `);
+
+  // A value meets a type by what reading it answers, so a field a getter answers is handed over,
+  // to a behavior and to a decoder alike.
+  it("hands over a field a getter answers", async () => {
+    const { at, bytes } = await kept;
+    const page = await import(join(at, "page.ts"));
+    assert.deepEqual(await page.noted(bytes), ["n", "n"]);
+  });
 
   it("hands a record and a map across and back as they were, whatever their names and keys", async () => {
     const { at, bytes } = await kept;

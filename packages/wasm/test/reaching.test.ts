@@ -85,6 +85,27 @@ describe("reaching out", () => {
     assert.equal(rows.length, 1);
   });
 
+  // What answers is held to the behavior's type as a page's argument is: a field a getter answers is
+  // part of the answer.
+  it("hands the module a field of the answer a getter answers", async () => {
+    const { bytes } = await compiled(PROBE);
+    class Stored {
+      readonly id = 1n;
+      readonly named: string;
+      constructor(named: string) {
+        this.named = named;
+      }
+      get title() {
+        return this.named;
+      }
+    }
+    const program = await load(bytes, {
+      "example.probe.storeRow": (title: string) => new Stored(title),
+      "example.probe.readRows": () => [],
+    });
+    assert.deepEqual(program.call("example.probe.storeRow", ["milk"]).value, { id: 1n, title: "milk" });
+  });
+
   it("reads a list longer than one row once", async () => {
     const { bytes } = await compiled(PROBE);
     const { supplied } = store();
