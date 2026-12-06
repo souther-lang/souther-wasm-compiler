@@ -25,7 +25,7 @@ public final class TypedWitText {
     public static String of(TypedOffering offering) {
         StringBuilder out = new StringBuilder("package root:component;\n\nworld program {\n");
         for (String module : offering.types().keySet()) {
-            out.append("  import ").append(TypedOffering.typesOf(module)).append(";\n");
+            out.append("  import ").append(path(TypedOffering.typesOf(module))).append(";\n");
         }
         named(out, "  import ", TypedOffering.REACHED, offering.reached());
         named(out, "  export ", TypedOffering.PROGRAM, offering.behaviors());
@@ -57,7 +57,7 @@ public final class TypedWitText {
     private static void named(StringBuilder out, String how, String held,
             Map<String, Map<String, TypedOffering.Function>> modules) {
         modules.forEach((module, functions) -> functions.keySet().forEach(declared ->
-                out.append(how).append(TypedOffering.interfaceOf(held, module, declared))
+                out.append(how).append(path(TypedOffering.interfaceOf(held, module, declared)))
                         .append(";\n")));
     }
 
@@ -95,10 +95,9 @@ public final class TypedWitText {
                     .append(TypedOffering.VERSION).append(" {\n");
             for (Map.Entry<String, TypedOffering.Function> each : module.getValue().entrySet()) {
                 TypedOffering.Function function = each.getValue();
-                String path = TypedOffering.interfaceOf(held, module.getKey(), each.getKey());
+                String path = path(TypedOffering.interfaceOf(held, module.getKey(), each.getKey()));
                 out.append("  interface ")
-                        .append(named(path.substring(path.indexOf('/') + 1, path.indexOf('@'))))
-                        .append(" {\n");
+                        .append(path, path.indexOf('/') + 1, path.indexOf('@')).append(" {\n");
                 uses(out, TypedOffering.used(module.getKey(), false, TypedOffering.holds(function)));
                 if (refuses) {
                     TypedOffering.PROTOCOL.forEach(declared -> declaration(out, declared, null));
@@ -119,7 +118,7 @@ public final class TypedWitText {
     /** Each type of another interface an interface uses, under the name it calls it there. */
     private static void uses(StringBuilder out, Map<String, Set<String>> used) {
         for (Map.Entry<String, Set<String>> from : used.entrySet()) {
-            out.append("    use ").append(TypedOffering.typesOf(from.getKey())).append(".{")
+            out.append("    use ").append(path(TypedOffering.typesOf(from.getKey()))).append(".{")
                     .append(from.getValue().stream()
                             .map(name -> named(name) + " as " + named(TypedOffering.usedAs(
                                     new WitType.Named(from.getKey(), name))))
@@ -173,6 +172,14 @@ public final class TypedWitText {
             case WitType.Named name -> named(name.module() == null || name.module().equals(own)
                     ? name.name() : TypedOffering.usedAs(name));
         };
+    }
+
+    /** An interface's path as WIT writes it: the interface's name escaped, as any name is. */
+    private static String path(String versioned) {
+        int name = versioned.indexOf('/') + 1;
+        int version = versioned.indexOf('@');
+        return versioned.substring(0, name) + named(versioned.substring(name, version))
+                + versioned.substring(version);
     }
 
     private static String named(String name) {

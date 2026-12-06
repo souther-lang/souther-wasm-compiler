@@ -70,9 +70,9 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 """));
 
         assertThat(TypedWitText.of(WasmCompiler.typedOffering(program)))
-                .contains("export souther:typed-program-shapes/line-item@", """
+                .contains("export souther:typed-program-shapes/%line-item@", """
                           interface %line-item {
-                            use souther:typed-types/shapes@
+                            use souther:typed-types/%shapes@
                         """.strip(), ".{%line-item as %m1-shapes-line-item};",
                         "%call: func(%x: s64) -> result<%m1-shapes-line-item, %refusal>;");
     }

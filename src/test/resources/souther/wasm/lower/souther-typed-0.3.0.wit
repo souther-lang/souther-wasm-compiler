@@ -16,24 +16,24 @@
 package root:component;
 
 world program {
-  import souther:typed-types/every@0.3.0;
-  import souther:typed-types/lib-rates@0.3.0;
-  import souther:typed-reached-every/injected@0.3.0;
-  import souther:typed-reached-every/rated@0.3.0;
-  export souther:typed-program-every/price@0.3.0;
-  export souther:typed-program-every/injected@0.3.0;
-  export souther:typed-program-every/pick@0.3.0;
-  export souther:typed-program-every/rated@0.3.0;
-  export souther:typed-program-every/composed@0.3.0;
-  export souther:typed-program-every/sizes@0.3.0;
-  export souther:typed-decode-every/code@0.3.0;
-  export souther:typed-decode-every/point@0.3.0;
-  export souther:typed-decode-every/line@0.3.0;
-  export souther:typed-decode-every/nothing@0.3.0;
-  export souther:typed-decode-every/shape@0.3.0;
-  export souther:typed-decode-every/colour@0.3.0;
-  export souther:typed-decode-every/missing@0.3.0;
-  export souther:typed-decode-every/wide@0.3.0;
+  import souther:typed-types/%every@0.3.0;
+  import souther:typed-types/%lib-rates@0.3.0;
+  import souther:typed-reached-every/%injected@0.3.0;
+  import souther:typed-reached-every/%rated@0.3.0;
+  export souther:typed-program-every/%price@0.3.0;
+  export souther:typed-program-every/%injected@0.3.0;
+  export souther:typed-program-every/%pick@0.3.0;
+  export souther:typed-program-every/%rated@0.3.0;
+  export souther:typed-program-every/%composed@0.3.0;
+  export souther:typed-program-every/%sizes@0.3.0;
+  export souther:typed-decode-every/%code@0.3.0;
+  export souther:typed-decode-every/%point@0.3.0;
+  export souther:typed-decode-every/%line@0.3.0;
+  export souther:typed-decode-every/%nothing@0.3.0;
+  export souther:typed-decode-every/%shape@0.3.0;
+  export souther:typed-decode-every/%colour@0.3.0;
+  export souther:typed-decode-every/%missing@0.3.0;
+  export souther:typed-decode-every/%wide@0.3.0;
 }
 
 package souther:typed-types@0.3.0 {
@@ -55,18 +55,18 @@ package souther:typed-types@0.3.0 {
 
 package souther:typed-reached-every@0.3.0 {
   interface %injected {
-    use souther:typed-types/every@0.3.0.{%code as %m1-every-code};
+    use souther:typed-types/%every@0.3.0.{%code as %m1-every-code};
     %call: func(%code: %m1-every-code) -> string;
   }
   interface %rated {
-    use souther:typed-types/lib-rates@0.3.0.{%rate as %m2-lib-rates-rate};
+    use souther:typed-types/%lib-rates@0.3.0.{%rate as %m2-lib-rates-rate};
     %call: func(%n: s64) -> %m2-lib-rates-rate;
   }
 }
 
 package souther:typed-program-every@0.3.0 {
   interface %price {
-    use souther:typed-types/every@0.3.0.{%wide as %m1-every-wide, %code as %m1-every-code};
+    use souther:typed-types/%every@0.3.0.{%wide as %m1-every-wide, %code as %m1-every-code};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -74,7 +74,7 @@ package souther:typed-program-every@0.3.0 {
     %call: func(%wide: %m1-every-wide, %codes: list<%m1-every-code>, %seen: list<s64>, %by-code: list<tuple<string, s64>>) -> result<s64, %refusal>;
   }
   interface %injected {
-    use souther:typed-types/every@0.3.0.{%code as %m1-every-code};
+    use souther:typed-types/%every@0.3.0.{%code as %m1-every-code};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -82,7 +82,7 @@ package souther:typed-program-every@0.3.0 {
     %call: func(%code: %m1-every-code) -> result<string, %refusal>;
   }
   interface %pick {
-    use souther:typed-types/every@0.3.0.{%pick-result as %m1-every-pick-result};
+    use souther:typed-types/%every@0.3.0.{%pick-result as %m1-every-pick-result};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -90,7 +90,7 @@ package souther:typed-program-every@0.3.0 {
     %call: func(%n: s64) -> result<%m1-every-pick-result, %refusal>;
   }
   interface %rated {
-    use souther:typed-types/lib-rates@0.3.0.{%rate as %m2-lib-rates-rate};
+    use souther:typed-types/%lib-rates@0.3.0.{%rate as %m2-lib-rates-rate};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -98,7 +98,7 @@ package souther:typed-program-every@0.3.0 {
     %call: func(%n: s64) -> result<%m2-lib-rates-rate, %refusal>;
   }
   interface %composed {
-    use souther:typed-types/every@0.3.0.{%point as %m1-every-point};
+    use souther:typed-types/%every@0.3.0.{%point as %m1-every-point};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -106,7 +106,7 @@ package souther:typed-program-every@0.3.0 {
     %call: func(%n: s64) -> result<list<%m1-every-point>, %refusal>;
   }
   interface %sizes {
-    use souther:typed-types/every@0.3.0.{%point as %m1-every-point};
+    use souther:typed-types/%every@0.3.0.{%point as %m1-every-point};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -117,7 +117,7 @@ package souther:typed-program-every@0.3.0 {
 
 package souther:typed-decode-every@0.3.0 {
   interface %code {
-    use souther:typed-types/every@0.3.0.{%code as %m1-every-code};
+    use souther:typed-types/%every@0.3.0.{%code as %m1-every-code};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -125,7 +125,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-code) -> result<%m1-every-code, %refusal>;
   }
   interface %point {
-    use souther:typed-types/every@0.3.0.{%point as %m1-every-point};
+    use souther:typed-types/%every@0.3.0.{%point as %m1-every-point};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -133,7 +133,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-point) -> result<%m1-every-point, %refusal>;
   }
   interface %line {
-    use souther:typed-types/every@0.3.0.{%line as %m1-every-line};
+    use souther:typed-types/%every@0.3.0.{%line as %m1-every-line};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -141,7 +141,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-line) -> result<%m1-every-line, %refusal>;
   }
   interface %nothing {
-    use souther:typed-types/every@0.3.0.{%nothing as %m1-every-nothing};
+    use souther:typed-types/%every@0.3.0.{%nothing as %m1-every-nothing};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -149,7 +149,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-nothing) -> result<%m1-every-nothing, %refusal>;
   }
   interface %shape {
-    use souther:typed-types/every@0.3.0.{%shape as %m1-every-shape};
+    use souther:typed-types/%every@0.3.0.{%shape as %m1-every-shape};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -157,7 +157,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-shape) -> result<%m1-every-shape, %refusal>;
   }
   interface %colour {
-    use souther:typed-types/every@0.3.0.{%colour as %m1-every-colour};
+    use souther:typed-types/%every@0.3.0.{%colour as %m1-every-colour};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -165,7 +165,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-colour) -> result<%m1-every-colour, %refusal>;
   }
   interface %missing {
-    use souther:typed-types/every@0.3.0.{%missing as %m1-every-missing};
+    use souther:typed-types/%every@0.3.0.{%missing as %m1-every-missing};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }
@@ -173,7 +173,7 @@ package souther:typed-decode-every@0.3.0 {
     %decode: func(%value: %m1-every-missing) -> result<%m1-every-missing, %refusal>;
   }
   interface %wide {
-    use souther:typed-types/every@0.3.0.{%wide as %m1-every-wide};
+    use souther:typed-types/%every@0.3.0.{%wide as %m1-every-wide};
     record %issue { %path: string, %code: string, %message-key: string, %meta: string, %message: option<string> }
     record %invalid-answer { %behavior: string, %issues: list<%issue> }
     record %ended { %reason: u32, %descriptor: u32, %aux0: u64, %aux1: u64, %said: option<string>, %invalid-answer: option<%invalid-answer> }

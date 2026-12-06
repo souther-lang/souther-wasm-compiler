@@ -39,8 +39,8 @@ class AFunctionHasAnInterfaceOfItsOwnThatNoNameOfTheModelsReachesTest {
                 """);
 
         assertThat(wit).contains(
-                "export souther:typed-program-shop-order/admit@" + TypedOffering.VERSION + ";",
-                "export souther:typed-program-shop/order-admit@" + TypedOffering.VERSION + ";");
+                "export souther:typed-program-shop-order/%admit@" + TypedOffering.VERSION + ";",
+                "export souther:typed-program-shop/%order-admit@" + TypedOffering.VERSION + ";");
     }
 
     /**
@@ -78,6 +78,25 @@ class AFunctionHasAnInterfaceOfItsOwnThatNoNameOfTheModelsReachesTest {
                 + "result<s64, %refusal>;");
     }
 
+    /** A module and a behavior called what WIT has a word for are written as names all the same. */
+    @Test
+    void aWordOfWitsIsWrittenAsAName() {
+        String wit = witOf("""
+                module record exposing ( Variant, func )
+
+                data Variant = { n: Int }
+
+                behavior func : (variant: Variant) -> Int
+
+                let func (variant) = variant.n
+                """);
+
+        assertThat(wit).contains("import souther:typed-types/%record@",
+                "export souther:typed-program-record/%func@", "  interface %func {",
+                "use souther:typed-types/%record@" + TypedOffering.VERSION
+                        + ".{%variant as %m1-record-variant};");
+    }
+
     /** What the boundary calls its own is a model's to call its own things too. */
     @Test
     void aModelNamesItsOwnWhatTheBoundaryNamesItsOwn() {
@@ -111,8 +130,8 @@ class AFunctionHasAnInterfaceOfItsOwnThatNoNameOfTheModelsReachesTest {
                 """);
 
         assertThat(wit).contains(
-                "export souther:typed-program-names/call@", "export souther:typed-program-names/decode@",
-                "export souther:typed-decode-words/call@", "export souther:typed-decode-words/decode@",
+                "export souther:typed-program-names/%call@", "export souther:typed-program-names/%decode@",
+                "export souther:typed-decode-words/%call@", "export souther:typed-decode-words/%decode@",
                 "%call: func(%refusal: %m1-names-refusal, %ended: %m1-names-ended, "
                         + "%issue: %m1-names-issue, %answer: %m1-names-invalid-answer) -> "
                         + "result<%m1-words-call, %refusal>;",
