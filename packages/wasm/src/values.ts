@@ -39,8 +39,9 @@ export class Values {
 
   /**
    * A value the module wrote, as Raoh's `parse` reads JSON, every object a `Map` and every number a
-   * `JsonNumber`: as the value of `shape` a page holds, every object a plain one, an `Int` a
-   * `bigint` and a `Decimal` a `Decimal` at the scale it was written to.
+   * `JsonNumber`: as the value of `shape` a page holds, every record a plain object and every map
+   * an object of its keys alone, an `Int` a `bigint` and a `Decimal` a `Decimal` at the scale it was
+   * written to.
    *
    * @throws Error where what was written is not a value of `shape`, which a module never writes
    */
@@ -57,7 +58,7 @@ export class Values {
       case "set":
         return this.#elements(written).map((each) => this.read(shape.of, each));
       case "map":
-        return Object.fromEntries([...this.#members(written)].map(([name, each]) => [name, this.read(shape.value, each)]));
+        return keysOnly([...this.#members(written)].map(([name, each]) => [name, this.read(shape.value, each)]));
       case "option":
         return written === null ? null : this.read(shape.of, written);
       case "union":
@@ -132,13 +133,20 @@ export class Values {
     }
   }
 
-  /** The fields of a product the module wrote, beside what `into` already holds: the tag of a case. */
+  /**
+   * The fields of a product the module wrote, beside what `into` already holds: the tag of a case.
+   * A field the module left out reads as nothing: where an object's prototype has a member of the
+   * field's name (`toString`, `constructor`), the field is there and holds `undefined`, so that it
+   * does not read as that member.
+   */
   #readFields(declaration: Declaration & { is: "product" }, written: unknown, into: Record<string, unknown>):
     Record<string, unknown> {
     const members = this.#members(written);
     for (const field of declaration.fields) {
       if (members.has(field.name)) {
         into[field.name] = this.read(field.type, members.get(field.name));
+      } else if (field.name in into) {
+        into[field.name] = undefined;
       }
     }
     return into;
@@ -230,7 +238,19 @@ export class Values {
   }
 }
 
-/** Whether `value` is an object whose data are its own properties, as a page writes one. */
+/**
+ * A map's entries as an object that holds them and nothing else: no prototype, so a key the map
+ * does not hold (`constructor`, `toString`) reads as nothing, as it reads in the model.
+ */
+function keysOnly(entries: Iterable<readonly [string, unknown]>): Record<string, unknown> {
+  return Object.setPrototypeOf(Object.fromEntries(entries), null) as Record<string, unknown>;
+}
+
+/** Whether `value` is an object whose data are its own properties, as a page writes one or a map is read. */
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }

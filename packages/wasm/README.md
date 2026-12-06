@@ -45,7 +45,11 @@ reading the old one stops compiling. A product is an object type, a newtype the 
 as, a sum the union of its cases discriminated by `type`, an enumeration the union of its names, an
 `Int` a `bigint` and a `Decimal` raoh-ts's `Decimal`, as Raoh's `long()` and `decimal()` give them,
 and a temporal its text. An optional field may be left out or written as `null`, since the boundary
-reads either as nothing; a module writing one leaves it out.
+reads either as nothing; a module writing one leaves it out. A `Map` keyed by `String` is an object
+of its keys and nothing else, with no prototype, so a key it does not hold reads as `undefined`
+whatever it is called (`constructor`, `toString`); read its keys with `Object.keys` or
+`Object.hasOwn`. A field a module left out reads as `undefined` too, a field called `toString`
+included.
 
 What crosses is read as the surface says each value is, so no count or price is rounded however
 many digits it has: a `bigint` and a `Decimal` are handed over as the numbers they are and come back
