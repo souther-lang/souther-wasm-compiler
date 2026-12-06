@@ -1,15 +1,16 @@
 // What a Souther program offers, typed. A behavior is an interface of its own, in a
-// package of its module, and call is its function, which takes its arguments as the
+// package of its module, and call is its function: it takes its arguments as the
 // types its signature names and answers the type it answers, as the ok of a result. A
-// type an interface uses is called there by its module and name. Its err
+// type an interface uses is called there by its module and name. The err of a call
 // is a refusal: issues, where what it was handed is of the right shape and breaks a
 // rule Souther holds the value to, each naming where in the arguments it is; or ended,
 // a call the runtime ended, with what a core module's abort record holds: the reason,
 // the descriptor and the two words, and for reason 9 the words the model wrote as
 // said. The decode of an interface under souther:typed-decode takes one value of the
-// type the interface is called after and answers it back, or the same refusal. What a program reaches out for answers its behavior's
-// type, and an answer that breaks one of the type's rules ends the call with reason
-// 13, whose invalid-answer names the behavior and says what is wrong as issues.
+// type the interface is called after and answers it back, or the same refusal. What a
+// program reaches out for answers its behavior's type, and an answer that breaks one
+// of the type's rules ends the call with reason 13, whose invalid-answer names the
+// behavior and says what is wrong as issues.
 //
 // An amount and a date cross as the text the JSON boundary writes them as, and a map
 // as a list of its entries. An issue's meta is JSON text: what it holds depends on its
