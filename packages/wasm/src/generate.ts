@@ -6,15 +6,13 @@
 // the binding, and a page that still names the old one does not compile.
 
 import { type Declaration, type Form, keyOf as key, type Shape, type Surface, tagOf } from "./surface.ts";
-import { namesOf as declarationNames, parameterNames } from "./names.ts";
+import { parameterNames, typeName } from "./names.ts";
 
 /**
- * What the binding itself declares at its top, which a model's declaration does not displace.
- *
- * Every one of these is written into the binding from here and only from here, and the binding names
- * nothing else at its top but the types `namesOf` hands out: none of TypeScript's own (`Record`,
- * `Promise`), which a model's type of the same name would stand in for. So a name the binding comes
- * to declare is reserved by being declared, and no list of reserved names can fall behind it.
+ * What the binding itself declares at its top. Beside these the top holds a type for each of the
+ * model's declarations, each under a name with a `$` in it (`typeName`), so none of these is a name
+ * of the model's, whatever the model declares. The binding names none of TypeScript's own there
+ * (`Record`, `Promise`) either.
  */
 const OWN = {
   runtime: "souther",
@@ -34,16 +32,15 @@ const NOTHING = "{ readonly [key: string]: never }";
  * What the model names is the binding's to call whatever it likes only where a property says it: a
  * module, a behavior and a type a value is read as are each a property, under the name the model
  * gives it, so `bound.modules.cart.price`, `bound.decode.cart.Sku` and `bound.form.cart.Cart`. What is declared at the top
- * — a type for each declaration — is named by `namesOf`, apart from what TypeScript reserves and what
- * the binding declares itself, and the runtime is read through one name, so no type of the model's
- * stands in for one of the runtime's.
+ * — a type for each declaration — is named by `typeName`, and the runtime is read through one name,
+ * so no type of the model's stands in for one of the runtime's.
  *
  * @param fingerprint what identifies the surface (`fingerprintOf`), which the binding refuses any
  *     other module than one carrying
  * @param runtime what the binding imports the runtime as
  */
 export function bindingFor(surface: Surface, fingerprint: string, runtime = "@souther-lang/wasm"): string {
-  const names = declarationNames(surface.declarations, Object.values(OWN));
+  const names = new Map(surface.declarations.map((each) => [key(each), typeName(each)]));
   const declared = new Map(surface.declarations.map((each) => [key(each), each]));
   const typeOf = (shape: Shape): string => written(shape, names, declared);
   const out: string[] = [

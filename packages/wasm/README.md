@@ -26,17 +26,19 @@ What the model names stays under the name it gives: a behavior is `bound.modules
 a type a value can be read as on its own is the decoder `bound.decode.<module>.<Type>`, and the
 decoder of the same type as a form gives it `bound.form.<module>.<Type>`. Only behaviors the module
 publishes are there to call. What the host supplies is every behavior the program reaches
-out for, published or kept, by `"<module>.<behavior>"`. Each declaration is a type of the same name,
-with its module's name before it where two modules declare one by that name; a name that TypeScript
-reserves, or that the binding declares itself (`Bound`, `Supplied`, `load`, `FINGERPRINT`), is
-given a number after it.
+out for, published or kept, by `"<module>.<behavior>"`. Each declaration is a type called by its
+module and its name, with `$` where the model writes `.` and between the two: `shop.Line` is
+`shop$Line`, and `shop.order.Line` is `shop$order$Line`. A page that wants a shorter name writes
+`import { type shop$Line as Line }`. No model writes `$` in a name, so a type of the model's is
+never what the binding declares itself (`Bound`, `Supplied`, `load`, `FINGERPRINT`) nor what
+TypeScript reserves, and what a type is called does not change with what else the model declares.
 
 A name is written as the model wrote it, in whatever script, where TypeScript reads it as an
 identifier, so a model written in Japanese has a binding written in Japanese. Any other name is
 written under a `_` of its own, with a `_` in it doubled and a character TypeScript does not read
-there written as its code point: `a࢏` is `_a_u088f_`, and `a_u088f_`, which is written as it is, is
-another name. So two names are never one, and what a declaration is called does not depend on the
-order the model declares them in.
+there written as its code point: `p.a࢏` is `_p$a_u088f_`, and `p.a_u088f_`, which is written as it
+is, is `p$a_u088f_`, another name. A parameter is called what the model calls it, with a `$` after a
+name TypeScript reserves (`new$`), and `$0`, `$1`… by its place where the model gave none.
 
 So a case or a field renamed in the model is a type renamed in the binding, and a page still
 reading the old one stops compiling. A product is an object type, a newtype the type it is written

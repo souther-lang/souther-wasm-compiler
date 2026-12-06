@@ -11,7 +11,8 @@ import souther.wasm.emit.ComponentWriter;
 import souther.wasm.emit.WasmWriter;
 
 /**
- * A linked core module wrapped as a component, exporting one interface per Souther module.
+ * A linked core module wrapped as a component, exporting one interface per behavior a module
+ * offers and per type a caller may read, in a package of the module.
  *
  * <p>A behavior crosses as {@code func(arguments: string) -> result<string, ended>}. The string is
  * the same envelope the core export answers with, and the same one the other backend's boundary
@@ -51,13 +52,19 @@ import souther.wasm.emit.WasmWriter;
 public final class Component {
 
     /** The namespace and package a Souther program's interfaces are named under. */
-    private static final String UNDER = "souther:program/";
+    private static final String UNDER = "souther:program";
 
     /** The namespace and package what a program reaches out for is asked for under. */
-    private static final String ASKED = "souther:reached/";
+    private static final String ASKED = "souther:reached";
 
     /** The namespace and package the types a caller may read a value of are read under. */
-    private static final String READ_UNDER = "souther:decode/";
+    private static final String READ_UNDER = "souther:decode";
+
+    /** What the one function of a behavior's interface is called, whatever the behavior is. */
+    public static final String CALL = "call";
+
+    /** What the one function of the interface a type is read in is called, whatever the type is. */
+    public static final String READ = "decode";
 
     /** What a behavior crosses as, taking the call's arguments and answering the envelope. */
     private static final String TAKES = "arguments";
@@ -106,8 +113,8 @@ public final class Component {
      * The records an interface whose functions can end declares, each after the ones it names.
      *
      * <p>The one place they are written. The component's types are declared from this, the WIT a
-     * reader of interfaces is handed is written from it, and a behavior or a type whose interface
-     * name is one of these is refused, since an interface cannot name a function and a type alike.
+     * reader of interfaces is handed is written from it. Beside them an interface holds its one
+     * function, {@link #CALL} or {@link #READ}, and nothing a model named.
      */
     public static final List<Declared> RECORDS = List.of(
             new Declared(INVALID_ANSWER, List.of(
@@ -187,34 +194,32 @@ public final class Component {
         int afterwards = aliases.coreFunc(Lifted.POST_RETURN);
 
         List<byte[]> types = new ArrayList<>();
-        int lifted = 0;
+        // Each offered function is lifted once and is the one function of an instance, so the
+        // two are numbered alike.
         int made = 0;
         for (Map.Entry<String, Map<String, String>> module : offering.behaviors().entrySet()) {
-            Ending ending = Ending.declared(types, TAKES);
-            List<Map.Entry<String, Integer>> inside = new ArrayList<>();
             for (Map.Entry<String, String> behavior : module.getValue().entrySet()) {
-                String crossing = interfaceName(behavior.getKey());
-                int core32 = aliases.coreFunc(Lifted.wrapping(behavior.getValue()));
+                Ending ending = Ending.declared(types, TAKES);
                 lifts.add(ComponentWriter.canonLiftMemoryReallocUtf8PostReturn(
-                        core32, ending.function(), memory, realloc, afterwards));
-                inside.add(Map.entry(crossing, lifted++));
+                        aliases.coreFunc(Lifted.wrapping(behavior.getValue())), ending.function(),
+                        memory, realloc, afterwards));
+                instances.add(ComponentWriter.componentInstanceFromTypesAndFuncs(
+                        ending.named(), List.of(Map.entry(CALL, made))));
+                exports.add(ComponentWriter.exportInstance(
+                        offeredAs(module.getKey(), behavior.getKey()), made++));
             }
-            instances.add(ComponentWriter.componentInstanceFromTypesAndFuncs(
-                    ending.named(), inside));
-            exports.add(ComponentWriter.exportInstance(offeredAs(module.getKey()), made++));
         }
         for (Map.Entry<String, Map<String, String>> module : offering.readable().entrySet()) {
-            Ending ending = Ending.declared(types, GIVEN);
-            List<Map.Entry<String, Integer>> inside = new ArrayList<>();
             for (Map.Entry<String, String> type : module.getValue().entrySet()) {
-                int core32 = aliases.coreFunc(Lifted.reading(type.getValue()));
+                Ending ending = Ending.declared(types, GIVEN);
                 lifts.add(ComponentWriter.canonLiftMemoryReallocUtf8PostReturn(
-                        core32, ending.function(), memory, realloc, afterwards));
-                inside.add(Map.entry(interfaceName(type.getKey()), lifted++));
+                        aliases.coreFunc(Lifted.reading(type.getValue())), ending.function(),
+                        memory, realloc, afterwards));
+                instances.add(ComponentWriter.componentInstanceFromTypesAndFuncs(
+                        ending.named(), List.of(Map.entry(READ, made))));
+                exports.add(ComponentWriter.exportInstance(
+                        readAs(module.getKey(), type.getKey()), made++));
             }
-            instances.add(ComponentWriter.componentInstanceFromTypesAndFuncs(
-                    ending.named(), inside));
-            exports.add(ComponentWriter.exportInstance(readAs(module.getKey()), made++));
         }
 
         ComponentWriter out = new ComponentWriter();
@@ -225,18 +230,15 @@ public final class Component {
             taken.add(ComponentWriter.aliasCoreTable(HOST, ReachingOut.TABLE));
         }
         out.rawSection(ComponentWriter.SEC_ALIAS, ComponentWriter.vec(taken));
-        Map<String, Integer> asked = new LinkedHashMap<>();
-        for (Reach reach : reaches) {
-            if (!asked.containsKey(reach.module())) {
-                asked.put(reach.module(), types.size());
-                types.add(askedFor(reaches, reach.module()));
-            }
+        int asked = types.size();
+        if (!reaches.isEmpty()) {
+            types.add(ASKED_FOR);
         }
         out.rawSection(ComponentWriter.SEC_TYPE, ComponentWriter.vec(types));
         out.rawSection(ComponentWriter.SEC_CANON, ComponentWriter.vec(lifts));
         out.rawSection(ComponentWriter.SEC_INSTANCE, ComponentWriter.vec(instances));
         if (!reaches.isEmpty()) {
-            reachOut(out, reaches, asked, made, lifted, aliases.taken(), memory, realloc);
+            reachOut(out, reaches, asked, made, aliases.taken(), memory, realloc);
         }
         out.rawSection(ComponentWriter.SEC_EXPORT, ComponentWriter.vec(exports));
         return out.toByteArray();
@@ -308,57 +310,39 @@ public final class Component {
     public record Reach(String module, String behavior) {
     }
 
-    /** The interface a module's reached-out-for behaviors are asked for under. */
-    private static byte[] askedFor(List<Reach> reaches, String module) {
-        List<byte[]> decls = new ArrayList<>();
-        decls.add(ComponentWriter.instanceDeclType(ComponentWriter.funcTypeScalars(List.of(TAKES),
-                List.of(ComponentWriter.VT_STRING), ComponentWriter.VT_STRING)));
-        for (String behavior : reachedIn(reaches, module)) {
-            decls.add(ComponentWriter.instanceDeclExportFunc(interfaceName(behavior), 0));
-        }
-        return ComponentWriter.instanceTypeOf(decls);
-    }
-
-    /** The behaviors of one module that are reached out for, in the order they are numbered. */
-    static List<String> reachedIn(List<Reach> reaches, String module) {
-        List<String> held = new ArrayList<>();
-        for (Reach reach : reaches) {
-            if (reach.module().equals(module)) {
-                held.add(reach.behavior());
-            }
-        }
-        return held;
-    }
+    /**
+     * The interface a behavior the program reaches out for is asked for as: its one function,
+     * taking the call's arguments and answering the envelope. The same for every such behavior.
+     */
+    private static final byte[] ASKED_FOR = ComponentWriter.instanceTypeOf(List.of(
+            ComponentWriter.instanceDeclType(ComponentWriter.funcTypeScalars(List.of(TAKES),
+                    List.of(ComponentWriter.VT_STRING), ComponentWriter.VT_STRING)),
+            ComponentWriter.instanceDeclExportFunc(CALL, 0)));
 
     /**
      * Asks for what the program reaches out for, and hands the answers to what fills the table.
      *
-     * <p>Each is asked for as an interface, the same way each module's own behaviors are offered,
-     * so a caller reads one shape whichever direction a behavior goes. What comes back is lowered
+     * <p>Each is asked for as an interface of its own, the same way each of a module's own
+     * behaviors is offered, so a caller reads one shape whichever direction a behavior goes. What comes back is lowered
      * against the program's own memory — which is why this is written here and not beside the
      * lifts: the memory does not exist until the program has been instantiated, and the program
      * cannot be instantiated until something answers what it reaches out for.
      */
-    private static void reachOut(ComponentWriter out, List<Reach> reaches,
-            Map<String, Integer> asked, int made, int lifted, int coreFuncs, int memory,
-            int realloc) {
+    private static void reachOut(ComponentWriter out, List<Reach> reaches, int asked, int made,
+            int coreFuncs, int memory, int realloc) {
         List<byte[]> imports = new ArrayList<>();
-        Map<String, Integer> from = new LinkedHashMap<>();
-        for (Map.Entry<String, Integer> module : asked.entrySet()) {
-            from.put(module.getKey(), made + imports.size());
-            imports.add(ComponentWriter.importInstance(
-                    askedUnder(module.getKey()), module.getValue()));
-        }
-        out.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(imports));
-
         List<byte[]> taken = new ArrayList<>();
         List<byte[]> lowers = new ArrayList<>();
+        // The instances and the functions made so far are the offered ones, one of each for each;
+        // what is asked for follows them, one of each for each again.
         for (Reach reach : reaches) {
-            taken.add(ComponentWriter.aliasInstanceFunc(from.get(reach.module()),
-                    interfaceName(reach.behavior())));
-            lowers.add(ComponentWriter.canonLowerMemoryReallocUtf8(
-                    lifted + lowers.size(), memory, realloc));
+            int place = made + imports.size();
+            imports.add(ComponentWriter.importInstance(
+                    askedUnder(reach.module(), reach.behavior()), asked));
+            taken.add(ComponentWriter.aliasInstanceFunc(place, CALL));
+            lowers.add(ComponentWriter.canonLowerMemoryReallocUtf8(place, memory, realloc));
         }
+        out.rawSection(ComponentWriter.SEC_IMPORT, ComponentWriter.vec(imports));
         out.rawSection(ComponentWriter.SEC_ALIAS, ComponentWriter.vec(taken));
         out.rawSection(ComponentWriter.SEC_CANON, ComponentWriter.vec(lowers));
         List<Integer> lowered = new ArrayList<>();
@@ -464,46 +448,48 @@ public final class Component {
     }
 
     /**
-     * What a component calls the interface a module's behaviors are offered under.
+     * The interface of the one function written for {@code declared} of {@code module}. The module
+     * is in the package's name and what the function is for is the interface's, so the two are
+     * told apart by where the {@code /} is, and a module {@code shop.order} declaring
+     * {@code admit} is not {@code shop} declaring {@code orderAdmit}. The function in it is
+     * {@link #CALL} or {@link #READ}, and whatever else it holds is the boundary's own, so no name
+     * a model gives a thing is a name inside it.
      *
-     * <p>A module is named in parts and an interface is named in one, so the parts are joined the
-     * way an interface joins words. What comes out has to be a name an interface can carry for the
-     * same reason a behavior's does — and unlike a behavior's, this one is not carried inside the
-     * component but stands in its export, where a reader that cannot spell it cannot read past it.
+     * <p>The one place such a name is made, for the functions that cross as JSON and for the ones
+     * that cross typed alike.
      *
-     * @param module the module the behaviors are declared in
+     * @param held the package the kind of function is under, before the module
+     * @throws ProgramRefused where either name comes to none an interface writes
      */
-    public static String offeredAs(String module) {
-        return UNDER + writable(module);
+    public static String interfaceOf(String held, String module, String declared) {
+        return packageOf(held, module) + "/" + InterfaceNames.refusedUnlessWritable(
+                interfaceName(declared), module + "." + declared);
+    }
+
+    /** The package the interfaces of one module's functions of one kind are in. */
+    static String packageOf(String held, String module) {
+        return held + "-" + writable(module);
+    }
+
+    /** The interface a behavior a module offers is called through. */
+    public static String offeredAs(String module, String behavior) {
+        return interfaceOf(UNDER, module, behavior);
     }
 
     /**
-     * What a component calls the interface a module's reached-out-for behaviors are asked for
-     * under.
-     *
-     * <p>Not the one the module's own behaviors are offered under, though the two hold behaviors of
-     * one Souther module. An interface name says what its functions are, and these are the ones the
-     * component has none of — a reader handed one name for both would be handed one interface that
-     * is two.
-     *
-     * @param module the module the behaviors are declared in
+     * The interface a behavior the program reaches out for is asked for as: not the one a module's
+     * own behaviors are offered under, since these are the ones the component has none of.
      */
-    public static String askedUnder(String module) {
-        return ASKED + writable(module);
+    public static String askedUnder(String module, String behavior) {
+        return interfaceOf(ASKED, module, behavior);
     }
 
     /**
-     * What a component calls the interface the types of a module a caller may read a value of are
-     * read through.
-     *
-     * <p>Not the one the module's behaviors are offered under. A type and a behavior of one module
-     * may come to one interface name — {@code LineItem} beside {@code line_item} — and an interface gives each
-     * function one name, so the two kinds of function are offered apart rather than refused.
-     *
-     * @param module the module the types are declared in
+     * The interface a type a caller may read a value of is read through: apart from a behavior's,
+     * since a type and a behavior of one module may come to one interface name.
      */
-    public static String readAs(String module) {
-        return READ_UNDER + writable(module);
+    public static String readAs(String module, String type) {
+        return interfaceOf(READ_UNDER, module, type);
     }
 
     /**
@@ -520,37 +506,39 @@ public final class Component {
     }
 
     /**
-     * Refuses what an interface could not call each behavior of a module, or each type of it a
-     * caller may read: a name that comes to none an interface writes, or to one another of them
-     * comes to too ({@link #interfaceName}).
+     * Refuses two things of one module that Souther tells apart and whose interfaces one package
+     * would call alike: behaviors, or types a caller may read ({@link #interfaceName}).
      *
      * <p>Asked where an {@link Offering} is made rather than where a component is built, because
-     * what a program offers is the same whether it is written as a component or only written down
-     * — and a name an interface cannot carry is not something to find out at the second of those.
-     * What writes either names each one by {@link #interfaceName} and has nothing left to refuse.
+     * what a program offers is the same whether it is written as a component or only written down.
      *
-     * <p>An interface whose functions can end names {@link #ENDED} too, and a type and a function
-     * of one interface do not share a name, so none of its functions may come to that one.
-     *
-     * @param module the module they are declared in, for saying which one
-     * @param behaviors the behaviors or the types of it, by the name Souther wrote
-     * @param ends whether the interface's functions answer a call that ended as {@link #ENDED},
-     *     which the component's own do and what it asks for does not
-     * @throws ProgramRefused where one of them cannot be named in the interface
+     * @param held the package the kind of function is under, before the module
+     * @param declared the behaviors or the types of the module, by the name Souther wrote
+     * @throws ProgramRefused where one of them cannot be named, or two come to one name
      * @throws IllegalArgumentException where one of them is handed twice
      */
-    static void namesIn(String module, Collection<String> behaviors, boolean ends) {
-        InterfaceNames names = new InterfaceNames("the interface of " + module);
-        if (ends) {
-            for (Declared record : RECORDS) {
-                names.give(record.name(), record, "the record of what a call that ended answers");
-            }
+    static void apartIn(String held, String module, Collection<String> declared) {
+        InterfaceNames names = new InterfaceNames(packageOf(held, module));
+        for (String each : declared) {
+            String written = module + "." + each;
+            names.give(InterfaceNames.refusedUnlessWritable(interfaceName(each), written), each,
+                    "the interface for " + written);
         }
-        for (String behavior : behaviors) {
-            String written = module + "." + behavior;
-            names.give(InterfaceNames.refusedUnlessWritable(interfaceName(behavior), written),
-                    behavior, written);
-        }
+    }
+
+    /** Refuses what {@link #apartIn} does, of the behaviors a module offers. */
+    static void offeredApart(String module, Collection<String> behaviors) {
+        apartIn(UNDER, module, behaviors);
+    }
+
+    /** Refuses what {@link #apartIn} does, of the types of a module a caller may read. */
+    static void readApart(String module, Collection<String> types) {
+        apartIn(READ_UNDER, module, types);
+    }
+
+    /** Refuses what {@link #apartIn} does, of the behaviors of a module reached out for. */
+    static void askedApart(String module, Collection<String> behaviors) {
+        apartIn(ASKED, module, behaviors);
     }
 
     /**

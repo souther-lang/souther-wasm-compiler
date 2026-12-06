@@ -15,7 +15,8 @@ Compatibility is kept at the boundaries this compiler offers the ones who use wh
 - the JavaScript package `@souther-lang/wasm` (`packages/wasm`);
 - what a module it writes holds a host to: the host contract and its ABI version, the
   `souther:surface` section and its version, and the interfaces a component exports and imports
-  (`souther:program/*`, `souther:decode/*`, `souther:reached/*`), and those of a typed one
+  (a package for each module under `souther:program-*`, `souther:decode-*` and
+  `souther:reached-*`), and those of a typed one
   (`souther:typed-types/*`, and a package for each module under `souther:typed-program-*`,
   `souther:typed-decode-*` and `souther:typed-reached-*`, all at the one version `0.3.0`).
 
@@ -200,18 +201,24 @@ answer's text — to `layout-v<N>.txt`, each named for the ABI version, so neith
 ## As a component
 
 `--component` wraps the same core module as a WebAssembly component. A Souther
-module becomes an interface and a behavior a function of it:
+module becomes a package and a behavior an interface in it, whose one function is `call`:
 
     world root {
-      export souther:program/counting;
+      export souther:program-counting/doubled;
     }
-    package souther:program {
-      interface counting {
+    package souther:program-counting {
+      interface doubled {
         record invalid-answer { behavior: string, issues: string }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
-        doubled: func(arguments: string) -> result<string, ended>;
+        call: func(arguments: string) -> result<string, ended>;
       }
     }
+
+Everything inside such an interface is the boundary's: the function's name and the records of a
+call that ended. The names a model gives are the package's and the interface's, so a behavior may
+be called `ended` or `call`, and `shop.order` declaring `admit` (`souther:program-shop-order/admit`)
+is not `shop` declaring `orderAdmit` (`souther:program-shop/order-admit`). The typed interfaces
+below are laid out the same way.
 
 The string is the envelope the core export answers with. What the component adds is who owns the
 memory it crosses in: the host lowers the argument through `cabi_realloc` and reads the answer out
@@ -237,39 +244,42 @@ answer a place or fail the call, nothing else. So that call never begins, and th
 failed as it would be of a trap.
 
 A type a module publishes is offered too, to be read on its own as the core module's
-`__souther_decode` reads it: one function per type, under a package of its own.
+`__souther_decode` reads it: an interface per type, whose one function is `decode`, under a
+package of its own.
 
     world root {
-      export souther:program/cart;
-      export souther:decode/cart;
+      export souther:program-cart/line-item;
+      export souther:decode-cart/sku;
+      export souther:decode-cart/line-item;
     }
-    package souther:decode {
-      interface cart {
+    package souther:decode-cart {
+      interface sku {
         record invalid-answer { behavior: string, issues: string }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
-        sku: func(value: string) -> result<string, ended>;
-        line-item: func(value: string) -> result<string, ended>;
+        decode: func(value: string) -> result<string, ended>;
+      }
+      interface line-item {
+        // the same
       }
     }
 
 It takes one value of the type as JSON and answers `{"value": ...}` or `{"issues": [...]}`, or
-ends as a behavior does. The
-types are not functions of the interface the behaviors are in, because a type and a behavior may
-come to one name there (`LineItem` and `line_item`).
+ends as a behavior does. The types are in a package apart from the behaviors', because a type and
+a behavior may come to one interface name (`LineItem` and `line_item`).
 
-A behavior's name is not the same string on both sides — Souther writes one convention and an
-interface another — so where two behaviors of a module would come to one interface name, this
-refuses rather than exporting one of them twice. It refuses one that comes to `ended` or
-`invalid-answer` too, which the interface already gives its records, and two modules whose
-interfaces in one package would have one name (`shared.money` and `shared_money`).
+A name is not the same string on both sides — Souther writes one convention and an interface
+another — so where two behaviors of a module, or two types, would come to one interface name
+(`withVat` and `with_vat`), this refuses rather than exporting one of them twice, and so it does
+two modules whose packages would have one name (`shared.money` and `shared_money`).
 
 A behavior the program does not implement is asked for, under a package of its own, and offered
 as well where its module publishes it, since a call through the offer is read as the behavior's
 types before anything is asked of what answers it:
 
     world root {
-      import souther:reached/rates;
-      export souther:program/rates;
+      import souther:reached-rates/today;
+      export souther:program-rates/today;
+      export souther:program-rates/priced;
     }
 
 One interface says what the program answers and the other what it has to be given, so a name says

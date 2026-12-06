@@ -23,7 +23,7 @@ import souther.wasm.lower.WasmCompiler;
 class AComponentSaysWhatEachModuleOffersTest {
 
     @Test
-    void offersOneInterfacePerModuleAndOneFunctionPerBehavior() {
+    void offersOneInterfacePerBehaviorInAPackageOfItsModule() {
         byte[] component = Compiled.component(Compiled.program(List.of("""
                 module counting
 
@@ -42,12 +42,9 @@ class AComponentSaysWhatEachModuleOffersTest {
                 let hello (name) = String.append("hello ", name)
                 """)));
 
-        assertThat(offered(component)).containsOnlyKeys(
-                "souther:program/counting", "souther:program/greeting");
-        assertThat(offered(component).get("souther:program/counting"))
-                .containsExactlyInAnyOrder("doubled", "with-vat");
-        assertThat(offered(component).get("souther:program/greeting"))
-                .containsExactly("hello");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-counting/doubled",
+                "souther:program-counting/with-vat", "souther:program-greeting/hello");
+        assertThat(offered(component).values()).containsOnly(List.of("call"));
     }
 
     @Test
@@ -79,10 +76,9 @@ class AComponentSaysWhatEachModuleOffersTest {
         // interface says what a program answers and the other what it has to be given. Its module
         // publishes it, so it is offered too, and a call through the offer is read as `today`'s
         // types before anything is asked of what answers it.
-        assertThat(offered(component)).containsOnlyKeys("souther:program/rates");
-        assertThat(offered(component).get("souther:program/rates"))
-                .containsExactly("today", "priced");
-        assertThat(askedFor(component)).containsExactly("souther:reached/rates");
+        assertThat(offered(component)).containsOnlyKeys(
+                "souther:program-rates/today", "souther:program-rates/priced");
+        assertThat(askedFor(component)).containsExactly("souther:reached-rates/today");
     }
 
     @Test
@@ -104,8 +100,8 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         // What the module keeps is no function of its interface, whoever answers it; one kept and
         // answered outside is still asked for, since the program cannot run without it.
-        assertThat(offered(component).get("souther:program/rates")).containsExactly("spread");
-        assertThat(askedFor(component)).containsExactly("souther:reached/rates");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-rates/spread");
+        assertThat(askedFor(component)).containsExactly("souther:reached-rates/today");
     }
 
     @Test
@@ -132,46 +128,43 @@ class AComponentSaysWhatEachModuleOffersTest {
         // A type and a behavior of one module may come to one name, so the types are read under an
         // interface of their own; a kept type is no caller's to make a value of; and a module that
         // publishes types and no behavior still offers them.
-        assertThat(offered(component)).containsOnlyKeys("souther:program/cart",
-                "souther:program/shared-money", "souther:decode/cart",
-                "souther:decode/shared-money");
-        assertThat(offered(component).get("souther:program/cart")).containsExactly("line-item");
-        assertThat(offered(component).get("souther:decode/cart"))
-                .containsExactly("sku", "line-item");
-        assertThat(offered(component).get("souther:decode/shared-money")).containsExactly("amount");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-cart/line-item",
+                "souther:decode-cart/sku", "souther:decode-cart/line-item",
+                "souther:decode-shared-money/amount");
+        assertThat(offered(component).get("souther:program-cart/line-item")).containsExactly("call");
+        assertThat(offered(component).get("souther:decode-cart/line-item")).containsExactly("decode");
 
         // What is written down for a reader of interfaces is what the component offers.
         assertThat(WitText.of(WasmCompiler.offering(program)))
-                .contains("  export souther:decode/%cart;\n", "  export souther:decode/%shared-money;\n")
-                .contains("package souther:decode {\n  interface %cart {\n"
+                .contains("  export souther:decode-cart/%sku;\n",
+                        "  export souther:decode-shared-money/%amount;\n")
+                .contains("package souther:decode-cart {\n  interface %sku {\n"
                         + "    record invalid-answer { behavior: string, issues: string }\n"
                         + "    record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, "
                         + "said: option<string>, invalid-answer: option<invalid-answer> }\n"
-                        + "    %sku: func(value: string) -> result<string, ended>;\n"
-                        + "    %line-item: func(value: string) -> result<string, ended>;\n  }\n");
+                        + "    decode: func(value: string) -> result<string, ended>;\n  }\n"
+                        + "  interface %line-item {\n");
     }
 
     /**
-     * Refused where the offering is made, which a component and its text are both written from,
-     * so the offering is all that is asked: no compile, and no component or text written.
+     * An interface holds its one function and the records of a call that ended, all of them the
+     * boundary's, so a behavior or a type may be called what one of the records is.
      */
     @Test
-    void refusesABehaviorOrATypeAnInterfaceWouldNameAsARecordOfWhatACallThatEndedAnswers() {
-        // Every record an interface declares, whichever way Souther spells what comes to its name.
+    void offersABehaviorOrATypeCalledWhatARecordOfACallThatEndedIs() {
         assertThat(Component.RECORDS).extracting(Component.Declared::name)
                 .containsExactly("invalid-answer", "ended");
-        for (String behaviorName : List.of("ended", "invalidAnswer", "invalid_answer")) {
-            assertThatThrownBy(() -> Offering.ofBehaviors(
-                    Map.of("demo", Map.of(behaviorName, "demo." + behaviorName))))
-                    .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("demo." + behaviorName);
-        }
-        for (String typeName : List.of("Ended", "InvalidAnswer")) {
-            assertThatThrownBy(() -> new Offering(Map.of(),
-                    Map.of("demo", Map.of(typeName, "demo." + typeName)), List.of()))
-                    .isInstanceOf(ProgramRefused.class)
-                    .hasMessageContaining("demo." + typeName);
-        }
+        Map<String, String> behaviors = new LinkedHashMap<>();
+        Map<String, String> types = new LinkedHashMap<>();
+        List.of("ended", "invalidAnswer", "call", "decode")
+                .forEach(each -> behaviors.put(each, "demo." + each));
+        List.of("Ended", "InvalidAnswer").forEach(each -> types.put(each, "demo." + each));
+
+        assertThat(WitText.of(new Offering(Map.of("demo", behaviors), Map.of("demo", types),
+                List.of(new Component.Reach("demo", "ended"))))).contains(
+                "  import souther:reached-demo/%ended;\n", "  export souther:program-demo/%ended;\n",
+                "  export souther:program-demo/%invalid-answer;\n",
+                "  export souther:program-demo/%call;\n", "  export souther:decode-demo/%ended;\n");
     }
 
     @Test
@@ -184,7 +177,7 @@ class AComponentSaysWhatEachModuleOffersTest {
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("shared.money")
                 .hasMessageContaining("shared_money")
-                .hasMessageContaining("souther:program/shared-money");
+                .hasMessageContaining("shared-money");
     }
 
     @Test
@@ -199,9 +192,9 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         // What a reader of interfaces parses as a name and not as the word, here and in the world.
         assertThat(WitText.of(WasmCompiler.offering(program)))
-                .contains("  export souther:program/%record;\n")
-                .contains("  interface %record {\n")
-                .contains("    %func: func(arguments: string) -> result<string, ended>;\n");
+                .contains("  export souther:program-record/%func;\n")
+                .contains("package souther:program-record {\n  interface %func {\n")
+                .contains("    call: func(arguments: string) -> result<string, ended>;\n");
     }
 
     @Test
@@ -260,7 +253,7 @@ class AComponentSaysWhatEachModuleOffersTest {
         // A module is named in parts and an interface is named in one. This is the one name a
         // component carries that reading the component back cannot check, because it stands in the
         // export where a reader that cannot spell it cannot read past it.
-        assertThat(offered(component)).containsOnlyKeys("souther:program/shared-money");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-shared-money/doubled");
     }
 
     @Test
@@ -280,14 +273,9 @@ class AComponentSaysWhatEachModuleOffersTest {
     }
 
     @Test
-    void refusesAnOfferedNameWhoeverAnswersTheBehaviorAndOnlyWhereItIsOffered() {
+    void refusesTwoOfferedNamesThatAreOneWhoeverAnswersTheBehaviorAndOnlyWhereTheyAreOffered() {
         // What the host answers and the module publishes is a function of the interface as much as
         // what the program answers, so its name is held to what any other function's is.
-        CheckedProgram ended = Compiled.program(List.of("""
-                module demo
-
-                behavior ended : (n: Int) -> Int
-                """));
         CheckedProgram twice = Compiled.program(List.of("""
                 module demo
 
@@ -297,29 +285,26 @@ class AComponentSaysWhatEachModuleOffersTest {
 
                 let with_vat (n) = n
                 """));
-        // Kept, it is only asked for, where the interface declares no records and nothing else.
+        // Kept, the two are only asked for, each as an interface of its own in another package.
         CheckedProgram kept = Compiled.program(List.of("""
                 module demo exposing ( doubled )
 
-                behavior ended : (n: Int) -> Int
+                behavior withVat : (n: Int) -> Int
 
                 behavior doubled : (n: Int) -> Int
-                    depends on ended
+                    depends on withVat
 
-                let doubled (n, ended) = ended(n) * 2
+                let doubled (n, withVat) = withVat(n) * 2
                 """));
 
         // Which behaviors are offered is read off the program, and the names are refused where
         // the offering is made, so the offering is all that is asked of each.
-        assertThatThrownBy(() -> WasmCompiler.offering(ended))
-                .isInstanceOf(ProgramRefused.class)
-                .hasMessageContaining("demo.ended");
         assertThatThrownBy(() -> WasmCompiler.offering(twice))
                 .isInstanceOf(ProgramRefused.class)
                 .hasMessageContaining("with-vat");
         Offering keeping = WasmCompiler.offering(kept);
         assertThat(keeping.behaviors().get("demo")).containsOnlyKeys("doubled");
-        assertThat(keeping.reaches()).containsExactly(new Component.Reach("demo", "ended"));
+        assertThat(keeping.reaches()).containsExactly(new Component.Reach("demo", "withVat"));
     }
 
     @Test

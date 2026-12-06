@@ -62,11 +62,11 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
      */
     public static final String VERSION = "0.3.0";
 
-    /** What the one function of a behavior's interface is called, whatever the behavior is. */
-    public static final String CALL = "call";
+    /** What the one function of a behavior's interface is called: what the JSON boundary calls it. */
+    public static final String CALL = Component.CALL;
 
-    /** What the one function of the interface a type is read in is called, whatever the type is. */
-    public static final String READ = "decode";
+    /** What the one function of the interface a type is read in is called, as the JSON boundary's. */
+    public static final String READ = Component.READ;
 
     /**
      * The interface a module's types are declared in, versioned.
@@ -79,22 +79,13 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
 
     /**
      * The interface of the one function written for {@code declared} of {@code module}, versioned:
-     * a behavior's, or the one a type is read in. The module is in the package's name and what the
-     * function is for is the interface's, so the two are told apart by where the {@code /} is and
-     * a module {@code shop.order} declaring {@code admit} is not {@code shop} declaring
-     * {@code orderAdmit}.
+     * a behavior's, or the one a type is read in ({@link Component#interfaceOf}).
      *
      * @param held one of {@link #PROGRAM}, {@link #DECODE} and {@link #REACHED}
      * @throws ProgramRefused where either name comes to none an interface writes
      */
     public static String interfaceOf(String held, String module, String declared) {
-        return held + "-" + Component.writable(module) + "/" + owner(module, declared) + "@"
-                + VERSION;
-    }
-
-    private static String owner(String module, String declared) {
-        return InterfaceNames.refusedUnlessWritable(Component.interfaceName(declared),
-                module + "." + declared);
+        return Component.interfaceOf(held, module, declared) + "@" + VERSION;
     }
 
     /**
@@ -422,14 +413,11 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
     private static void interfaces(String held, Map<String, Map<String, Function>> modules,
             String called, boolean refuses) {
         for (Map.Entry<String, Map<String, Function>> module : modules.entrySet()) {
-            InterfaceNames owners = new InterfaceNames(
-                    held + "-" + Component.writable(module.getKey()));
+            Component.apartIn(held, module.getKey(), module.getValue().keySet());
             for (Map.Entry<String, Function> function : module.getValue().entrySet()) {
                 String written = module.getKey() + "." + function.getKey();
-                String owner = owner(module.getKey(), function.getKey());
-                owners.give(owner, new FunctionFor(module.getKey(), function.getKey()),
-                        "the interface for " + written);
-                InterfaceNames names = new InterfaceNames(owners.where() + "/" + owner);
+                InterfaceNames names = new InterfaceNames(
+                        Component.interfaceOf(held, module.getKey(), function.getKey()));
                 if (refuses) {
                     PROTOCOL.forEach(declaration -> handed(names, declaration.name(),
                             new WitType.Named(null, declaration.name()),
