@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import souther.wasm.link.CanonicalAbi;
-import souther.wasm.link.Component;
 import souther.wasm.link.TypedOffering;
 import souther.wasm.link.WitType;
 
@@ -34,27 +33,30 @@ class ATypedFunctionIsTheCoreFunctionTheCanonicalAbiFlattensItToTest {
         CanonicalAbi abi = CanonicalAbi.of(offering);
         List<String> computed = new ArrayList<>();
         for (var module : offering.reached().entrySet()) {
-            for (TypedOffering.Function function : module.getValue().values()) {
-                computed.add("import \"" + TypedOffering.REACHED + "/"
-                        + Component.interfaceName(module.getKey()) + "\" \"" + function.name()
-                        + "\" " + abi.lowered(parameters(function), function.answers()));
-            }
+            module.getValue().forEach((declared, function) -> computed.add("import \""
+                    + unversioned(TypedOffering.REACHED, module.getKey(), declared) + "\" \""
+                    + TypedOffering.CALL + "\" "
+                    + abi.lowered(parameters(function), function.answers())));
         }
-        exported(computed, abi, TypedOffering.PROGRAM, offering.behaviors());
-        exported(computed, abi, TypedOffering.DECODE, offering.readable());
+        exported(computed, abi, TypedOffering.PROGRAM, TypedOffering.CALL, offering.behaviors());
+        exported(computed, abi, TypedOffering.DECODE, TypedOffering.READ, offering.readable());
 
         assertThat(computed).isEqualTo(said());
     }
 
-    private static void exported(List<String> computed, CanonicalAbi abi, String held,
+    private static void exported(List<String> computed, CanonicalAbi abi, String held, String called,
             Map<String, Map<String, TypedOffering.Function>> modules) {
         for (var module : modules.entrySet()) {
-            for (TypedOffering.Function function : module.getValue().values()) {
-                computed.add("export \"" + held + "/" + Component.interfaceName(module.getKey())
-                        + "|" + function.name() + "\" "
-                        + abi.lifted(parameters(function), function.refusing()));
-            }
+            module.getValue().forEach((declared, function) -> computed.add("export \""
+                    + unversioned(held, module.getKey(), declared) + "|" + called + "\" "
+                    + abi.lifted(parameters(function), function.refusing())));
         }
+    }
+
+    /** The interface of one function, less its version, as {@link #said} reads the tool's. */
+    private static String unversioned(String held, String module, String declared) {
+        String path = TypedOffering.interfaceOf(held, module, declared);
+        return path.substring(0, path.indexOf('@'));
     }
 
     private static List<WitType> parameters(TypedOffering.Function function) {

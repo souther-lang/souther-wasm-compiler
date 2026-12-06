@@ -329,10 +329,15 @@ jobs:
             wasm-tools component wit "$source/typed.wit" > /dev/null
           done
           grep -qF "import souther:typed-types/shipping@$TYPED" /tmp/asked/typed-read-back.wit
-          grep -qF "use souther:typed-types/shipping@$TYPED.{parcel}" /tmp/asked/typed-read-back.wit
-          grep -q 'fee: func(total: s64) -> result<s64, refusal>' /tmp/asked/typed-read-back.wit
-          grep -qF "import souther:typed-reached/rates@$TYPED" /tmp/component/typed-read-back.wit
-          grep -q 'today: func(pair: string) -> string' /tmp/component/typed-read-back.wit
+          # A behavior and a type a caller reads are each an interface of their own, in a package
+          # of their module, with the one function every such interface has; and a type an
+          # interface uses is called there by its module and its name.
+          grep -qF "use souther:typed-types/shipping@$TYPED.{parcel as m1-shipping-parcel}" /tmp/asked/typed-read-back.wit
+          grep -qF "export souther:typed-program-shipping/fee@$TYPED" /tmp/asked/typed-read-back.wit
+          grep -q 'call: func(total: s64) -> result<s64, refusal>' /tmp/asked/typed-read-back.wit
+          grep -qF "export souther:typed-decode-shipping/parcel@$TYPED" /tmp/asked/typed-read-back.wit
+          grep -qF "import souther:typed-reached-rates/today@$TYPED" /tmp/component/typed-read-back.wit
+          grep -q 'call: func(pair: string) -> string' /tmp/component/typed-read-back.wit
           answers() {
             got=$(wasmtime run --invoke "$2" "$1")
             if [ "$got" != "$3" ]; then
@@ -340,9 +345,9 @@ jobs:
               exit 1
             fi
           }
-          answers /tmp/asked/typed.wasm 'fee(4999)' 'ok(500)'
-          answers /tmp/asked/typed.wasm 'fee(5000)' 'ok(0)'
-          answers /tmp/asked/typed.wasm 'check-parcel({weight: 2})' 'ok({weight: 2})'
+          answers /tmp/asked/typed.wasm "souther:typed-program-shipping/fee.call@$TYPED(4999)" 'ok(500)'
+          answers /tmp/asked/typed.wasm "souther:typed-program-shipping/fee.call@$TYPED(5000)" 'ok(0)'
+          answers /tmp/asked/typed.wasm "souther:typed-decode-shipping/parcel.decode@$TYPED({weight: 2})" 'ok({weight: 2})'
           # /tmp/worded is held to being a component and to its interfaces, and is not called:
           # wasmtime's --invoke reads `func` as WIT's word and not as a name, and takes no escape.
 
@@ -394,7 +399,7 @@ jobs:
           souther compile --target wasm /tmp/paired --component --component-abi typed \
             -o /tmp/paired/typed.wasm --wit /tmp/paired/typed.wit
           cd /tmp/typed-answering
-          awk -v typed="$TYPED" '{print} /^world program \{/{inworld=1} inworld && /^\}/{print "\nworld answering {\n  export souther:typed-reached/%rates@" typed ";\n}"; inworld=0}' \
+          awk -v typed="$TYPED" '{print} /^world program \{/{inworld=1} inworld && /^\}/{print "\nworld answering {\n  export souther:typed-reached-rates/today@" typed ";\n  export souther:typed-reached-rates/counted@" typed ";\n}"; inworld=0}' \
             /tmp/paired/typed.wit > answering.wit
           answering() {
             cat > answering.wat <<WAT
@@ -402,12 +407,12 @@ jobs:
             (memory (export "cm32p2_memory") 1)
             (global \$top (mut i32) (i32.const 8192))
             (data (i32.const 1024) "$1")
-            (func (export "cm32p2|souther:typed-reached/rates@$TYPED_CORE|today") (param i32 i32 i32 i32) (result i32)
+            (func (export "cm32p2|souther:typed-reached-rates/today@$TYPED_CORE|call") (param i32 i32 i32 i32) (result i32)
               (i32.store (i32.const 8) (i32.const 1024))
               (i32.store (i32.const 12) (i32.const ${#1}))
               (i32.const 8))
-            (func (export "cm32p2|souther:typed-reached/rates@$TYPED_CORE|today_post") (param i32))
-            (func (export "cm32p2|souther:typed-reached/rates@$TYPED_CORE|counted") (param i32 i32) (result i64)
+            (func (export "cm32p2|souther:typed-reached-rates/today@$TYPED_CORE|call_post") (param i32))
+            (func (export "cm32p2|souther:typed-reached-rates/counted@$TYPED_CORE|call") (param i32 i32) (result i64)
               (i64.extend_i32_u (local.get 1)))
             (func (export "cm32p2_realloc") (param i32 i32 i32 i32) (result i32)
               (local \$at i32)
@@ -427,27 +432,27 @@ jobs:
           # Composed, the reached interface is answered, and the types interface both import is
           # still imported, once: it was one interface to the two of them.
           wasm-tools component wit composed.wasm > composed.wit
-          if grep -q 'import souther:typed-reached/rates' composed.wit; then
+          if grep -q 'import souther:typed-reached-rates' composed.wit; then
             echo "what answers today was not composed in"; exit 1
           fi
           test "$(grep -cF "import souther:typed-types/rates@$TYPED" composed.wit)" = 1
-          got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
+          got=$(wasmtime run --invoke "souther:typed-program-rates/priced.call@$TYPED(\"5\")" composed.wasm)
           if [ "$got" != 'ok("10")' ]; then
             echo "priced answered $got, where ok(\"10\") was expected"
             exit 1
           fi
-          got=$(wasmtime run --invoke 'quoted(5)' composed.wasm)
+          got=$(wasmtime run --invoke "souther:typed-program-rates/quoted.call@$TYPED(5)" composed.wasm)
           if [ "$got" != 'ok([("JPY", 5), ("USD", 10)])' ]; then
             echo "quoted answered $got"
             exit 1
           fi
-          got=$(wasmtime run --invoke 'tallied(7)' composed.wasm)
+          got=$(wasmtime run --invoke "souther:typed-program-rates/tallied.call@$TYPED(7)" composed.wasm)
           if [ "$got" != 'ok(3)' ]; then
             echo "tallied answered $got, where ok(3) was expected"
             exit 1
           fi
           answering x
-          got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
+          got=$(wasmtime run --invoke "souther:typed-program-rates/priced.call@$TYPED(\"5\")" composed.wasm)
           case "$got" in
             'err(ended({reason: 13, descriptor: '*', invalid-answer: some({behavior: "rates.today", issues: [{'*) ;;
             *) echo "priced, answered x, answered $got"; exit 1 ;;
@@ -456,7 +461,7 @@ jobs:
           # reason the language gives it and nothing else in the record, through the composed
           # component as through the core module. wasmtime leaves an option that holds nothing out.
           answering -1
-          got=$(wasmtime run --invoke 'priced("5")' composed.wasm)
+          got=$(wasmtime run --invoke "souther:typed-program-rates/priced.call@$TYPED(\"5\")" composed.wasm)
           if [ "$got" != 'err(ended({reason: 11, descriptor: 0, aux0: 0, aux1: 0}))' ]; then
             echo "priced, answered -1, answered $got"
             exit 1

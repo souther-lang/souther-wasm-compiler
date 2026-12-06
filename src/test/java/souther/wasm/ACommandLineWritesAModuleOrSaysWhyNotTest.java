@@ -237,8 +237,8 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(ran.status()).isZero();
         assertThat(Files.readAllBytes(component)[6]).isEqualTo((byte) 0x01);
         assertThat(Files.readString(offers))
-                .contains("package souther:typed-program@" + TypedOffering.VERSION + " {")
-                .contains("export souther:typed-program/%counting@" + TypedOffering.VERSION + ";")
+                .contains("package souther:typed-program-counting@" + TypedOffering.VERSION + " {")
+                .contains("export souther:typed-program-counting/")
                 .doesNotContain("souther:program");
     }
 

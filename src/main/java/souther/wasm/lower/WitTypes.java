@@ -159,7 +159,6 @@ final class WitTypes {
             WitType value = symbol(type);
             readable.computeIfAbsent(type.module(), held -> new LinkedHashMap<>())
                     .put(type.name(), new TypedOffering.Function(
-                            "check-" + Component.interfaceName(type.name()),
                             List.of(new WitType.Field("value", value)), value));
         }
 
@@ -206,7 +205,7 @@ final class WitTypes {
         }
         String crossing = InterfaceNames.refusedUnlessWritable(
                 Component.interfaceName(behavior.name().name()), written);
-        return new TypedOffering.Function(crossing, taken,
+        return new TypedOffering.Function(taken,
                 output(signature.output(), behavior.name(), crossing));
     }
 

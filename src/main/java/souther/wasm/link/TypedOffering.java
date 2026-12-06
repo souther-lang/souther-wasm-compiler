@@ -21,6 +21,13 @@ import java.util.function.UnaryOperator;
  * interface naming one uses. A Souther type is one WIT type wherever it crosses: in what a program
  * answers, in what it is given and in what a caller reads on its own.
  *
+ * <p>Each function is an interface of its own, in a package of its module ({@link #interfaceOf}),
+ * and is called what its kind calls every one ({@link #CALL}, {@link #READ}); a type such an
+ * interface uses is called there by the type's module and name ({@link #usedAs}). So the names in
+ * an interface of functions are the boundary's and the ones it makes from whose a type is, and no
+ * name of a model's is among them to be another's. What every name here is, is said in this class
+ * and read by what writes the text and what writes the component alike.
+ *
  * <p>What WIT cannot write is refused here and not where it is written down, as {@link Offering}
  * refuses a name an interface cannot carry: two names that come to one, a name that is not a WIT
  * name, and a type that holds itself, which WIT does not declare ("Types, however, cannot be
@@ -53,7 +60,53 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
      * The version all four packages are at: the version of how a Souther value crosses as a typed
      * one, which is this backend's to move, and not of any model's types, which are the model's.
      */
-    public static final String VERSION = "0.2.0";
+    public static final String VERSION = "0.3.0";
+
+    /** What the one function of a behavior's interface is called, whatever the behavior is. */
+    public static final String CALL = "call";
+
+    /** What the one function of the interface a type is read in is called, whatever the type is. */
+    public static final String READ = "decode";
+
+    /**
+     * The interface a module's types are declared in, versioned.
+     *
+     * @throws ProgramRefused where the module's name comes to none an interface writes
+     */
+    public static String typesOf(String module) {
+        return TYPES + "/" + Component.writable(module) + "@" + VERSION;
+    }
+
+    /**
+     * The interface of the one function written for {@code declared} of {@code module}, versioned:
+     * a behavior's, or the one a type is read in. The module is in the package's name and what the
+     * function is for is the interface's, so the two are told apart by where the {@code /} is and
+     * a module {@code shop.order} declaring {@code admit} is not {@code shop} declaring
+     * {@code orderAdmit}.
+     *
+     * @param held one of {@link #PROGRAM}, {@link #DECODE} and {@link #REACHED}
+     * @throws ProgramRefused where either name comes to none an interface writes
+     */
+    public static String interfaceOf(String held, String module, String declared) {
+        return held + "-" + Component.writable(module) + "/" + owner(module, declared) + "@"
+                + VERSION;
+    }
+
+    private static String owner(String module, String declared) {
+        return InterfaceNames.refusedUnlessWritable(Component.interfaceName(declared),
+                module + "." + declared);
+    }
+
+    /**
+     * What an interface calls a type of another's that it uses: the type's module and its name,
+     * after how many words the module's name is, so that where the one ends is read off the name
+     * and {@code sales.orderLine} is not {@code sales.order.line}. It is decided by the type alone,
+     * whatever else the interface uses, and nothing the boundary declares starts as it does.
+     */
+    public static String usedAs(WitType.Named used) {
+        String module = Component.writable(used.module());
+        return "m" + module.split("-").length + "-" + module + "-" + used.name();
+    }
 
     /** What a call the boundary refused is about: where, which rule, and what the rule says. */
     public static final String ISSUE = "issue";
@@ -97,15 +150,15 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
                     new WitType.Case(ENDED, new WitType.Named(null, ENDED)))));
 
     /**
-     * A function of an interface.
+     * The one function of an interface. What it is called is the interface's kind's to say
+     * ({@link #CALL}, {@link #READ}) and not the function's.
      *
-     * @param name its name, as WIT writes it
      * @param parameters what it takes, in order
      * @param answers what it answers when it answers; what a program offers answers this as the
      *     {@code ok} of a {@code result} whose {@code err} is a {@link #REFUSAL}, and what it is
      *     given answers this alone
      */
-    public record Function(String name, List<WitType.Field> parameters, WitType answers) {
+    public record Function(List<WitType.Field> parameters, WitType answers) {
 
         public Function {
             parameters = List.copyOf(parameters);
@@ -175,9 +228,9 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
                 everyDeclaration.add(new WitType.Named(module, each.name()))));
         closure(types, everyDeclaration);
 
-        interfaces(PROGRAM, behaviors, true);
-        interfaces(DECODE, readable, true);
-        interfaces(REACHED, reached, false);
+        interfaces(PROGRAM, behaviors, CALL, true);
+        interfaces(DECODE, readable, READ, true);
+        interfaces(REACHED, reached, CALL, false);
     }
 
     /** The declarations of one module's types interface, or none. */
@@ -329,32 +382,35 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
     }
 
     /**
-     * The interfaces of one package: each one's functions, the types it uses and, where its
-     * functions can refuse, what {@link #PROTOCOL} declares — all of them names in one interface,
-     * which WIT gives each one thing.
+     * The interfaces of one kind: one for each function, holding the function under the one name
+     * every interface of the kind calls its own, the types it uses and, where it can refuse, what
+     * {@link #PROTOCOL} declares. All of them are names in one interface, which WIT gives each
+     * one thing; and the interfaces of one module are names in one package.
      */
     private static void interfaces(String held, Map<String, Map<String, Function>> modules,
-            boolean refuses) {
+            String called, boolean refuses) {
         for (Map.Entry<String, Map<String, Function>> module : modules.entrySet()) {
-            InterfaceNames names = new InterfaceNames(
-                    held + "/" + Component.writable(module.getKey()));
-            if (refuses) {
-                PROTOCOL.forEach(declaration -> handed(names, declaration.name(),
-                        new WitType.Named(null, declaration.name()),
-                        "what a call that was refused answers"));
-            }
-            List<WitType> naming = new ArrayList<>();
+            InterfaceNames owners = new InterfaceNames(
+                    held + "-" + Component.writable(module.getKey()));
             for (Map.Entry<String, Function> function : module.getValue().entrySet()) {
+                String written = module.getKey() + "." + function.getKey();
+                String owner = owner(module.getKey(), function.getKey());
+                owners.give(owner, new FunctionFor(module.getKey(), function.getKey()),
+                        "the interface for " + written);
+                InterfaceNames names = new InterfaceNames(owners.where() + "/" + owner);
+                if (refuses) {
+                    PROTOCOL.forEach(declaration -> handed(names, declaration.name(),
+                            new WitType.Named(null, declaration.name()),
+                            "what a call that was refused answers"));
+                }
                 Function crossing = function.getValue();
-                handed(names, crossing.name(), new FunctionFor(module.getKey(), function.getKey()),
-                        "the function for " + module.getKey() + "." + function.getKey());
-                InterfaceNames parameters = new InterfaceNames(
-                        names.where() + " " + crossing.name());
+                handed(names, called, new FunctionFor(module.getKey(), function.getKey()),
+                        "the function for " + written);
+                InterfaceNames parameters = new InterfaceNames(names.where() + " " + called);
                 crossing.parameters().forEach(parameter -> handed(parameters, parameter.name(),
                         parameter.name(), "the parameter " + parameter.name()));
-                naming.addAll(holds(crossing));
+                namesUsed(names, module.getKey(), holds(crossing), false);
             }
-            namesUsed(names, module.getKey(), naming, false);
         }
     }
 
@@ -363,8 +419,8 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
             boolean typesInterface) {
         for (Map.Entry<String, Set<String>> from : used(module, typesInterface, naming).entrySet()) {
             for (String name : from.getValue()) {
-                handed(names, name, new WitType.Named(from.getKey(), name),
-                        "the type " + name + " of " + from.getKey());
+                WitType.Named used = new WitType.Named(from.getKey(), name);
+                handed(names, usedAs(used), used, "the type " + name + " of " + from.getKey());
             }
         }
     }

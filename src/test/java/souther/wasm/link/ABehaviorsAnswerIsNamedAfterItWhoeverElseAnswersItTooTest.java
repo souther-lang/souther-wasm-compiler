@@ -44,8 +44,8 @@ class ABehaviorsAnswerIsNamedAfterItWhoeverElseAnswersItTooTest {
                     Compiled.program(List.of(source))));
 
             assertThat(wit)
-                    .contains("%classify: func(%age: s64) -> result<%classify-result, %refusal>;")
-                    .contains("%reclassify: func(%age: s64) -> result<%reclassify-result, %refusal>;")
+                    .contains("%call: func(%age: s64) -> result<%m1-people-classify-result, %refusal>;")
+                    .contains("%call: func(%age: s64) -> result<%m1-people-reclassify-result, %refusal>;")
                     .contains("variant %classify-result { %adult(%adult), %minor(%minor) }")
                     .contains("variant %reclassify-result { %adult(%adult), %minor(%minor) }");
         }

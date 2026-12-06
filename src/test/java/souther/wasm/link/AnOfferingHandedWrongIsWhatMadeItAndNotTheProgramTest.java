@@ -72,7 +72,7 @@ class AnOfferingHandedWrongIsWhatMadeItAndNotTheProgramTest {
             List<WitType.Field> parameters) {
         return new TypedOffering(Map.of("demo", types),
                 Map.of("demo", Map.of("total",
-                        new TypedOffering.Function("total", parameters, WitType.S64))),
+                        new TypedOffering.Function(parameters, WitType.S64))),
                 Map.of(), Map.of());
     }
 }

@@ -48,12 +48,17 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 """));
 
         assertThat(TypedWitText.of(WasmCompiler.typedOffering(program)))
-                .contains("%count: func(%n: s64) -> result<s64, %refusal>;")
+                .contains("%call: func(%n: s64) -> result<s64, %refusal>;")
                 .doesNotContain("record %tree ");
     }
 
+    /**
+     * A behavior has an interface of its own, where its function is called what every behavior's
+     * is and a type it uses is called by the type's module and name: so a behavior called what a
+     * type is, is written.
+     */
     @Test
-    void refusesABehaviorNamedAsATypeItsInterfaceUses() {
+    void writesABehaviorNamedAsATypeItsInterfaceUses() {
         var program = Compiled.program(List.of("""
                 module shapes exposing ( LineItem, line_item )
 
@@ -64,10 +69,12 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 let line_item (x) = LineItem { x = x }
                 """));
 
-        assertThatThrownBy(() -> WasmCompiler.typedOffering(program))
-                .isInstanceOf(ProgramRefused.class)
-                .hasMessageContaining("souther:typed-program/shapes")
-                .hasMessageContaining("line-item");
+        assertThat(TypedWitText.of(WasmCompiler.typedOffering(program)))
+                .contains("export souther:typed-program-shapes/line-item@", """
+                          interface %line-item {
+                            use souther:typed-types/shapes@
+                        """.strip(), ".{%line-item as %m1-shapes-line-item};",
+                        "%call: func(%x: s64) -> result<%m1-shapes-line-item, %refusal>;");
     }
 
     @Test
@@ -194,8 +201,9 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                         .hasMessageContaining(said));
     }
 
+    /** A type called what the boundary calls one of its own is used under the type's own name. */
     @Test
-    void refusesATypeNamedAsWhatARefusedCallAnswers() {
+    void writesATypeNamedAsWhatARefusedCallAnswers() {
         var program = Compiled.program(List.of("""
                 module tracker exposing ( Issue, opened )
 
@@ -206,9 +214,8 @@ class ATypedInterfaceRefusesWhatWitCannotWriteTest {
                 let opened (title) = Issue { title = title }
                 """));
 
-        assertThatThrownBy(() -> WasmCompiler.typedOffering(program))
-                .isInstanceOf(ProgramRefused.class)
-                .hasMessageContaining("souther:typed-program/tracker")
-                .hasMessageContaining("issue");
+        assertThat(TypedWitText.of(WasmCompiler.typedOffering(program)))
+                .contains("%issue as %m1-tracker-issue", "record %issue { %path: string",
+                        "%call: func(%title: string) -> result<%m1-tracker-issue, %refusal>;");
     }
 }
