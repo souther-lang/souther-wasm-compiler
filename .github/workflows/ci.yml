@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+# Named, so that a step runs under `bash -eo pipefail`: left unnamed, a step runs under `bash -e`,
+# and a pipeline there has the status of its last command, so a tool that failed at the head of one
+# passes wherever what it had printed is what was looked for.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     runs-on: ubuntu-latest
