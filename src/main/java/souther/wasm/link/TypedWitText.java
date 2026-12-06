@@ -63,14 +63,16 @@ public final class TypedWitText {
 
     /** What every function crosses as, and what a caller does with it. */
     public static final String PREAMBLE = """
-            // What a Souther program offers, typed. A behavior takes its arguments as the types
-            // its signature names and answers the type it answers, as the ok of a result. Its err
+            // What a Souther program offers, typed. A behavior is an interface of its own, in a
+            // package of its module, and call is its function, which takes its arguments as the
+            // types its signature names and answers the type it answers, as the ok of a result. A
+            // type an interface uses is called there by its module and name. Its err
             // is a refusal: issues, where what it was handed is of the right shape and breaks a
             // rule Souther holds the value to, each naming where in the arguments it is; or ended,
             // a call the runtime ended, with what a core module's abort record holds: the reason,
             // the descriptor and the two words, and for reason %s the words the model wrote as
-            // said. A function of souther:typed-decode takes one value of its type and answers it
-            // back, or the same refusal. What a program reaches out for answers its behavior's
+            // said. The decode of an interface under souther:typed-decode takes one value of the
+            // type the interface is called after and answers it back, or the same refusal. What a program reaches out for answers its behavior's
             // type, and an answer that breaks one of the type's rules ends the call with reason
             // %s, whose invalid-answer names the behavior and says what is wrong as issues.
             //
