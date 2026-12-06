@@ -427,12 +427,13 @@ export async function noted(bytes: Uint8Array): Promise<unknown> {
 }
 `);
 
-  // A value meets a type by what reading it answers, so a field a getter answers is handed over,
-  // to a behavior and to a decoder alike.
-  it("hands over a field a getter answers", async () => {
+  // A value of the binding's types meets them by what reading it answers, so a field a getter
+  // answers is handed to a behavior. A decoder's input is typed by no one and is read as Raoh reads
+  // it, an object's own properties.
+  it("hands a behavior a field a getter answers, and a decoder what the object holds", async () => {
     const { at, bytes } = await kept;
     const page = await import(join(at, "page.ts"));
-    assert.deepEqual(await page.noted(bytes), ["n", "n"]);
+    assert.deepEqual(await page.noted(bytes), ["n", null]);
   });
 
   it("hands a record and a map across and back as they were, whatever their names and keys", async () => {

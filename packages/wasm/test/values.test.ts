@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 import { JsonNumber, parse, stringify } from "@raoh/core";
 import { bindingFor } from "../src/generate.ts";
 import { type Shape, type Surface } from "../src/surface.ts";
-import { AS_GIVEN, AS_HELD, AS_TYPED, REPRESENTATION, Values } from "../src/values.ts";
+import { REPRESENTATION, Values } from "../src/values.ts";
 
 /** Every name `Object.prototype` answers for, which a key may be called. */
 const INHERITED = Object.getOwnPropertyNames(Object.prototype);
@@ -24,6 +24,7 @@ const NOTE: Shape = { is: "declared", module: "m", name: "Note" };
 const SAID: Shape = { is: "declared", module: "m", name: "Said" };
 const COUNTS: Shape = { is: "map", key: STRING, value: INT };
 const TALLY: Shape = { is: "declared", module: "m", name: "Tally" };
+const GONE: Shape = { is: "declared", module: "m", name: "Gone" };
 
 const SURFACE = {
   version: 5,
@@ -36,8 +37,9 @@ const SURFACE = {
     },
     {
       module: "m", name: "Said", by: "module", published: true, is: "sum",
-      cases: [NOTE, INT], form: { is: "discriminated", tag: "type", contents: "value" },
+      cases: [NOTE, GONE, INT], form: { is: "discriminated", tag: "type", contents: "value" },
     },
+    { module: "m", name: "Gone", by: "module", published: true, is: "unit" },
     {
       module: "m", name: "Tally", by: "module", published: true, is: "product", rules: [],
       fields: [{ name: "counts", type: COUNTS }, { name: "notes", type: { is: "list", of: NOTE } }],
@@ -49,12 +51,36 @@ const VALUES = new Values(SURFACE);
 
 /** `value`, held by a page, handed to the module and read as what it wrote again. */
 function again(shape: Shape, value: unknown): unknown {
-  return VALUES.read(shape, parse(stringify(VALUES.given(shape, value, AS_HELD))));
+  return VALUES.read(shape, parse(stringify(VALUES.written(shape, value))));
 }
 
 /** What the module is handed of `value`, a page's value of `shape`. */
 function handed(shape: Shape, value: unknown): string {
-  return stringify(VALUES.given(shape, value, AS_HELD));
+  return stringify(VALUES.written(shape, value));
+}
+
+/** What a form hands the module of `value`, read as `shape`. */
+function formed(shape: Shape, value: unknown, emptyAsNothing = false): string {
+  return stringify(VALUES.formed(shape, value, emptyAsNothing));
+}
+
+/**
+ * A plain object whose every member is a getter, and how many times each was read: what a value
+ * read once a member reads it once.
+ */
+function counted(members: Record<string, unknown>): [object, Map<string, number>] {
+  const reads = new Map<string, number>();
+  const value = {};
+  for (const [name, each] of Object.entries(members)) {
+    Object.defineProperty(value, name, {
+      enumerable: true,
+      get: () => {
+        reads.set(name, (reads.get(name) ?? 0) + 1);
+        return each;
+      },
+    });
+  }
+  return [value, reads];
 }
 
 const COUNTED = '{"__proto__":1,"constructor":2,"a":3}';
@@ -104,7 +130,7 @@ describe("a value the module wrote", () => {
   });
 });
 
-describe("a value a page hands over", () => {
+describe("a value of the binding's types", () => {
   // A TypeScript type is met by what a value answers, so a map is what iterating it gives and a
   // field what reading it answers, and neither is lost on its way to the module.
   it("is what its type reads of it, whatever object meets the type", () => {
@@ -126,19 +152,70 @@ describe("a value a page hands over", () => {
     assert.throws(() => handed(COUNTS, new Set(["a"])), /its entries/);
   });
 
-  // A value of the binding's types is what its type reads of it; one nothing typed is handed over
-  // whole, and what is no field of its type is the model's to refuse.
-  it("is its fields where it is typed, and everything it holds where it is not", () => {
-    const extra = { body: "b", other: 1 };
-    assert.equal(handed(NOTE, extra), '{"body":"b"}');
-    assert.equal(stringify(VALUES.given(NOTE, extra, AS_GIVEN)), '{"body":"b","other":1}');
+  // What a structural type admits beyond its fields is no part of the value, wherever the record
+  // stands: on its own, as a case of a sum, or a unit, which holds nothing.
+  it("is what its type declares and nothing else it holds, wherever it stands", () => {
+    assert.equal(handed(NOTE, { body: "b", other: 1n }), '{"body":"b"}');
+    assert.equal(handed(SAID, { type: "Note", body: "b", other: 1n }), '{"type":"Note","body":"b"}');
+    assert.equal(handed(SAID, { type: "Gone", value: 1n }), '{"type":"Gone"}');
+    assert.equal(handed(GONE, { value: 1n }), "{}");
   });
 
-  it("reads a form's text as the numbers it spells, in a map given as a Map or as an object", () => {
-    for (const given of [new Map([["__proto__", "1"]]), Object.fromEntries([["__proto__", "1"]])]) {
-      assert.deepEqual([...VALUES.given(COUNTS, given, AS_TYPED) as Map<string, unknown>],
-        [["__proto__", new JsonNumber("1")]]);
+  it("reads each member once, a getter's included", () => {
+    let reads = 0;
+    class Read {
+      get type() {
+        reads += 1;
+        return "Note";
+      }
+      get body() {
+        reads += 1;
+        return "b";
+      }
     }
+    assert.equal(handed(SAID, new Read()), '{"type":"Note","body":"b"}');
+    assert.equal(reads, 2);
+  });
+});
+
+// A value nothing typed is the model's to judge, and what it was handed is all it judges: a form's
+// value is read as Raoh reads it, its text where a number or a yes or no is read as what it spells,
+// and nothing else. Every shape is asked of values of every kind, a JSON array where it has an
+// object and the other way round, members its type does not declare, and a case of each kind.
+describe("a form's value", () => {
+  const SHAPES: Shape[] = [STRING, INT, NOTE, SAID, GONE, COUNTS, TALLY, { is: "list", of: INT },
+    { is: "set", of: NOTE }, { is: "option", of: COUNTS }];
+  const KINDS: unknown[] = [null, true, "x", 1n, [], [1n], [["a", 1n], ["a", 2n]], {}, new Map(),
+    new Map([["a", "x"]]), { body: "b", other: 1n }, { type: "Note", body: "b", other: 1n },
+    { type: "Gone", value: 1n }, { type: "Int", value: "x", other: 1n }, { type: "None" },
+    { counts: [["a", 1n]], notes: { body: "b" }, other: 1n }, [{ body: "b", other: 1n }]];
+
+  it("is handed over as Raoh reads it, whatever kind it is where its type has any other", () => {
+    for (const shape of SHAPES) {
+      for (const value of KINDS) {
+        for (const emptyAsNothing of [false, true]) {
+          assert.equal(formed(shape, value, emptyAsNothing), stringify(value),
+            `${JSON.stringify(shape)} of ${stringify(value)}`);
+        }
+      }
+    }
+  });
+
+  it("reads text as the number or yes or no it spells where its type has one, and nothing else", () => {
+    assert.equal(formed(TALLY, { counts: new Map([["__proto__", "1"]]), notes: [{ body: "2" }] }),
+      '{"counts":{"__proto__":1},"notes":[{"body":"2"}]}');
+    assert.equal(formed(COUNTS, Object.fromEntries([["__proto__", "1"]])), '{"__proto__":1}');
+    assert.equal(formed(SAID, { type: "Int", value: "1.0", other: "1" }), '{"type":"Int","value":1.0,"other":"1"}');
+    assert.equal(formed({ is: "option", of: INT }, ""), '""');
+    assert.equal(formed({ is: "option", of: INT }, "", true), "null");
+  });
+
+  it("reads each member once", () => {
+    const [note, noted] = counted({ type: "Note", body: "b", other: "1" });
+    const [counts, counting] = counted({ a: "1" });
+    assert.equal(formed(SAID, note), '{"type":"Note","body":"b","other":"1"}');
+    assert.equal(formed(COUNTS, counts), '{"a":1}');
+    assert.deepEqual([...noted.values(), ...counting.values()], [1, 1, 1, 1]);
   });
 });
 

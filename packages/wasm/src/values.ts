@@ -13,19 +13,23 @@
 // leaves an optional field out wrote the same value as one that writes `null`, and a page reads one
 // value.
 //
-// What a page hands over is written by its type as well, and not left to what Raoh makes of a
-// JavaScript value: a type the binding declares is a TypeScript type, which a value meets by what it
-// answers and not by what it is. A record's field is what reading it answers, a getter's included;
-// a map is what iterating it answers, whatever class it is. So what a page hands over and what the
-// module reads are one value.
+// What a page hands over is one of two things, and what may be done to it on its way to the module
+// is decided by which, never by where in a value it stands. A value of the binding's types, which a
+// typed behavior is called with or a supplied function of a binding answers, already meets its type,
+// and is written by it: a type the binding declares is a TypeScript type, which a value meets by
+// what it answers and not by what it is, so a record's field is what reading it answers, a getter's
+// included, and a map is what iterating it answers, whatever class it is. A value nothing typed — a
+// decoder's input, a form's, an argument of the untyped call — is what the model is to judge, and is
+// handed over as Raoh reads it: no member left out, none added, and no array, object or any other
+// kind made into another, since what was handed over is the only evidence of what is wrong with it.
 //
 // A form is the one place a page holds text where the model holds something else: every box is a
-// string. So a value can also be read as a form gives it, text standing where a number or a yes or
-// no is read as the JSON value it spells: what the text spells decides it, and nothing else. Text
-// that spells no such value is left as it was typed, and the model says what is wrong with it, where
-// it is, as it says of any other value. What an empty box means is not something the text says: an
-// optional String holds the empty string as well as nothing, so that an empty box is nothing is a
-// page's to choose, and not read off the type.
+// string. So a form's value is read with text standing where a number or a yes or no is read as the
+// JSON value it spells: what the text spells decides it, and nothing else, and it is the one thing
+// done to a value nothing typed. Text that spells no such value is left as it was typed, and the
+// model says what is wrong with it, where it is, as it says of any other value. What an empty box
+// means is not something the text says: an optional String holds the empty string as well as
+// nothing, so that an empty box is nothing is a page's to choose, and not read off the type.
 
 import { Decimal, JsonNumber, kindOf } from "@raoh/core";
 import { type Declaration, declaredIn, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
@@ -41,30 +45,6 @@ export const REPRESENTATION = 2;
 
 /** A JSON number, as RFC 8259 writes one: what text in a box must be to be read as a number. */
 const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
-
-/** How what a page hands over is read, beyond what its type says. */
-export interface Handed {
-  /**
-   * Whether it is a value of the binding's types, which is what its type reads of it and nothing
-   * else: a record is its fields, whatever else the object holds. A value a decoder or a form reads
-   * is typed by no one, and a member that is no field of its type is handed over, for the model to
-   * refuse.
-   */
-  readonly typed: boolean;
-  /** Whether text where the type has a number or a yes or no is read as what it spells, as a form gives it. */
-  readonly fromText: boolean;
-  /** Whether an empty string where the type has an optional value is read as nothing. */
-  readonly emptyAsNothing: boolean;
-}
-
-/** A value of the types the binding declares, as a page hands it to a behavior or answers one. */
-export const AS_HELD: Handed = { typed: true, fromText: false, emptyAsNothing: false };
-
-/** A value a decoder reads, which nothing typed. */
-export const AS_GIVEN: Handed = { typed: false, fromText: false, emptyAsNothing: false };
-
-/** A form read as its text spells it, and as nothing else. */
-export const AS_TYPED: Handed = { typed: false, fromText: true, emptyAsNothing: false };
 
 /** The types a program's values are, by the declarations its surface names. */
 export class Values {
@@ -102,19 +82,47 @@ export class Values {
   }
 
   /**
-   * What a page hands over as a value of `shape`, as the module is to read it: each record as the
-   * members its fields read as, each map as the entries iterating it gives, each list as its
-   * elements, and nothing as `null`; and, as `handed` says, text as what it spells and an empty
-   * string as nothing. Whatever is no value of `shape` is left as it was given, for the model to
-   * say what is wrong with it.
+   * A value of the binding's types, as the module is to read it: what its type reads of it, as
+   * TypeScript reads a value of it. A record is the fields its type declares, each what reading it
+   * answers, a getter's included, and nothing else the object holds; a unit holds nothing; a case
+   * of a sum is its tag and what the case holds; a map is the entries iterating it gives, whatever
+   * class implements `ReadonlyMap`; a list or a set is the elements iterating it gives; nothing is
+   * `null`. Each member is read once. What its type does not describe, which only a cast hands
+   * over, is left as it is, for the model to refuse.
    *
-   * @throws TypeError for a map that iterates as something other than its entries, which would be
-   *   written as some other value
+   * @throws TypeError for a map that iterates as something other than its entries, which no
+   *   `ReadonlyMap` does
    */
-  given(shape: Shape, value: unknown, handed: Handed): unknown {
+  written(shape: Shape, value: unknown): unknown {
     switch (shape.is) {
       case "scalar":
-        if (handed.fromText && typeof value === "string") {
+        return value;
+      case "declared":
+        return this.#writtenDeclared(this.#declaration(shape), value);
+      case "list":
+      case "set":
+        return iterable(value) ? Array.from(value, (each) => this.written(shape.of, each)) : value;
+      case "map":
+        return iterable(value) ? entriesWritten(value, (each) => this.written(shape.value, each)) : value;
+      case "option":
+        return value === null || value === undefined ? null : this.written(shape.of, value);
+      case "union":
+        return this.#writtenAlternative(shape.crossing.cases, shape.crossing.form, value);
+    }
+  }
+
+  /**
+   * A form's value, which nothing typed, as the module is to judge it: as Raoh reads it, with text
+   * where `shape` has a number or a yes or no read as what it spells, and, where `emptyAsNothing`,
+   * an empty string where `shape` has an optional value read as nothing. That is all that is done
+   * to it: every member an object holds is kept, whether or not its type declares it, and no array,
+   * object or other kind is made into another, wherever in the value it stands. Each member is read
+   * once.
+   */
+  formed(shape: Shape, value: unknown, emptyAsNothing: boolean): unknown {
+    switch (shape.is) {
+      case "scalar":
+        if (typeof value === "string") {
           if ((shape.scalar === "int" || shape.scalar === "decimal") && NUMBER.test(value)) {
             return new JsonNumber(value);
           }
@@ -124,21 +132,17 @@ export class Values {
         }
         return value;
       case "declared":
-        return this.#givenDeclared(this.#declaration(shape), value, handed);
+        return this.#formedDeclared(this.#declaration(shape), value, emptyAsNothing);
       case "list":
-      case "set": {
-        const elements = elementsOf(value);
-        return elements === undefined ? value : elements.map((each) => this.given(shape.of, each, handed));
-      }
+      case "set":
+        return Array.isArray(value) ? value.map((each) => this.formed(shape.of, each, emptyAsNothing)) : value;
       case "map":
-        return mapOf(value, (each) => this.given(shape.value, each, handed)) ?? value;
+        return this.#formedObject(value, emptyAsNothing, () => () => shape.value);
       case "option":
-        if (value === null || value === undefined || (handed.emptyAsNothing && value === "")) {
-          return null;
-        }
-        return this.given(shape.of, value, handed);
+        return (emptyAsNothing && value === "") ? null
+          : value === null || value === undefined ? value : this.formed(shape.of, value, emptyAsNothing);
       case "union":
-        return this.#givenAlternative(shape.crossing.cases, shape.crossing.form, value, handed);
+        return this.#formedAlternative(shape.crossing.cases, shape.crossing.form, value, emptyAsNothing);
     }
   }
 
@@ -248,41 +252,37 @@ export class Values {
     return into;
   }
 
-  #givenDeclared(declaration: Declaration, value: unknown, handed: Handed): unknown {
+  #writtenDeclared(declaration: Declaration, value: unknown): unknown {
     switch (declaration.is) {
       case "product":
-        return isObject(value) ? this.#givenFields(declaration, value, handed, new Map()) : value;
+        return isRecord(value) ? this.#writtenFields(declaration, value, new Map()) : value;
       case "newtype":
-        return this.given(declaration.wraps, value, handed);
+        return this.written(declaration.wraps, value);
       case "unit":
-        return value;
+        return isRecord(value) ? new Map() : value;
       case "sum":
-        return this.#givenAlternative(declaration.cases, declaration.form, value, handed);
+        return this.#writtenAlternative(declaration.cases, declaration.form, value);
     }
   }
 
   /**
-   * A product a page hands over, beside what `into` already holds: each field as what reading it
-   * answers, read as the field's type, and, where it is typed by no one, any other member of its
-   * own left as it is, for the model to refuse. A field that reads as nothing is left out, which the
-   * module reads as it reads one that is not there.
+   * The fields of a record, beside what `into` already holds, a case's tag: each as what reading it
+   * answers, written as the field's type. One that reads as nothing is left out, which the module
+   * reads as it reads one that is not there.
    */
-  #givenFields(declaration: Declaration & { is: "product" }, value: object, handed: Handed,
-    into: Map<string, unknown>): Map<string, unknown> {
-    this.#untyped(value, handed, into);
+  #writtenFields(declaration: Declaration & { is: "product" }, value: object, into: Map<string, unknown>):
+    Map<string, unknown> {
     for (const field of declaration.fields) {
       const each = fieldOf(value, field.name);
-      if (each === undefined) {
-        into.delete(field.name);
-      } else {
-        into.set(field.name, this.given(field.type, each, handed));
+      if (each !== undefined) {
+        into.set(field.name, this.written(field.type, each));
       }
     }
     return into;
   }
 
-  #givenAlternative(cases: readonly Shape[], form: Form, value: unknown, handed: Handed): unknown {
-    if (form.is === "enumeration" || !isObject(value)) {
+  #writtenAlternative(cases: readonly Shape[], form: Form, value: unknown): unknown {
+    if (form.is === "enumeration" || !isRecord(value)) {
       return value;
     }
     const tag = fieldOf(value, form.tag);
@@ -294,30 +294,72 @@ export class Values {
     if (chosen.is === "declared") {
       const declaration = this.#declaration(chosen);
       if (declaration.is === "product") {
-        return this.#givenFields(declaration, value, handed, into);
+        return this.#writtenFields(declaration, value, into);
       }
       if (declaration.is === "unit") {
         return into;
       }
     }
-    this.#untyped(value, handed, into);
     const contents = fieldOf(value, form.contents);
     if (contents !== undefined) {
-      into.set(form.contents, this.given(chosen, contents, handed));
+      into.set(form.contents, this.written(chosen, contents));
     }
     return into;
   }
 
-  /** Into `into`, beside what it holds, the members of `value`'s own where nothing typed it. */
-  #untyped(value: object, handed: Handed, into: Map<string, unknown>): void {
-    if (handed.typed) {
-      return;
+  #formedDeclared(declaration: Declaration, value: unknown, emptyAsNothing: boolean): unknown {
+    switch (declaration.is) {
+      case "product":
+        return this.#formedObject(value, emptyAsNothing, () => fieldsOf(declaration));
+      case "newtype":
+        return this.formed(declaration.wraps, value, emptyAsNothing);
+      case "unit":
+        return value;
+      case "sum":
+        return this.#formedAlternative(declaration.cases, declaration.form, value, emptyAsNothing);
     }
-    for (const [name, each] of ownMembersOf(value)) {
-      if (!into.has(name)) {
-        into.set(name, each);
+  }
+
+  #formedAlternative(cases: readonly Shape[], form: Form, value: unknown, emptyAsNothing: boolean): unknown {
+    if (form.is === "enumeration") {
+      return value;
+    }
+    return this.#formedObject(value, emptyAsNothing, (members) => {
+      const tag = members.get(form.tag);
+      const chosen = cases.find((each) => tagOf(each) === tag);
+      if (chosen === undefined) {
+        return () => undefined;
+      }
+      const declaration = chosen.is === "declared" ? this.#declaration(chosen) : undefined;
+      if (declaration?.is === "product") {
+        return fieldsOf(declaration);
+      }
+      if (declaration?.is === "unit") {
+        return () => undefined;
+      }
+      return (name) => name === form.contents ? chosen : undefined;
+    });
+  }
+
+  /**
+   * An object of a form's value, as Raoh reads one: every member it holds, each read once, and
+   * kept; those `typed` gives a shape for, from what the members are, are read as `formed` reads
+   * a value of that shape. What is no object Raoh reads is left as it is.
+   */
+  #formedObject(value: unknown, emptyAsNothing: boolean,
+    typed: (members: ReadonlyMap<string, unknown>) => (name: string) => Shape | undefined): unknown {
+    if (!isObject(value)) {
+      return value;
+    }
+    const members = new Map(ownMembersOf(value));
+    const shapeOf = typed(members);
+    for (const [name, each] of members) {
+      const shape = shapeOf(name);
+      if (shape !== undefined) {
+        members.set(name, this.formed(shape, each, emptyAsNothing));
       }
     }
+    return members;
   }
 
   #members(written: unknown): Map<string, unknown> {
@@ -385,39 +427,31 @@ function fieldOf(value: object, name: string): unknown {
   return undefined;
 }
 
-/** The elements of a list a page hands over: an array's, or what iterating it gives. */
-function elementsOf(value: unknown): unknown[] | undefined {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return iterable(value) ? Array.from(value) : undefined;
+/** Whether `value` is an object a record of the binding's types can be: any object but an array. */
+function isRecord(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
- * A map a page hands over, each value as `given` writes it: its entries are what iterating it
- * gives, as a `ReadonlyMap` answers them whatever class it is; or, of an object that is not
- * iterable, its own members, as a form gives a map. Nothing, where it is neither.
+ * A map of the binding's types, each value as `written` writes it: its entries are what iterating
+ * it gives, as a `ReadonlyMap` answers them whatever class it is.
  *
  * @throws TypeError where iterating it gives something other than entries
  */
-function mapOf(value: unknown, given: (each: unknown) => unknown): Map<unknown, unknown> | undefined {
+function entriesWritten(value: Iterable<unknown>, written: (each: unknown) => unknown): Map<unknown, unknown> {
   const map = new Map<unknown, unknown>();
-  if (iterable(value)) {
-    for (const entry of value) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        throw new TypeError(`a map is handed over as what iterating it gives, its entries, and this gave ${String(entry)}`);
-      }
-      map.set(entry[0], given(entry[1]));
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      throw new TypeError(`a map is handed over as what iterating it gives, its entries, and this gave ${String(entry)}`);
     }
-    return map;
-  }
-  if (!isObject(value)) {
-    return undefined;
-  }
-  for (const [key, each] of ownMembersOf(value)) {
-    map.set(key, given(each));
+    map.set(entry[0], written(entry[1]));
   }
   return map;
+}
+
+/** The shape of each field a product declares, by its name. */
+function fieldsOf(declaration: Declaration & { is: "product" }): (name: string) => Shape | undefined {
+  return (name) => declaration.fields.find((field) => field.name === name)?.type;
 }
 
 /** Whether `value` is an object a page iterates, and no text. */

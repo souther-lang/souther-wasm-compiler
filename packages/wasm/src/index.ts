@@ -10,7 +10,7 @@
 import { Decoder, type Issues, type Path, type Result, failed, parse, stringify } from "@raoh/core";
 import { issuesIn, type Reading } from "./issues.ts";
 import { type Behavior, type Shape, type Surface } from "./surface.ts";
-import { AS_GIVEN, AS_HELD, AS_TYPED, type Handed, REPRESENTATION, Values } from "./values.ts";
+import { REPRESENTATION, Values } from "./values.ts";
 
 export { messageOf, messagesFor } from "./issues.ts";
 export type { Reading } from "./issues.ts";
@@ -144,7 +144,10 @@ export class InvalidSuppliedAnswer extends Ended {
  * @param source where the module is
  * @param supplied what answers each behavior the program reaches out for, taken as it is now: a
  *   function put under a name afterwards is not the one the program calls
- * @param fingerprint what a binding was generated from, which the module's surface must be
+ * @param fingerprint what a binding was generated from, which the module's surface must be. Only a
+ *   binding has one, so where it is given, what is supplied is the binding's, typed by it: each
+ *   function's answer is written by its type, as a typed call's argument is. Where it is not, an
+ *   answer is handed over as Raoh reads it, for the model to judge.
  */
 export async function load(
   source: Source,
@@ -191,7 +194,8 @@ export async function load(
     throw new Error(`this module's runtime is ABI ${abi}, and this glue calls ABI ${READS.abi}`);
   }
   const exports = exported(instance, surface);
-  reach = (ordinal, at, length) => reachOut(crossings, values, exports, ordinal, at, length);
+  const typed = fingerprint !== undefined;
+  reach = (ordinal, at, length) => reachOut(crossings, values, typed, exports, ordinal, at, length);
   return new Program(exports, surface, values);
 }
 
@@ -412,23 +416,40 @@ class Program {
   }
 
   /**
-   * Calls a behavior.
+   * Calls a behavior with arguments nothing typed, which the model judges: each is handed over as
+   * Raoh reads it, every member it holds included, and the model says what is wrong with it.
    *
    * @param behavior the name the model declares it under, module and all
    * @param args the call's arguments, in the order the behavior declares them
    */
   call<T = unknown>(behavior: string, args: readonly unknown[]): Reading<T> {
+    return this.#called<T>(behavior, () => args);
+  }
+
+  /**
+   * Calls a behavior with values of the types a binding declares for its parameters, which is how
+   * a binding calls it: each is written by its type, as TypeScript reads a value of it, a record as
+   * the fields its type declares, a getter's included, and a map as what iterating it gives,
+   * whatever class implements `ReadonlyMap`.
+   *
+   * @param behavior the name the model declares it under, module and all
+   * @param args the call's arguments, in the order the behavior declares them
+   */
+  callTyped<T = unknown>(behavior: string, args: readonly unknown[]): Reading<T> {
+    return this.#called<T>(behavior, (parameters) => args.map((each, at) => {
+      const parameter = parameters[at];
+      return parameter === undefined ? each : this.#values.written(parameter.type, each);
+    }));
+  }
+
+  #called<T>(behavior: string, handed: (parameters: Behavior["parameters"]) => readonly unknown[]): Reading<T> {
     const reach = this.#exports[behavior] as ((at: number, length: number) => [number, number])
       | undefined;
     const offered = this.#offered.get(behavior);
     if (reach === undefined || offered === undefined) {
       throw new Error(`${behavior} is not a behavior this program offers`);
     }
-    const handed = args.map((each, at) => {
-      const parameter = offered.parameters[at];
-      return parameter === undefined ? each : this.#values.given(parameter.type, each, AS_HELD);
-    });
-    return this.#crossed(handed, reach, offered.answers) as Reading<T>;
+    return this.#crossed(handed(offered.parameters), reach, offered.answers) as Reading<T>;
   }
 
   /**
@@ -451,8 +472,7 @@ class Program {
    * @param type the type, module and all: `cart.Sku`
    */
   decoder<T = unknown>(type: string): Decoder<T> {
-    const shape = this.#shapeOf(type);
-    return this.#reading<T>(type, (input) => this.#values.given(shape, input, AS_GIVEN));
+    return this.#reading<T>(type, (input) => input);
   }
 
   /**
@@ -467,12 +487,12 @@ class Program {
    * @param type the type, module and all: `cart.Cart`
    */
   formDecoder<T = unknown>(type: string): FormDecoder<T> {
-    return this.#form<T>(type, AS_TYPED);
+    return this.#form<T>(type, false);
   }
 
-  #form<T>(type: string, policy: Handed): FormDecoder<T> {
+  #form<T>(type: string, emptyAsNothing: boolean): FormDecoder<T> {
     const shape = this.#shapeOf(type);
-    return new FormDecoder<T>(this.#read<T>(type, (input) => this.#values.given(shape, input, policy)),
+    return new FormDecoder<T>(this.#read<T>(type, (input) => this.#values.formed(shape, input, emptyAsNothing)),
       (chosen) => this.#form<T>(type, chosen));
   }
 
@@ -641,7 +661,7 @@ export type { Program };
  * What answers is called once, and its answer put in the module's arena, where the call that reached
  * out reads it: answered with where it is in the low half and how long in the high half.
  */
-function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, exports: Runtime,
+function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, typed: boolean, exports: Runtime,
   ordinal: number, at: number, length: number): bigint {
   const crossing = crossings.get(ordinal);
   if (crossing === undefined) {
@@ -654,9 +674,10 @@ function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, expo
     throw new Error(`${crossing.named} was asked something other than its ${parameters.length} arguments`);
   }
   const asked = written.map((each, place) => values.read(parameters[place]!.type, each)) as never[];
-  // What answers is held to the behavior's answer as a page's argument is, by its type.
-  const answered = values.given(crossing.behavior.answers, Reflect.apply(crossing.answer, undefined, asked), AS_HELD);
-  const answer = encoder.encode(stringify(answered));
+  // A binding's supplied function answers a value of the binding's types, written by its type as a
+  // typed call's argument is; any other's is handed over as Raoh reads it, for the model to judge.
+  const answered = Reflect.apply(crossing.answer, undefined, asked);
+  const answer = encoder.encode(stringify(typed ? values.written(crossing.behavior.answers, answered) : answered));
   const into = exports.__ronto_alloc(answer.length) >>> 0;
   // Read after allocating: growing the memory leaves the buffer read before it detached.
   new Uint8Array(exports.memory.buffer).set(answer, into);
@@ -683,9 +704,9 @@ class ModuleDecoder<T> extends Decoder<T> {
  * read beyond what the text spells.
  */
 export class FormDecoder<T> extends ModuleDecoder<T> {
-  readonly #chosen: (policy: Handed) => FormDecoder<T>;
+  readonly #chosen: (emptyAsNothing: boolean) => FormDecoder<T>;
 
-  constructor(read: (input: unknown) => Reading<T>, chosen: (policy: Handed) => FormDecoder<T>) {
+  constructor(read: (input: unknown) => Reading<T>, chosen: (emptyAsNothing: boolean) => FormDecoder<T>) {
     super(read);
     this.#chosen = chosen;
   }
@@ -696,6 +717,6 @@ export class FormDecoder<T> extends ModuleDecoder<T> {
    * empty string. An empty box where a value is required is still handed over as it is.
    */
   emptyAsNothing(): FormDecoder<T> {
-    return this.#chosen({ ...AS_TYPED, emptyAsNothing: true });
+    return this.#chosen(true);
   }
 }

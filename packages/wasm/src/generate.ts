@@ -126,7 +126,7 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
       // The arguments are named by place and nothing else, so no name the model gave a parameter
       // stands for `program` here.
       const names = behavior.parameters.map((_, at) => `argument${at}`).join(", ");
-      out.push(`        ${property(behavior.name)}: (${names}) => program.call(${JSON.stringify(behavior.export as string)}, [${names}]),`);
+      out.push(`        ${property(behavior.name)}: (${names}) => program.callTyped(${JSON.stringify(behavior.export as string)}, [${names}]),`);
     }
     out.push("      },");
   }

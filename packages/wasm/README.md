@@ -52,12 +52,18 @@ field left out is nothing, as the module reads it. A `Map` is a `ReadonlyMap` bo
 what the model keys it by, so `get` answers `undefined` for a key it does not hold, whatever the key
 is (`constructor`, `__proto__`), and the type says so.
 
-What a page hands to a behavior, and what a supplied function answers, is written by its type, as
-TypeScript reads a value of it: a record is the fields its type declares, each what reading it
-answers, a getter's included, and a map is what iterating it gives, whatever class implements
-`ReadonlyMap`. So no value that meets a type is written as some other value on its way to the
-module. A module never answers a value that is not of its type, and where one did, the call ends
-rather than answering it: a required field it left out is not read as nothing.
+What a page hands over is one of two things, and which decides what is done to it. A value of the
+binding's types — an argument of a behavior the binding calls, or the answer of a function supplied
+through it — meets its type, and is written by it, as TypeScript reads a value of it: a record is
+the fields its type declares, each what reading it answers, a getter's included, and a map is what
+iterating it gives, whatever class implements `ReadonlyMap`. So no value that meets a type is
+written as some other value on its way to the module. A value nothing typed — what a decoder or a
+form reads, an argument of `program.call`, the answer of a function supplied to `load` without a
+binding — is the model's to judge, and is handed over as Raoh reads it: every member it holds, an
+array as an array and an object as an object, wherever in the value it stands. A form's text where
+a number or a yes or no is read as what it spells is the one thing done to it. A module never
+answers a value that is not of its type, and where one did, the call ends rather than answering it:
+a required field it left out is not read as nothing.
 
 What crosses is read as the surface says each value is, so no count or price is rounded however
 many digits it has: a `bigint` and a `Decimal` are handed over as the numbers they are and come back
