@@ -47,26 +47,36 @@ function read(written: string): string {
 const plain = (name: string): boolean => name[0] !== "_" && reads(name);
 
 describe("an identifier", () => {
-  it("is one TypeScript reads and can be read back, for every code point", () => {
-    for (let cp = 0; cp <= 0x10ffff; cp++) {
+  it("is one TypeScript reads and can be read back, for a code point of each kind", () => {
+    // What is written turns on a code point only by whether TypeScript reads it at the start of an
+    // identifier, inside one or not at all, which identifier.test.ts holds the table to for every
+    // code point, and by how many digits it is written in where it is not read: one of each.
+    const kinds: [number, string][] = [
+      [0x61, "a"], [0x24, "$"], [0x4fdd, "保"], [0x10428, "\u{10428}"],
+      [0x30, "_0"], [0x5f, "___"],
+      [0x0, "__u0000_"], [0x2d, "__u002d_"], [0x88f, "__u088f_"], [0xffff, "__uffff_"],
+      [0x1f600, "__u1f600_"], [0x10ffff, "__u10ffff_"],
+    ];
+    for (const [cp, expected] of kinds) {
       const name = String.fromCodePoint(cp);
       const written = identifier(name);
+      assert.equal(written, expected, `U+${cp.toString(16)}`);
       assert.ok(reads(written), `U+${cp.toString(16)} is written ${written}`);
       assert.equal(read(written), name, `U+${cp.toString(16)} is written ${written}`);
-      if (plain(name)) {
-        assert.equal(written, name);
-      }
+      assert.equal(plain(name), written === name, `U+${cp.toString(16)}`);
     }
   });
 
   it("is one TypeScript reads, one name's and no other's, for every short name over what is awkward", () => {
     // `_` and `u` and the digits of a code point are what an escape is made of, `1` and `-` what an
     // identifier does not begin with or hold, U+088F what Souther admits and TypeScript does not,
-    // and the rest what is kept: a name of any of these is the kind a model can make.
-    const alphabet = ["_", "u", "0", "f", "a", "1", "-", " ", "$", "࢏", "౜", "保", "\u{10428}"];
+    // and the rest what is kept: a name of any of these is the kind a model can make. What is
+    // written for a character turns on it and on the one before it, so three in a row hold every
+    // way two of them meet with something on either side.
+    const alphabet = ["_", "u", "0", "f", "a", "-", "࢏", "保", "\u{10428}"];
     const written = new Map<string, string>();
     let names = [""];
-    for (let length = 0; length <= 4; length++) {
+    for (let length = 0; length <= 3; length++) {
       for (const name of names) {
         const identifierOf = identifier(name);
         assert.ok(reads(identifierOf), `${JSON.stringify(name)} is written ${identifierOf}`);
@@ -80,7 +90,7 @@ describe("an identifier", () => {
       }
       names = names.flatMap((name) => alphabet.map((each) => name + each));
     }
-    assert.ok(written.size > 20000);
+    assert.equal(written.size, 1 + 9 + 81 + 729);
   });
 
   it("does not write a name TypeScript refuses as another that it reads", () => {
@@ -138,10 +148,11 @@ describe("what a type is called", () => {
 });
 
 describe("the names made with $", () => {
-  // What is awkward about a name short of a `$`: what an escape is made of, what TypeScript does
-  // not read, what it reserves, and a letter in each case.
-  const PARTS = ["a", "B", "_", "u", "0", "࢏", "class", "a_u088f_"];
-  const NAMES = PARTS.flatMap((first) => [first, ...PARTS.slice(0, 5).map((second) => first + second)]);
+  // What bears on where a module ends and a name begins, short of a `$`: a letter in each case,
+  // what puts a name under an escape, and what TypeScript reserves. How one name is escaped is
+  // held above.
+  const PARTS = ["a", "B", "_", "࢏", "class"];
+  const NAMES = PARTS.flatMap((first) => [first, ...PARTS.slice(0, 3).map((second) => first + second)]);
 
   it("are one type's each, for every module of one or two parts and every name over what is awkward", () => {
     const modules = [...PARTS, ...PARTS.flatMap((outer) => PARTS.map((inner) => `${outer}.${inner}`))];
