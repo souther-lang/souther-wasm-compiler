@@ -143,6 +143,8 @@ jobs:
               -o "$source/out.wasm" --wit "$source/out.wit"
             wasm-tools validate --features all "$source/out.wasm"
             wasm-tools component wit "$source/out.wasm" > "$source/read-back.wit"
+            # The text and the component are one interface, all of it, as the tool reads each.
+            scripts/same-interface.sh "$source/out.wit" "$source/out.wasm"
           done
           # What it says it needs is what it says it needs whichever end says it.
           # The text this writes escapes every name Souther wrote; what reads it back escapes only words.
@@ -327,7 +329,7 @@ jobs:
               -o "$source/typed.wasm" --wit "$source/typed.wit"
             wasm-tools validate --features all "$source/typed.wasm"
             wasm-tools component wit "$source/typed.wasm" > "$source/typed-read-back.wit"
-            wasm-tools component wit "$source/typed.wit" > /dev/null
+            scripts/same-interface.sh "$source/typed.wit" "$source/typed.wasm"
           done
           grep -qF "import souther:typed-types/shipping@$TYPED" /tmp/asked/typed-read-back.wit
           # A behavior and a type a caller reads are each an interface of their own, in a package
@@ -383,7 +385,7 @@ jobs:
           souther compile --target wasm /tmp/named --component --component-abi typed \
             -o /tmp/named/typed.wasm --wit /tmp/named/typed.wit
           wasm-tools validate --features all /tmp/named/typed.wasm
-          wasm-tools component wit /tmp/named/typed.wit > /dev/null
+          scripts/same-interface.sh /tmp/named/typed.wit /tmp/named/typed.wasm
           wasm-tools component wit /tmp/named/typed.wasm > /tmp/named/typed-read-back.wit
           grep -qF 'use sales.{t-order as m1-sales-t-order}' /tmp/named/typed-read-back.wit
           grep -qF 'record t-m1-sales-order {' /tmp/named/typed-read-back.wit
@@ -453,6 +455,7 @@ jobs:
           SOURCE
           souther compile --target wasm /tmp/paired --component --component-abi typed \
             -o /tmp/paired/typed.wasm --wit /tmp/paired/typed.wit
+          scripts/same-interface.sh /tmp/paired/typed.wit /tmp/paired/typed.wasm
           cd /tmp/typed-answering
           awk -v typed="$TYPED" '{print} /^world program \{/{inworld=1} inworld && /^\}/{print "\nworld answering {\n  export souther:typed-reached-rates/today@" typed ";\n  export souther:typed-reached-rates/counted@" typed ";\n}"; inworld=0}' \
             /tmp/paired/typed.wit > answering.wit

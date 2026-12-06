@@ -59,6 +59,23 @@ export function identifier(name: string): string {
   }).join("");
 }
 
+/**
+ * `name`, which is to be one a model wrote, or an error where it holds a `$`.
+ *
+ * The names below are made with `$`, and are one thing's each because no name they are made from
+ * holds one. A surface a Souther compiler wrote holds none; one written by hand may, and
+ * `a.b` beside `a$b`, or `class` beside `class$`, would then be one identifier. So the names are
+ * made for what a model can write and refuse the rest, where they are made, whoever handed the
+ * surface over.
+ */
+function ofAModel(name: string, what: string): string {
+  if (name.includes("$")) {
+    throw new Error(`${what} ${JSON.stringify(name)} holds a $, which no name of a model does: `
+      + "a binding is written from the surface a Souther compiler put in a module");
+  }
+  return name;
+}
+
 /** A declaration, as far as what it is called goes. */
 export interface Named {
   readonly module: string;
@@ -72,14 +89,28 @@ export interface Named {
  * and nothing TypeScript reserves.
  */
 export function typeName(declared: Named): string {
-  return identifier(`${declared.module.replaceAll(".", "$")}$${declared.name}`);
+  const module = ofAModel(declared.module, "the module");
+  return identifier(`${module.replaceAll(".", "$")}$${ofAModel(declared.name, "the type")}`);
 }
 
 /**
  * What a signature calls its parameters, in order: the name the model gave each, with a `$` after
- * one TypeScript reserves, and `$0`, `$1`… by its place where the model gave none.
+ * one TypeScript reserves, and `$0`, `$1`… by its place where the model gave none. Two parameters
+ * are one identifier only where they were given one name, which no signature of a model does and
+ * is refused.
  */
 export function parameterNames(declared: readonly (string | null)[]): string[] {
-  return declared.map((each, at) =>
-    each === null ? `$${at}` : RESERVED.has(each) ? `${each}$` : identifier(each));
+  const names = declared.map((each, at) => {
+    if (each === null) {
+      return `$${at}`;
+    }
+    const name = ofAModel(each, "the parameter");
+    return RESERVED.has(name) ? `${name}$` : identifier(name);
+  });
+  const twice = declared.find((each, at) => each !== null && declared.indexOf(each) !== at);
+  if (twice !== undefined) {
+    throw new Error(`two parameters of one signature are both named ${JSON.stringify(twice)}, `
+      + "which no signature of a model is");
+  }
+  return names;
 }

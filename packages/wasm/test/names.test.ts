@@ -137,6 +137,58 @@ describe("what a type is called", () => {
   });
 });
 
+describe("the names made with $", () => {
+  // What is awkward about a name short of a `$`: what an escape is made of, what TypeScript does
+  // not read, what it reserves, and a letter in each case.
+  const PARTS = ["a", "B", "_", "u", "0", "࢏", "class", "a_u088f_"];
+  const NAMES = PARTS.flatMap((first) => [first, ...PARTS.slice(0, 5).map((second) => first + second)]);
+
+  it("are one type's each, for every module of one or two parts and every name over what is awkward", () => {
+    const modules = [...PARTS, ...PARTS.flatMap((outer) => PARTS.map((inner) => `${outer}.${inner}`))];
+    const written = new Map<string, string>();
+    for (const module of modules) {
+      for (const name of NAMES) {
+        const called = typeName({ module, name });
+        assert.ok(reads(called), `${module} ${name} is written ${called}`);
+        assert.ok(called.includes("$"), called);
+        assert.equal(written.get(called), undefined,
+          `${module} ${name} and ${written.get(called)} are both written ${called}`);
+        written.set(called, `${module} ${name}`);
+      }
+    }
+    assert.equal(written.size, modules.length * NAMES.length);
+  });
+
+  it("are one parameter's each, for every two parameters that are not one name", () => {
+    const given = [null, ...NAMES, "eval", "await"];
+    for (const first of given) {
+      for (const second of given) {
+        if (first !== null && first === second) {
+          continue;
+        }
+        const [one, other] = parameterNames([first, second]);
+        assert.notEqual(one, other, `${first} and ${second}`);
+        for (const each of [one!, other!]) {
+          assert.ok(reads(each), each);
+          assert.ok(!RESERVED.has(each), each);
+        }
+      }
+    }
+  });
+
+  it("are refused a name that holds one, which is no model's and would be another's identifier", () => {
+    assert.throws(() => typeName({ module: "a$b", name: "C" }), /holds a \$/);
+    assert.throws(() => typeName({ module: "a", name: "b$C" }), /holds a \$/);
+    assert.throws(() => parameterNames(["class", "class$"]), /holds a \$/);
+    assert.throws(() => parameterNames([null, "$0"]), /holds a \$/);
+  });
+
+  it("are refused one name given to two parameters", () => {
+    assert.throws(() => parameterNames(["a", null, "a"]), /both named "a"/);
+    assert.deepEqual(parameterNames([null, null]), ["$0", "$1"]);
+  });
+});
+
 describe("a binding", () => {
   it("does not let a name in the module it is generated from end the comment it is named in", () => {
     // A module is read as it is, and one written by hand can name a declaration whatever it likes.
