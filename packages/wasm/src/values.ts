@@ -69,6 +69,7 @@ export const AS_TYPED: Handed = { typed: false, fromText: true, emptyAsNothing: 
 /** The types a program's values are, by the declarations its surface names. */
 export class Values {
   readonly #declared: ReadonlyMap<string, Declaration>;
+  readonly #named = new WeakMap<object, Declaration>();
 
   constructor(surface: Surface) {
     this.#declared = declaredIn(surface);
@@ -129,12 +130,8 @@ export class Values {
         const elements = elementsOf(value);
         return elements === undefined ? value : elements.map((each) => this.given(shape.of, each, handed));
       }
-      case "map": {
-        const entries = entriesOf(value);
-        return entries === undefined
-          ? value
-          : new Map(entries.map(([key, each]) => [key, this.given(shape.value, each, handed)]));
-      }
+      case "map":
+        return mapOf(value, (each) => this.given(shape.value, each, handed)) ?? value;
       case "option":
         if (value === null || value === undefined || (handed.emptyAsNothing && value === "")) {
           return null;
@@ -171,11 +168,20 @@ export class Values {
     throw new Error(`the module wrote ${describe(written)} where a ${scalar} is`);
   }
 
+  /**
+   * The declaration `shape` names. A shape is the surface's, read once, so what it names is kept
+   * by the shape itself, and an element of a long list does not spell its type's name again.
+   */
   #declaration(shape: { readonly module: string; readonly name: string }): Declaration {
+    const found = this.#named.get(shape);
+    if (found !== undefined) {
+      return found;
+    }
     const declaration = this.#declared.get(keyOf(shape));
     if (declaration === undefined) {
       throw new Error(`${keyOf(shape)} is a type this program's surface does not declare`);
     }
+    this.#named.set(shape, declaration);
     return declaration;
   }
 
@@ -388,22 +394,30 @@ function elementsOf(value: unknown): unknown[] | undefined {
 }
 
 /**
- * The entries of a map a page hands over: what iterating it gives, as a `ReadonlyMap` answers them
- * whatever class it is; or, of an object that is not iterable, its own members, as a form gives a
- * map.
+ * A map a page hands over, each value as `given` writes it: its entries are what iterating it
+ * gives, as a `ReadonlyMap` answers them whatever class it is; or, of an object that is not
+ * iterable, its own members, as a form gives a map. Nothing, where it is neither.
  *
  * @throws TypeError where iterating it gives something other than entries
  */
-function entriesOf(value: unknown): [unknown, unknown][] | undefined {
+function mapOf(value: unknown, given: (each: unknown) => unknown): Map<unknown, unknown> | undefined {
+  const map = new Map<unknown, unknown>();
   if (iterable(value)) {
-    return Array.from(value, (entry) => {
+    for (const entry of value) {
       if (!Array.isArray(entry) || entry.length !== 2) {
         throw new TypeError(`a map is handed over as what iterating it gives, its entries, and this gave ${String(entry)}`);
       }
-      return [entry[0], entry[1]];
-    });
+      map.set(entry[0], given(entry[1]));
+    }
+    return map;
   }
-  return isObject(value) ? ownMembersOf(value) : undefined;
+  if (!isObject(value)) {
+    return undefined;
+  }
+  for (const [key, each] of ownMembersOf(value)) {
+    map.set(key, given(each));
+  }
+  return map;
 }
 
 /** Whether `value` is an object a page iterates, and no text. */
