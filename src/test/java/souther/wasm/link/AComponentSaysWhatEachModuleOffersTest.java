@@ -42,8 +42,8 @@ class AComponentSaysWhatEachModuleOffersTest {
                 let hello (name) = String.append("hello ", name)
                 """)));
 
-        assertThat(offered(component)).containsOnlyKeys("souther:program-counting/doubled",
-                "souther:program-counting/with-vat", "souther:program-greeting/hello");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-counting/doubled@0.1.0",
+                "souther:program-counting/with-vat@0.1.0", "souther:program-greeting/hello@0.1.0");
         assertThat(offered(component).values()).containsOnly(List.of("call"));
     }
 
@@ -77,8 +77,8 @@ class AComponentSaysWhatEachModuleOffersTest {
         // publishes it, so it is offered too, and a call through the offer is read as `today`'s
         // types before anything is asked of what answers it.
         assertThat(offered(component)).containsOnlyKeys(
-                "souther:program-rates/today", "souther:program-rates/priced");
-        assertThat(askedFor(component)).containsExactly("souther:reached-rates/today");
+                "souther:program-rates/today@0.1.0", "souther:program-rates/priced@0.1.0");
+        assertThat(askedFor(component)).containsExactly("souther:reached-rates/today@0.1.0");
     }
 
     @Test
@@ -100,8 +100,8 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         // What the module keeps is no function of its interface, whoever answers it; one kept and
         // answered outside is still asked for, since the program cannot run without it.
-        assertThat(offered(component)).containsOnlyKeys("souther:program-rates/spread");
-        assertThat(askedFor(component)).containsExactly("souther:reached-rates/today");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-rates/spread@0.1.0");
+        assertThat(askedFor(component)).containsExactly("souther:reached-rates/today@0.1.0");
     }
 
     @Test
@@ -128,17 +128,17 @@ class AComponentSaysWhatEachModuleOffersTest {
         // A type and a behavior of one module may come to one name, so the types are read under an
         // interface of their own; a kept type is no caller's to make a value of; and a module that
         // publishes types and no behavior still offers them.
-        assertThat(offered(component)).containsOnlyKeys("souther:program-cart/line-item",
-                "souther:decode-cart/sku", "souther:decode-cart/line-item",
-                "souther:decode-shared-money/amount");
-        assertThat(offered(component).get("souther:program-cart/line-item")).containsExactly("call");
-        assertThat(offered(component).get("souther:decode-cart/line-item")).containsExactly("decode");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-cart/line-item@0.1.0",
+                "souther:decode-cart/sku@0.1.0", "souther:decode-cart/line-item@0.1.0",
+                "souther:decode-shared-money/amount@0.1.0");
+        assertThat(offered(component).get("souther:program-cart/line-item@0.1.0")).containsExactly("call");
+        assertThat(offered(component).get("souther:decode-cart/line-item@0.1.0")).containsExactly("decode");
 
         // What is written down for a reader of interfaces is what the component offers.
         assertThat(WitText.of(WasmCompiler.offering(program)))
-                .contains("  export souther:decode-cart/%sku;\n",
-                        "  export souther:decode-shared-money/%amount;\n")
-                .contains("package souther:decode-cart {\n  interface %sku {\n"
+                .contains("  export souther:decode-cart/%sku@0.1.0;\n",
+                        "  export souther:decode-shared-money/%amount@0.1.0;\n")
+                .contains("package souther:decode-cart@0.1.0 {\n  interface %sku {\n"
                         + "    record invalid-answer { behavior: string, issues: string }\n"
                         + "    record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, "
                         + "said: option<string>, invalid-answer: option<invalid-answer> }\n"
@@ -162,9 +162,9 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         assertThat(WitText.of(new Offering(Map.of("demo", behaviors), Map.of("demo", types),
                 List.of(new Component.Reach("demo", "ended"))))).contains(
-                "  import souther:reached-demo/%ended;\n", "  export souther:program-demo/%ended;\n",
-                "  export souther:program-demo/%invalid-answer;\n",
-                "  export souther:program-demo/%call;\n", "  export souther:decode-demo/%ended;\n");
+                "  import souther:reached-demo/%ended@0.1.0;\n", "  export souther:program-demo/%ended@0.1.0;\n",
+                "  export souther:program-demo/%invalid-answer@0.1.0;\n",
+                "  export souther:program-demo/%call@0.1.0;\n", "  export souther:decode-demo/%ended@0.1.0;\n");
     }
 
     @Test
@@ -192,8 +192,8 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         // What a reader of interfaces parses as a name and not as the word, here and in the world.
         assertThat(WitText.of(WasmCompiler.offering(program)))
-                .contains("  export souther:program-record/%func;\n")
-                .contains("package souther:program-record {\n  interface %func {\n")
+                .contains("  export souther:program-record/%func@0.1.0;\n")
+                .contains("package souther:program-record@0.1.0 {\n  interface %func {\n")
                 .contains("    call: func(arguments: string) -> result<string, ended>;\n");
     }
 
@@ -253,7 +253,7 @@ class AComponentSaysWhatEachModuleOffersTest {
         // A module is named in parts and an interface is named in one. This is the one name a
         // component carries that reading the component back cannot check, because it stands in the
         // export where a reader that cannot spell it cannot read past it.
-        assertThat(offered(component)).containsOnlyKeys("souther:program-shared-money/doubled");
+        assertThat(offered(component)).containsOnlyKeys("souther:program-shared-money/doubled@0.1.0");
     }
 
     @Test
@@ -268,7 +268,7 @@ class AComponentSaysWhatEachModuleOffersTest {
 
         for (String name : offered(component).keySet()) {
             assertThat(name).describedAs("an export name")
-                    .matches("[a-z][a-z0-9-]*:[a-z][a-z0-9-]*/[a-z][a-z0-9-]*");
+                    .matches("[a-z][a-z0-9-]*:[a-z][a-z0-9-]*/[a-z][a-z0-9-]*@[0-9]+\\.[0-9]+\\.[0-9]+");
         }
     }
 

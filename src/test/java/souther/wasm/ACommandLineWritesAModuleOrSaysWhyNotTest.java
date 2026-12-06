@@ -114,7 +114,7 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         // `souther compile` takes it.
         assertThat(ran.complained()).isEmpty();
         assertThat(ran.status()).isZero();
-        assertThat(Files.readString(offers)).contains("package souther:program-counting {");
+        assertThat(Files.readString(offers)).contains("package souther:program-counting@0.1.0 {");
     }
 
     @Test
@@ -175,13 +175,13 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
 
         assertThat(ran.status()).isZero();
         assertThat(Files.readString(offers))
-                .contains("package souther:program-counting {")
+                .contains("package souther:program-counting@0.1.0 {")
                 .contains("interface %doubled {")
                 .contains("record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, "
                         + "said: option<string>, invalid-answer: option<invalid-answer> }")
                 .contains("call: func(arguments: string) -> result<string, ended>;")
-                .contains("export souther:program-counting/%doubled;")
-                .contains("export souther:program-counting/%with-vat;");
+                .contains("export souther:program-counting/%doubled@0.1.0;")
+                .contains("export souther:program-counting/%with-vat@0.1.0;");
     }
 
     @Test
@@ -204,9 +204,9 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         // says so before a call goes looking for one.
         assertThat(ran.status()).isZero();
         assertThat(Files.readString(offers))
-                .contains("package souther:reached-rates {")
-                .contains("import souther:reached-rates/%today;")
-                .contains("export souther:program-rates/%priced;");
+                .contains("package souther:reached-rates@0.1.0 {")
+                .contains("import souther:reached-rates/%today@0.1.0;")
+                .contains("export souther:program-rates/%priced@0.1.0;");
     }
 
     @Test

@@ -7,7 +7,8 @@ import { describe, it } from "node:test";
 import ts from "typescript";
 import { bindingFor } from "../src/generate.ts";
 import { identifier, parameterNames, RESERVED, typeName } from "../src/names.ts";
-import type { Surface } from "../src/surface.ts";
+import { keyOf, type Surface } from "../src/surface.ts";
+import { Values } from "../src/values.ts";
 
 const TARGET = ts.ScriptTarget.ES2020;
 
@@ -187,16 +188,28 @@ describe("the names made with $", () => {
     }
   });
 
-  it("are refused a name that holds one, which is no model's and would be another's identifier", () => {
-    assert.throws(() => typeName({ module: "a$b", name: "C" }), /holds a \$/);
-    assert.throws(() => typeName({ module: "a", name: "b$C" }), /holds a \$/);
-    assert.throws(() => parameterNames(["class", "class$"]), /holds a \$/);
-    assert.throws(() => parameterNames([null, "$0"]), /holds a \$/);
+  it("are refused what no model writes and would be another's key or identifier", () => {
+    // `a.b` declaring `C` is the key of `a` declaring `b.C`, and the identifier of `a$b` declaring `C`.
+    assert.throws(() => keyOf({ module: "a", name: "b.C" }), /no name a model declares/);
+    assert.throws(() => typeName({ module: "a$b", name: "C" }), /no name a model declares/);
+    assert.throws(() => typeName({ module: "a", name: "b$C" }), /no name a model declares/);
+    assert.throws(() => parameterNames(["class", "class$"]), /no parameter of a model/);
+    assert.throws(() => parameterNames([null, "$0"]), /no parameter of a model/);
+    assert.throws(() => parameterNames(["a", null, "a"]), /no parameter of a model/);
+    assert.deepEqual(parameterNames([null, null]), ["$0", "$1"]);
   });
 
-  it("are refused one name given to two parameters", () => {
-    assert.throws(() => parameterNames(["a", null, "a"]), /both named "a"/);
-    assert.deepEqual(parameterNames([null, null]), ["$0", "$1"]);
+  it("are refused a surface that declares one type twice, for a binding and for the values alike", () => {
+    const twice = {
+      version: 5,
+      modules: [],
+      declarations: [
+        { module: "m", name: "X", by: "module", published: true, is: "unit" },
+        { module: "m", name: "X", by: "module", published: true, is: "unit" },
+      ],
+    } satisfies Surface;
+    assert.throws(() => bindingFor(twice, "fingerprint"), /declares m\.X twice/);
+    assert.throws(() => new Values(twice), /declares m\.X twice/);
   });
 });
 

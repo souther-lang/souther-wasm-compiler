@@ -15,7 +15,7 @@
 // page's to choose (FormPolicy), and not read off the type.
 
 import { Decimal, JsonNumber } from "@raoh/core";
-import { type Declaration, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
+import { type Declaration, declaredIn, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
 
 /** A JSON number, as RFC 8259 writes one: what text in a box must be to be read as a number. */
 const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
@@ -34,7 +34,7 @@ export class Values {
   readonly #declared: ReadonlyMap<string, Declaration>;
 
   constructor(surface: Surface) {
-    this.#declared = new Map(surface.declarations.map((each) => [keyOf(each), each]));
+    this.#declared = declaredIn(surface);
   }
 
   /**

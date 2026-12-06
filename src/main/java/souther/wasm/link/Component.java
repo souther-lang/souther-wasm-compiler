@@ -60,6 +60,14 @@ public final class Component {
     /** The namespace and package the types a caller may read a value of are read under. */
     private static final String READ_UNDER = "souther:decode";
 
+    /**
+     * The version the three packages are at: the version of how a call crosses as JSON and of
+     * where its interface is, which is this backend's to move, and not of any model's behaviors,
+     * which are the model's. A component built to another version names other interfaces, so
+     * what was written against one is told at once that it is handed the other.
+     */
+    public static final String VERSION = "0.1.0";
+
     /** What the one function of a behavior's interface is called, whatever the behavior is. */
     public static final String CALL = "call";
 
@@ -459,11 +467,13 @@ public final class Component {
      * that cross typed alike.
      *
      * @param held the package the kind of function is under, before the module
+     * @param version the version the package is at, which every interface is named with
      * @throws ProgramRefused where either name comes to none an interface writes
      */
-    public static String interfaceOf(String held, String module, String declared) {
+    public static String interfaceOf(String held, String version, String module,
+            String declared) {
         return packageOf(held, module) + "/" + InterfaceNames.refusedUnlessWritable(
-                interfaceName(declared), module + "." + declared);
+                interfaceName(declared), module + "." + declared) + "@" + version;
     }
 
     /** The package the interfaces of one module's functions of one kind are in. */
@@ -473,7 +483,7 @@ public final class Component {
 
     /** The interface a behavior a module offers is called through. */
     public static String offeredAs(String module, String behavior) {
-        return interfaceOf(UNDER, module, behavior);
+        return interfaceOf(UNDER, VERSION, module, behavior);
     }
 
     /**
@@ -481,7 +491,7 @@ public final class Component {
      * own behaviors are offered under, since these are the ones the component has none of.
      */
     public static String askedUnder(String module, String behavior) {
-        return interfaceOf(ASKED, module, behavior);
+        return interfaceOf(ASKED, VERSION, module, behavior);
     }
 
     /**
@@ -489,7 +499,7 @@ public final class Component {
      * since a type and a behavior of one module may come to one interface name.
      */
     public static String readAs(String module, String type) {
-        return interfaceOf(READ_UNDER, module, type);
+        return interfaceOf(READ_UNDER, VERSION, module, type);
     }
 
     /**

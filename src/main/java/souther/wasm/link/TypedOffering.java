@@ -85,7 +85,7 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
      * @throws ProgramRefused where either name comes to none an interface writes
      */
     public static String interfaceOf(String held, String module, String declared) {
-        return Component.interfaceOf(held, module, declared) + "@" + VERSION;
+        return Component.interfaceOf(held, VERSION, module, declared);
     }
 
     /**
@@ -417,7 +417,7 @@ public record TypedOffering(Map<String, List<WitType.Declaration>> types,
             for (Map.Entry<String, Function> function : module.getValue().entrySet()) {
                 String written = module.getKey() + "." + function.getKey();
                 InterfaceNames names = new InterfaceNames(
-                        Component.interfaceOf(held, module.getKey(), function.getKey()));
+                        interfaceOf(held, module.getKey(), function.getKey()));
                 if (refuses) {
                     PROTOCOL.forEach(declaration -> handed(names, declaration.name(),
                             new WitType.Named(null, declaration.name()),

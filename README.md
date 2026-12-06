@@ -16,7 +16,7 @@ Compatibility is kept at the boundaries this compiler offers the ones who use wh
 - what a module it writes holds a host to: the host contract and its ABI version, the
   `souther:surface` section and its version, and the interfaces a component exports and imports
   (a package for each module under `souther:program-*`, `souther:decode-*` and
-  `souther:reached-*`), and those of a typed one
+  `souther:reached-*`, all at the one version `0.1.0`), and those of a typed one
   (`souther:typed-types/*`, and a package for each module under `souther:typed-program-*`,
   `souther:typed-decode-*` and `souther:typed-reached-*`, all at the one version `0.3.0`).
 
@@ -204,9 +204,9 @@ answer's text — to `layout-v<N>.txt`, each named for the ABI version, so neith
 module becomes a package and a behavior an interface in it, whose one function is `call`:
 
     world root {
-      export souther:program-counting/doubled;
+      export souther:program-counting/doubled@0.1.0;
     }
-    package souther:program-counting {
+    package souther:program-counting@0.1.0 {
       interface doubled {
         record invalid-answer { behavior: string, issues: string }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
@@ -216,9 +216,14 @@ module becomes a package and a behavior an interface in it, whose one function i
 
 Everything inside such an interface is the boundary's: the function's name and the records of a
 call that ended. The names a model gives are the package's and the interface's, so a behavior may
-be called `ended` or `call`, and `shop.order` declaring `admit` (`souther:program-shop-order/admit`)
-is not `shop` declaring `orderAdmit` (`souther:program-shop/order-admit`). The typed interfaces
-below are laid out the same way.
+be called `ended` or `call`, and `shop.order` declaring `admit`
+(`souther:program-shop-order/admit@0.1.0`) is not `shop` declaring `orderAdmit`
+(`souther:program-shop/order-admit@0.1.0`). The typed interfaces below are laid out the same way.
+
+The interfaces are at a version of their own, `0.1.0`: the version of how a call crosses as JSON
+and of where its interface is, and not of the model, whose behaviors are its own. It moves when
+either changes, so what was written against one version is handed no interface of another by the
+same name.
 
 The string is the envelope the core export answers with. What the component adds is who owns the
 memory it crosses in: the host lowers the argument through `cabi_realloc` and reads the answer out
@@ -248,11 +253,11 @@ A type a module publishes is offered too, to be read on its own as the core modu
 package of its own.
 
     world root {
-      export souther:program-cart/line-item;
-      export souther:decode-cart/sku;
-      export souther:decode-cart/line-item;
+      export souther:program-cart/line-item@0.1.0;
+      export souther:decode-cart/sku@0.1.0;
+      export souther:decode-cart/line-item@0.1.0;
     }
-    package souther:decode-cart {
+    package souther:decode-cart@0.1.0 {
       interface sku {
         record invalid-answer { behavior: string, issues: string }
         record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
@@ -277,9 +282,9 @@ as well where its module publishes it, since a call through the offer is read as
 types before anything is asked of what answers it:
 
     world root {
-      import souther:reached-rates/today;
-      export souther:program-rates/today;
-      export souther:program-rates/priced;
+      import souther:reached-rates/today@0.1.0;
+      export souther:program-rates/today@0.1.0;
+      export souther:program-rates/priced@0.1.0;
     }
 
 One interface says what the program answers and the other what it has to be given, so a name says

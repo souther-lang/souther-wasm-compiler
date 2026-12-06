@@ -13,6 +13,7 @@
 //   alone      what a thing is called does not change with what else is declared
 //   apart      no name of the model's is one the binding declares itself, or TypeScript reserves
 
+import { keyOf } from "./surface.ts";
 import { isIdentifierPart, isIdentifierStart } from "./ts-identifier-table.ts";
 
 /**
@@ -59,23 +60,6 @@ export function identifier(name: string): string {
   }).join("");
 }
 
-/**
- * `name`, which is to be one a model wrote, or an error where it holds a `$`.
- *
- * The names below are made with `$`, and are one thing's each because no name they are made from
- * holds one. A surface a Souther compiler wrote holds none; one written by hand may, and
- * `a.b` beside `a$b`, or `class` beside `class$`, would then be one identifier. So the names are
- * made for what a model can write and refuse the rest, where they are made, whoever handed the
- * surface over.
- */
-function ofAModel(name: string, what: string): string {
-  if (name.includes("$")) {
-    throw new Error(`${what} ${JSON.stringify(name)} holds a $, which no name of a model does: `
-      + "a binding is written from the surface a Souther compiler put in a module");
-  }
-  return name;
-}
-
 /** A declaration, as far as what it is called goes. */
 export interface Named {
   readonly module: string;
@@ -83,34 +67,28 @@ export interface Named {
 }
 
 /**
- * What the binding calls a type the model declares: its module and its name, with `$` where the
- * model writes `.` and between the two, as `shop$order$Line`. A type is its module and its name, so
- * this is the type and no other; and it holds a `$`, so it is nothing the binding declares itself
- * and nothing TypeScript reserves.
+ * What the binding calls a type the model declares: its key with a `$` for each `.`, as
+ * `shop$order$Line`. A key is one declaration's and holds no `$` of its own, which is what
+ * {@link keyOf} refuses, so this is the type and no other; and it holds a `$`, so it is nothing the
+ * binding declares itself and nothing TypeScript reserves.
  */
 export function typeName(declared: Named): string {
-  const module = ofAModel(declared.module, "the module");
-  return identifier(`${module.replaceAll(".", "$")}$${ofAModel(declared.name, "the type")}`);
+  return identifier(keyOf(declared).replaceAll(".", "$"));
 }
 
 /**
  * What a signature calls its parameters, in order: the name the model gave each, with a `$` after
- * one TypeScript reserves, and `$0`, `$1`… by its place where the model gave none. Two parameters
- * are one identifier only where they were given one name, which no signature of a model does and
- * is refused.
+ * one TypeScript reserves, and `$0`, `$1`… by its place where the model gave none. These are one
+ * parameter's each because no name of a model holds a `$` and no signature of one names two
+ * parameters alike; a signature written by hand may do either, and is refused.
  */
 export function parameterNames(declared: readonly (string | null)[]): string[] {
-  const names = declared.map((each, at) => {
-    if (each === null) {
-      return `$${at}`;
-    }
-    const name = ofAModel(each, "the parameter");
-    return RESERVED.has(name) ? `${name}$` : identifier(name);
-  });
-  const twice = declared.find((each, at) => each !== null && declared.indexOf(each) !== at);
-  if (twice !== undefined) {
-    throw new Error(`two parameters of one signature are both named ${JSON.stringify(twice)}, `
-      + "which no signature of a model is");
+  const unlike = declared.find((each, at) =>
+    each !== null && (each.includes("$") || declared.indexOf(each) !== at));
+  if (unlike !== undefined) {
+    throw new Error(`${JSON.stringify(unlike)} is no parameter of a model's signature: `
+      + "a parameter's name holds no $, and is one parameter's");
   }
-  return names;
+  return declared.map((each, at) =>
+    each === null ? `$${at}` : RESERVED.has(each) ? `${each}$` : identifier(each));
 }

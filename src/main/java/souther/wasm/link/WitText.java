@@ -73,9 +73,10 @@ public final class WitText {
                 String path = path(interfaceOf.apply(module.getKey(), declared));
                 if (held == null) {
                     held = path.substring(0, path.indexOf('/'));
-                    out.append("\npackage ").append(held).append(" {\n");
+                    out.append("\npackage ").append(held).append(path, path.indexOf('@'),
+                            path.length()).append(" {\n");
                 }
-                out.append("  interface ").append(path, path.indexOf('/') + 1, path.length())
+                out.append("  interface ").append(path, path.indexOf('/') + 1, path.indexOf('@'))
                         .append(" {\n");
                 if (ends) {
                     for (Component.Declared record : Component.RECORDS) {
