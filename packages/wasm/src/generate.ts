@@ -184,7 +184,7 @@ function declarationType(
       // A record holds every field its type declares, an optional one holding nothing as null, both
       // ways. A field left out is no part of the type: TypeScript reads a member an object leaves
       // out as the one every object has under that name, so a field called `constructor` or
-      // `toString` could not be left out where any other could.
+      // `valueOf` could not be left out where any other could.
       const fields = declaration.fields.map((field) => `readonly ${property(field.name)}: ${typeOf(field.type)}`);
       return fields.length === 0 ? NOTHING : `{ ${fields.join("; ")} }`;
     }

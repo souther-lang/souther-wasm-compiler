@@ -46,7 +46,7 @@ as, a sum the union of its cases discriminated by `type`, an enumeration the uni
 `Int` a `bigint` and a `Decimal` raoh-ts's `Decimal`, as Raoh's `long()` and `decimal()` give them,
 and a temporal its text. A record holds every field its type declares, both ways, and an optional
 field with nothing in it holds `null`: TypeScript reads a field an object leaves out as the member
-every object has under that name, so a field called `constructor` or `toString` could not be left
+every object has under that name, so a field called `constructor` or `valueOf` could not be left
 out as any other could, and no field is. What a decoder or a form reads is not typed, and there a
 field left out is nothing, as the module reads it. A `Map` is a `ReadonlyMap` both ways, keyed by
 what the model keys it by, so `get` answers `undefined` for a key it does not hold, whatever the key
