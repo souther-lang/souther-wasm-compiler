@@ -44,12 +44,13 @@ So a case or a field renamed in the model is a type renamed in the binding, and 
 reading the old one stops compiling. A product is an object type, a newtype the type it is written
 as, a sum the union of its cases discriminated by `type`, an enumeration the union of its names, an
 `Int` a `bigint` and a `Decimal` raoh-ts's `Decimal`, as Raoh's `long()` and `decimal()` give them,
-and a temporal its text. An optional field may be left out or written as `null`, since the boundary
-reads either as nothing; a module writing one leaves it out. A `Map` keyed by `String` is an object
-of its keys and nothing else, with no prototype, so a key it does not hold reads as `undefined`
-whatever it is called (`constructor`, `toString`); read its keys with `Object.keys` or
-`Object.hasOwn`. A field a module left out reads as `undefined` too, a field called `toString`
-included.
+and a temporal its text. A record holds every field its type declares, both ways, and an optional
+field with nothing in it holds `null`: TypeScript reads a field an object leaves out as the member
+every object has under that name, so a field called `constructor` or `toString` could not be left
+out as any other could, and no field is. What a decoder or a form reads is not typed, and there a
+field left out is nothing, as the module reads it. A `Map` is a `ReadonlyMap` both ways, keyed by
+what the model keys it by, so `get` answers `undefined` for a key it does not hold, whatever the key
+is (`constructor`, `__proto__`), and the type says so.
 
 What crosses is read as the surface says each value is, so no count or price is rounded however
 many digits it has: a `bigint` and a `Decimal` are handed over as the numbers they are and come back

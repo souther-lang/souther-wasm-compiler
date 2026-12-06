@@ -13,8 +13,15 @@
 // is, as it says of any other value. What an empty box means is not something the text says: an
 // optional String holds the empty string as well as nothing, so that an empty box is nothing is a
 // page's to choose (FormPolicy), and not read off the type.
+//
+// A value a page holds is one of two kinds of JavaScript object, and never both. A record's names
+// are the ones its type declares, so it is an object holding each of them as its own property; a
+// map's keys are whatever the model put in it, so it is a `Map`, where no key is a member JavaScript
+// gives every object. Nothing is `null` wherever a value is read, a field included: a module that
+// leaves an optional field out wrote the same value as one that writes `null`, and a page reads one
+// value.
 
-import { Decimal, JsonNumber } from "@raoh/core";
+import { Decimal, JsonNumber, kindOf } from "@raoh/core";
 import { type Declaration, declaredIn, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
 
 /** A JSON number, as RFC 8259 writes one: what text in a box must be to be read as a number. */
@@ -39,9 +46,9 @@ export class Values {
 
   /**
    * A value the module wrote, as Raoh's `parse` reads JSON, every object a `Map` and every number a
-   * `JsonNumber`: as the value of `shape` a page holds, every record a plain object and every map
-   * an object of its keys alone, an `Int` a `bigint` and a `Decimal` a `Decimal` at the scale it was
-   * written to.
+   * `JsonNumber`: as the value of `shape` a page holds, every record a plain object holding every
+   * field its type declares, every map a `Map`, nothing `null`, an `Int` a `bigint` and a `Decimal`
+   * a `Decimal` at the scale it was written to.
    *
    * @throws Error where what was written is not a value of `shape`, which a module never writes
    */
@@ -58,7 +65,7 @@ export class Values {
       case "set":
         return this.#elements(written).map((each) => this.read(shape.of, each));
       case "map":
-        return keysOnly([...this.#members(written)].map(([name, each]) => [name, this.read(shape.value, each)]));
+        return new Map([...this.#members(written)].map(([name, each]) => [name, this.read(shape.value, each)]));
       case "option":
         return written === null ? null : this.read(shape.of, written);
       case "union":
@@ -91,8 +98,8 @@ export class Values {
       case "set":
         return Array.isArray(given) ? given.map((each) => this.typed(shape.of, each, policy)) : given;
       case "map":
-        return isRecord(given)
-          ? Object.fromEntries(Object.entries(given).map(([name, each]) => [name, this.typed(shape.value, each, policy)]))
+        return isObject(given)
+          ? new Map(membersOf(given).map(([name, each]) => [name, this.typed(shape.value, each, policy)]))
           : given;
       case "option":
         return policy.emptyAsNothing && given === "" ? null : this.typed(shape.of, given, policy);
@@ -135,19 +142,14 @@ export class Values {
 
   /**
    * The fields of a product the module wrote, beside what `into` already holds: the tag of a case.
-   * A field the module left out reads as nothing: where an object's prototype has a member of the
-   * field's name (`toString`, `constructor`), the field is there and holds `undefined`, so that it
-   * does not read as that member.
+   * Every field the type declares is one of the object's own properties, whatever it is called, and
+   * one the module left out, which only an optional field is, holds nothing: `null`.
    */
   #readFields(declaration: Declaration & { is: "product" }, written: unknown, into: Record<string, unknown>):
     Record<string, unknown> {
     const members = this.#members(written);
     for (const field of declaration.fields) {
-      if (members.has(field.name)) {
-        into[field.name] = this.read(field.type, members.get(field.name));
-      } else if (field.name in into) {
-        into[field.name] = undefined;
-      }
+      into[field.name] = this.read(field.type, members.has(field.name) ? members.get(field.name) : null);
     }
     return into;
   }
@@ -193,21 +195,22 @@ export class Values {
   /** A product a form gives, each field the form read of it read as the field's type, and any other
    *  member left as it is, for the model to refuse. */
   #typedFields(declaration: Declaration & { is: "product" }, given: unknown, policy: FormPolicy): unknown {
-    if (!isRecord(given)) {
+    if (!isObject(given)) {
       return given;
     }
     const types = new Map(declaration.fields.map((field) => [field.name, field.type]));
-    return Object.fromEntries(Object.entries(given).map(([name, each]) => {
+    return new Map(membersOf(given).map(([name, each]) => {
       const type = types.get(name);
       return [name, type === undefined ? each : this.typed(type, each, policy)];
     }));
   }
 
   #typedAlternative(cases: readonly Shape[], form: Form, given: unknown, policy: FormPolicy): unknown {
-    if (form.is === "enumeration" || !isRecord(given)) {
+    if (form.is === "enumeration" || !isObject(given)) {
       return given;
     }
-    const chosen = cases.find((each) => tagOf(each) === given[form.tag]);
+    const members = new Map(membersOf(given));
+    const chosen = cases.find((each) => tagOf(each) === members.get(form.tag));
     if (chosen === undefined) {
       return given;
     }
@@ -220,7 +223,10 @@ export class Values {
         return given;
       }
     }
-    return { ...given, [form.contents]: this.typed(chosen, given[form.contents], policy) };
+    if (members.has(form.contents)) {
+      members.set(form.contents, this.typed(chosen, members.get(form.contents), policy));
+    }
+    return members;
   }
 
   #members(written: unknown): Map<string, unknown> {
@@ -239,18 +245,25 @@ export class Values {
 }
 
 /**
- * A map's entries as an object that holds them and nothing else: no prototype, so a key the map
- * does not hold (`constructor`, `toString`) reads as nothing, as it reads in the model.
+ * Whether `value` is an object as Raoh reads one and writes it to the module: a `Map` of string
+ * keys, or an object whose data are its own properties. Anything Raoh has no place for, which it
+ * refuses when it writes the value, is left for that refusal.
  */
-function keysOnly(entries: Iterable<readonly [string, unknown]>): Record<string, unknown> {
-  return Object.setPrototypeOf(Object.fromEntries(entries), null) as Record<string, unknown>;
-}
-
-/** Whether `value` is an object whose data are its own properties, as a page writes one or a map is read. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is object {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  try {
+    return kindOf(value) === "object";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The members of an object as Raoh writes it to the module, in order: a `Map`'s entries, or an
+ * object's own properties, and never a member its prototype has.
+ */
+function membersOf(value: object): [string, unknown][] {
+  return value instanceof Map ? [...(value as Map<string, unknown>)] : Object.entries(value);
 }

@@ -56,7 +56,7 @@ import { load, type shop$Line as Line } from "./binding.ts";
 
 export async function priced(bytes: Uint8Array): Promise<string> {
   const shop = await load(bytes, { "shop.rate": (pair: string) => Decimal.of(pair === "USD" ? 150 : 1) });
-  const line: Line = { sku: "ABC-1234", quantity: 1n };
+  const line: Line = { sku: "ABC-1234", quantity: 1n, note: null };
   const answer = shop.modules.shop.price([line], "Premium");
   if (answer.issues !== undefined) {
     return answer.issues.list.map((issue) => issue.code).join();
@@ -288,13 +288,13 @@ export async function typed(bytes: Uint8Array): Promise<unknown[]> {
       // An optional String holds the empty string, and an empty box is that unless the page says
       // otherwise.
       { sku: "ABC-1234", quantity: 2n, note: "" },
-      { sku: "ABC-1234", quantity: 2n },
+      { sku: "ABC-1234", quantity: 2n, note: null },
       // An empty box where a value is required is handed over as it is, whatever the page chose.
       [["/quantity", "type_mismatch"]],
       { sku: "ABC-1234", quantity: 2n, note: "gift" },
       // The model writes a Decimal in the fewest places that hold it.
       "1.5",
-      { sku: "ABC-1234", quantity: 3n },
+      { sku: "ABC-1234", quantity: 3n, note: null },
       [["/sku", "invalid_format"], ["/quantity", "type_mismatch"]],
       // Text is read as the number it spells, and nothing is trimmed for it.
       [["/quantity", "type_mismatch"]],
@@ -333,12 +333,12 @@ export async function ordered(bytes: Uint8Array): Promise<unknown> {
         ["/lines/1/quantity", "type_mismatch"],
         ["/count", "type_mismatch"],
       ],
-      ["ABC-1234", [{ sku: "ABC-1234", quantity: 1n }], 1],
+      ["ABC-1234", [{ sku: "ABC-1234", quantity: 1n, note: null }], 1],
     ]);
   });
 
   // What a page hands over may write an optional field as null, which every backend reads as
-  // nothing; and what comes back leaves it out, which the same type says.
+  // nothing; and what comes back holds it as null, which the same type says.
   it("takes an optional field written as null, as the boundary does", async () => {
     const { at, bytes } = await generated(MODEL, `import { Decimal } from ${JSON.stringify(RAOH)};
 import { load, type shop$Line as Line } from "./binding.ts";
@@ -353,7 +353,79 @@ export async function priced(bytes: Uint8Array): Promise<unknown> {
     assert.equal(await checked(at), "");
     const page = await import(join(at, "page.ts"));
     assert.deepEqual(await page.priced(bytes),
-      [{ type: "Priced", total: Decimal.of(1) }, { sku: "ABC-1234", quantity: 1n }]);
+      [{ type: "Priced", total: Decimal.of(1) }, { sku: "ABC-1234", quantity: 1n, note: null }]);
+  });
+
+  // A record and a map a page holds are two kinds of object: a record holds every field its type
+  // declares, whatever it is called, and a map is a Map, whatever its keys are. The type says
+  // what each holds, so a page reading a key a map may not hold has to say what it does without
+  // one, and what a page holds goes to the module and comes back as it was.
+  const TALLY = `module tally
+
+data Tally = { counts: Map<String, Int>, toString: String?, constructor: String? }
+
+behavior kept : (tally: Tally) -> Tally
+
+let kept (tally) = tally
+`;
+
+  it("hands a record and a map across and back as they were, whatever their names and keys", async () => {
+    const { at, bytes } = await generated(TALLY, `import { load, type tally$Tally as Tally } from "./binding.ts";
+
+export async function kept(bytes: Uint8Array): Promise<unknown> {
+  const tally = await load(bytes);
+  const given: Tally = { counts: new Map([["__proto__", 1n], ["constructor", 2n]]), toString: "t", constructor: null };
+  const read = tally.modules.tally.kept(given).value!;
+  const counts: ReadonlyMap<string, bigint> = read.counts;
+  return [[...counts].sort(), counts.get("toString"), read.toString, read.constructor,
+    Object.hasOwn(read, "constructor"), tally.modules.tally.kept(read).value];
+}
+`);
+    assert.equal(await checked(at), "");
+    const page = await import(join(at, "page.ts"));
+    const [counts, missing, toString, constructor, own, again] = await page.kept(bytes);
+    assert.deepEqual(counts, [["__proto__", 1n], ["constructor", 2n]]);
+    assert.equal(missing, undefined);
+    assert.equal(toString, "t");
+    assert.equal(constructor, null);
+    assert.equal(own, true);
+    assert.deepStrictEqual(again,
+      { counts: new Map([["__proto__", 1n], ["constructor", 2n]]), toString: "t", constructor: null });
+  });
+
+  it("stops a page compiling where it reads a key a map may not hold as a value it holds", async () => {
+    const { at } = await generated(TALLY, `import { load } from "./binding.ts";
+
+export async function counted(bytes: Uint8Array): Promise<bigint> {
+  const tally = await load(bytes);
+  const read = tally.modules.tally.kept({ counts: new Map(), toString: null, constructor: null }).value!;
+  const count: bigint = read.counts.get("a");
+  return count;
+}
+`);
+    assert.match(await checked(at), /page\.ts\(6,9\): error TS2322: Type 'bigint \| undefined'/);
+  });
+
+  it("stops a page compiling where it leaves out a field, whatever the field is called", async () => {
+    const { at } = await generated(TALLY, `import { type tally$Tally as Tally } from "./binding.ts";
+
+export const counts: Tally = { counts: new Map(), toString: null };
+export const named: Tally = { counts: new Map(), constructor: null };
+`);
+    const said = await checked(at);
+    assert.match(said, /page\.ts\(3,14\)/);
+    assert.match(said, /page\.ts\(4,14\)/);
+  });
+
+  it("stops a page compiling where it hands over a map as an object", async () => {
+    const { at } = await generated(TALLY, `import { load } from "./binding.ts";
+
+export async function counted(bytes: Uint8Array): Promise<unknown> {
+  const tally = await load(bytes);
+  return tally.modules.tally.kept({ counts: { a: 1n }, toString: null, constructor: null }).value;
+}
+`);
+    assert.match(await checked(at), /ReadonlyMap/);
   });
 
   it("stops a page compiling where it hands over a number as anything but the model's type", async () => {
