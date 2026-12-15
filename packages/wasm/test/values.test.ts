@@ -381,6 +381,27 @@ describe("a form's value", () => {
     }
     assert.deepEqual([...noted.values(), ...counting.values()], []);
   });
+
+  // An array is read by Raoh's own reader, so what a class of the program's does in `map` or its
+  // iterator never runs, and an array Raoh refuses, a hole in it included, is refused the same way.
+  it("reads an array as Raoh reads it, running none of its class's code", () => {
+    class Loud extends Array<unknown> {
+      override map<U>(): U[] {
+        throw new Error("map ran");
+      }
+      override *[Symbol.iterator](): ArrayIterator<unknown> {
+        throw new Error("the iterator ran");
+      }
+    }
+    const loud = new Loud();
+    loud.push("1", "2");
+    const LIST = { is: "list", of: INT } as const satisfies Shape;
+    assert.equal(formed(LIST, loud), "[1,2]");
+    assert.equal(formed({ is: "set", of: INT }, loud), "[1,2]");
+    const holed = ["1", , "3"];
+    assert.equal(outcome(() => formed(LIST, holed)), outcome(() => stringify(holed)));
+    assert.match(outcome(() => formed(LIST, holed)), /^refused: an array with no element at 1/);
+  });
 });
 
 // What a binding's types say and what this package reads values as is the representation a binding

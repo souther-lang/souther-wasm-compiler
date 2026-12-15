@@ -30,7 +30,9 @@
 // means is not something the text says: an optional String holds the empty string as well as
 // nothing, so that an empty box is nothing is a page's to choose, and not read off the type.
 
-import { Decimal, Instant, JsonNumber, kindOf, LocalDate, LocalDateTime, LocalTime } from "@raoh/core";
+import {
+  asArray, asObject, Decimal, Instant, JsonNumber, LocalDate, LocalDateTime, LocalTime,
+} from "@raoh/core";
 import { ProtocolViolation } from "./protocol.ts";
 import {
   type CaseShape, type Declaration, declarationsOf, type Form, type KeyShape, type KeyText, keyOf, keyTextOf,
@@ -262,11 +264,10 @@ export class Values {
       case "declared":
         return this.#formedDeclared(this.#declaration(shape), value, emptyAsNothing);
       case "list":
-      case "set":
-        // An element that is a getter is code and not an element, which Raoh refuses: the array is
-        // left as it is for that, and none of its elements is read.
-        return Array.isArray(value) && !holdsAGetter(value)
-          ? value.map((each) => this.formed(shape.of, each, emptyAsNothing)) : value;
+      case "set": {
+        const elements = observed(asArray, value);
+        return elements === undefined ? value : elements.map((each) => this.formed(shape.of, each, emptyAsNothing));
+      }
       case "map":
         return this.#formedObject(value, emptyAsNothing, () => () => shape.value);
       case "option":
@@ -510,7 +511,7 @@ export class Values {
    */
   #formedObject(value: unknown, emptyAsNothing: boolean,
     typed: (members: ReadonlyMap<string, unknown>) => (name: string) => Shape | undefined): unknown {
-    const owned = isObject(value) ? ownMembersOf(value) : undefined;
+    const owned = observed(asObject, value);
     if (owned === undefined) {
       return value;
     }
@@ -615,51 +616,19 @@ function describe(written: unknown): string {
 }
 
 /**
- * Whether `value` is an object as Raoh reads one and writes it to the module: a `Map` of string
- * keys, or an object whose data are its own properties. Anything Raoh has no place for, which it
- * refuses when it writes the value, is left for that refusal.
+ * What Raoh reads of `value` with `read`, `asArray` or `asObject`: the elements or members a
+ * decoder reads, and nothing where `value` is of another kind or one Raoh refuses. A refused value
+ * is left as it is, for the decoder to refuse with the same `TypeError` when it reads it.
  */
-function isObject(value: unknown): value is object {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
+function observed<T>(read: (value: unknown) => T | undefined, value: unknown): T | undefined {
   try {
-    return kindOf(value) === "object";
-  } catch {
-    return false;
-  }
-}
-
-const mapEntries = Map.prototype.entries;
-
-/** Whether any property `value` holds of its own is a getter or a setter, and not data. */
-function holdsAGetter(value: object): boolean {
-  return Object.values(Object.getOwnPropertyDescriptors(value)).some((held) => !("value" in held));
-}
-
-/**
- * An object's members as Raoh observes them, which is what it writes to the module: a `Map`'s
- * entries as `Map` itself holds them, whatever class extends it, or the object's own enumerable
- * properties, as data. Raoh runs no code of the program's to read a value, so an object with a
- * getter among them is no object of its input model: it is answered as nothing here, and left as
- * it is, for Raoh to refuse. Raoh's `membersOf` reads them so and is not exported; a test holds
- * this to what Raoh's `stringify` writes of every kind of object.
- */
-function ownMembersOf(value: object): [string, unknown][] | undefined {
-  if (value instanceof Map) {
-    return [...mapEntries.call(value as Map<string, unknown>)];
-  }
-  const members: [string, unknown][] = [];
-  for (const [name, held] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
-    if (!held.enumerable) {
-      continue;
-    }
-    if (!("value" in held)) {
+    return read(value);
+  } catch (cause) {
+    if (cause instanceof TypeError) {
       return undefined;
     }
-    members.push([name, held.value]);
+    throw cause;
   }
-  return members;
 }
 
 /**
