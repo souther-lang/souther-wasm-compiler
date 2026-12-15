@@ -1509,7 +1509,7 @@ pub(crate) unsafe fn key_order(left: u32, right: u32, descriptor: u32) -> i32 {
         KIND_DATE | KIND_DATE_TIME
             if temporal::in_four_digit_years(left) && temporal::in_four_digit_years(right) =>
         {
-            let by_day = sign_of(temporal::day(left) as i64 - temporal::day(right) as i64);
+            let by_day = sign_of(temporal::day(left) - temporal::day(right));
             if by_day != 0 {
                 return by_day;
             }

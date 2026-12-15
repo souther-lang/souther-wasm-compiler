@@ -9,9 +9,8 @@
 // A value a page holds is one of two kinds of JavaScript object, and never both. A record's names
 // are the ones its type declares, so it is an object holding each of them as its own property; a
 // map's keys are whatever the model put in it, so it is a `Map`, where no key is a member JavaScript
-// gives every object. Nothing is `null` wherever a value is read, a field included: a module that
-// leaves an optional field out wrote the same value as one that writes `null`, and a page reads one
-// value.
+// gives every object. Nothing is `null` wherever a value is read, a field included: a module leaves
+// an optional field out where it holds nothing, and a page reads that as `null`.
 //
 // What a page hands over is one of two things, and what may be done to it on its way to the module
 // is decided by which, never by where in a value it stands. A value of the binding's types, which a
@@ -31,8 +30,12 @@
 // means is not something the text says: an optional String holds the empty string as well as
 // nothing, so that an empty box is nothing is a page's to choose, and not read off the type.
 
-import { Decimal, JsonNumber, kindOf } from "@raoh/core";
-import { type Declaration, declaredIn, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
+import { Decimal, Instant, JsonNumber, kindOf, LocalDate, LocalDateTime, LocalTime } from "@raoh/core";
+import { ProtocolViolation } from "./protocol.ts";
+import {
+  type CaseShape, type Declaration, declarationsOf, type Form, type KeyShape, type KeyText, keyOf, keyTextOf,
+  type Scalar, type Shape, type Surface, type Temporal, tagOf,
+} from "./surface.ts";
 
 /**
  * How a value of the surface's types is a JavaScript value, in what a module answers and in what a
@@ -46,13 +49,77 @@ export const REPRESENTATION = 2;
 /** A JSON number, as RFC 8259 writes one: what text in a box must be to be read as a number. */
 const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
 
+/** An `Int` as the module writes one: its digits, a minus where it is below nought. */
+const INTEGER = /^-?(?:0|[1-9][0-9]*)$/;
+
+/** The least and the greatest `Int`, which is signed 64-bit. */
+const INT_RANGE = { least: -(2n ** 63n), greatest: 2n ** 63n - 1n } as const;
+
+/** Each scalar as a model calls it, after the article it is said with. */
+const SCALAR_NAMES: Readonly<Record<Scalar, string>> = {
+  string: "a String", int: "an Int", bool: "a Bool", decimal: "a Decimal",
+  date: "a Date", time: "a Time", datetime: "a DateTime", instant: "an Instant",
+};
+
+/**
+ * Whether text is a temporal of each kind as a Souther encoder writes one, which is narrower than
+ * what a boundary reads (spec §temporal-text: what an encoder writes is inside what source writes,
+ * which is inside what a boundary reads). A value of the kind's own domain, a `Time` and a
+ * `DateTime` held to the second, written in the one text the encoder writes it as: the minutes'
+ * seconds only where there are some, an `Instant` in UTC with its seconds and a fraction of three,
+ * six or nine digits only where there is one. Raoh writes each kind in that text, so a text is the
+ * encoder's exactly where it is what Raoh writes of what it names.
+ */
+const TEMPORAL: Readonly<Record<Temporal, (text: string) => boolean>> = {
+  date: (text) => LocalDate.parse(text)?.toString() === text,
+  time: (text) => {
+    const read = LocalTime.parse(text);
+    return read !== undefined && read.nanosecond === 0 && read.toString() === text;
+  },
+  datetime: (text) => {
+    const read = LocalDateTime.parse(text);
+    return read !== undefined && read.time.nanosecond === 0 && read.toString() === text;
+  },
+  instant: (text) => Instant.parse(text)?.toString() === text,
+};
+
+/**
+ * The most digits an amount is spelt out to where it is written: past them, an amount of many
+ * zeros is written with an exponent (`ExactDecimals.MAX_SPELT_OUT_DIGITS`).
+ */
+const MAX_SPELT_OUT_DIGITS = 1000;
+
+/** The least scale a `Decimal` has. */
+const INT32_LEAST = -(2 ** 31);
+
+/**
+ * The one form an amount is written in (`Representations.canonicalNumber`): as few digits as carry
+ * it, and those spelt out to a whole number where it is one, unless that takes more digits than
+ * {@link MAX_SPELT_OUT_DIGITS}. `1.50` is written `1.5`, `1E+2` is written `100`, nought is `0`.
+ */
+function canonical(amount: Decimal): Decimal {
+  if (amount.coefficient === 0n) {
+    return new Decimal(0n, 0);
+  }
+  let { coefficient, scale } = amount;
+  // A scale is an int32, so the zeros taken off stop at its floor, as they do in Souther's.
+  while (coefficient % 10n === 0n && scale > INT32_LEAST) {
+    coefficient /= 10n;
+    scale -= 1;
+  }
+  const digits = (coefficient < 0n ? -coefficient : coefficient).toString().length;
+  return scale < 0 && digits - scale <= MAX_SPELT_OUT_DIGITS
+    ? new Decimal(coefficient * 10n ** BigInt(-scale), 0) : new Decimal(coefficient, scale);
+}
+
 /** The types a program's values are, by the declarations its surface names. */
 export class Values {
   readonly #declared: ReadonlyMap<string, Declaration>;
   readonly #named = new WeakMap<object, Declaration>();
+  readonly #keys = new WeakMap<KeyShape, KeyText>();
 
   constructor(surface: Surface) {
-    this.#declared = declaredIn(surface);
+    this.#declared = declarationsOf(surface);
   }
 
   /**
@@ -61,7 +128,15 @@ export class Values {
    * field its type declares, every map a `Map`, nothing `null`, an `Int` a `bigint` and a `Decimal`
    * a `Decimal` at the scale it was written to.
    *
-   * @throws Error where what was written is not a value of `shape`, which a module never writes
+   * Read as a Souther encoder writes a value of `shape` and nothing else, which is narrower than
+   * what a boundary reads: no member its type does not declare, every number in the one form its
+   * amount is written in and within its type's range, text in its canonical form (NFC), a temporal
+   * in the one text it is written as, a set's members each once and in the order a set is written
+   * in, and an optional field either left out or holding what it holds, never `null` for nothing.
+   * So no value read here is one a page could hold two ways, or one the module could not hold.
+   *
+   * @throws ProtocolViolation where what was written is not a value of `shape` as the module writes
+   *   one
    */
   read(shape: Shape, written: unknown): unknown {
     switch (shape.is) {
@@ -70,15 +145,65 @@ export class Values {
       case "declared":
         return this.#readDeclared(this.#declaration(shape), written);
       case "list":
-      case "set":
         return this.#elements(written).map((each) => this.read(shape.of, each));
+      case "set": {
+        const members = this.#elements(written);
+        // Each read first, so what is ordered is a value of the set's type as the module writes one.
+        const read = members.map((each) => this.read(shape.of, each));
+        for (let at = 1; at < members.length; at++) {
+          const order = writtenOrder(members[at - 1], members[at]);
+          if (order === 0) {
+            throw new ProtocolViolation(`the module wrote ${describe(members[at])} twice in a set`);
+          }
+          if (order > 0) {
+            throw new ProtocolViolation(`the module wrote ${describe(members[at])} after ${describe(members[at - 1])} `
+              + "in a set, whose members are written in ascending order of what each is written as");
+          }
+        }
+        return read;
+      }
       case "map":
-        return new Map([...this.#members(written)].map(([name, each]) => [name, this.read(shape.value, each)]));
+        return new Map([...this.#members(written)].map(([name, each]) => {
+          this.#key(shape.key, name);
+          return [name, this.read(shape.value, each)];
+        }));
       case "option":
         return written === null ? null : this.read(shape.of, written);
       case "union":
         return this.#readAlternative(shape.crossing.cases, shape.crossing.form, written);
     }
+  }
+
+  /**
+   * Refuses a map's key the module could not have written for a key of `shape`, which is written
+   * as `keyTextOf` says: text as it is held, in its canonical form; a temporal as the encoder
+   * writes it; a case of an enumeration as its name.
+   */
+  #key(shape: KeyShape, name: string): void {
+    const written = this.#keyText(shape);
+    const holds = written.is === "text" ? isCanonicalText(name)
+      : written.is === "temporal" ? TEMPORAL[written.scalar](name)
+        : written.cases.some((each) => tagOf(each) === name);
+    if (!holds) {
+      throw new ProtocolViolation(`the module wrote the key ${JSON.stringify(name)} in a map keyed by `
+        + (shape.is === "declared" ? keyOf(shape) : SCALAR_NAMES[shape.scalar]));
+    }
+  }
+
+  /** What a key of `shape` is written as, which the surface's reader settled is something. */
+  #keyText(shape: KeyShape): KeyText {
+    const found = this.#keys.get(shape);
+    if (found !== undefined) {
+      return found;
+    }
+    const written = keyTextOf(shape, this.#declared);
+    if (written === undefined) {
+      // The surface was read, and a map keyed by what is no key is refused there; this is a shape
+      // from somewhere else.
+      throw new Error(`${shape.is === "declared" ? keyOf(shape) : shape.scalar} is no key this program's surface has`);
+    }
+    this.#keys.set(shape, written);
+    return written;
   }
 
   /**
@@ -138,7 +263,10 @@ export class Values {
         return this.#formedDeclared(this.#declaration(shape), value, emptyAsNothing);
       case "list":
       case "set":
-        return Array.isArray(value) ? value.map((each) => this.formed(shape.of, each, emptyAsNothing)) : value;
+        // An element that is a getter is code and not an element, which Raoh refuses: the array is
+        // left as it is for that, and none of its elements is read.
+        return Array.isArray(value) && !holdsAGetter(value)
+          ? value.map((each) => this.formed(shape.of, each, emptyAsNothing)) : value;
       case "map":
         return this.#formedObject(value, emptyAsNothing, () => () => shape.value);
       case "option":
@@ -152,13 +280,20 @@ export class Values {
   #scalar(scalar: Scalar, written: unknown): unknown {
     switch (scalar) {
       case "int":
-        if (written instanceof JsonNumber) {
-          return BigInt(written.lexeme);
+        // Its digits, and no `-0`: what an `Int` is written as is what its value writes.
+        if (written instanceof JsonNumber && INTEGER.test(written.lexeme)) {
+          const value = BigInt(written.lexeme);
+          if (value >= INT_RANGE.least && value <= INT_RANGE.greatest && value.toString() === written.lexeme) {
+            return value;
+          }
         }
         break;
       case "decimal":
         if (written instanceof JsonNumber) {
-          return Decimal.parse(written.lexeme);
+          const value = Decimal.parse(written.lexeme);
+          if (value !== undefined && canonical(value).toString() === written.lexeme) {
+            return value;
+          }
         }
         break;
       case "bool":
@@ -166,13 +301,18 @@ export class Values {
           return written;
         }
         break;
+      case "string":
+        if (typeof written === "string" && isCanonicalText(written)) {
+          return written;
+        }
+        break;
       default:
-        // A String and every temporal are written as text.
-        if (typeof written === "string") {
+        // Every temporal is written as text, which is kept as it was written.
+        if (typeof written === "string" && TEMPORAL[scalar](written)) {
           return written;
         }
     }
-    throw new Error(`the module wrote ${describe(written)} where a ${scalar} is`);
+    throw new ProtocolViolation(`the module wrote ${describe(written)} where ${SCALAR_NAMES[scalar]} is`);
   }
 
   /**
@@ -186,6 +326,8 @@ export class Values {
     }
     const declaration = this.#declared.get(keyOf(shape));
     if (declaration === undefined) {
+      // The surface was read, and a name it does not declare is refused there; this is a shape
+      // from somewhere else.
       throw new Error(`${keyOf(shape)} is a type this program's surface does not declare`);
     }
     this.#named.set(shape, declaration);
@@ -195,11 +337,11 @@ export class Values {
   #readDeclared(declaration: Declaration, written: unknown): unknown {
     switch (declaration.is) {
       case "product":
-        return this.#readFields(declaration, written, {});
+        return this.#readFields(declaration, this.#members(written), {}, []);
       case "newtype":
         return this.read(declaration.wraps, written);
       case "unit":
-        this.#members(written);
+        this.#only(keyOf(declaration), this.#members(written), []);
         return {};
       case "sum":
         return this.#readAlternative(declaration.cases, declaration.form, written);
@@ -207,30 +349,32 @@ export class Values {
   }
 
   /**
-   * The fields of a product the module wrote, beside what `into` already holds: the tag of a case.
-   * Every field the type declares is one of the object's own properties, whatever it is called. A
-   * module leaves out only an optional field, which holds nothing: `null`.
+   * The fields of a product the module wrote, beside what `into` already holds: the tag of a case,
+   * which `beside` names. Every field the type declares is one of the object's own properties,
+   * whatever it is called, and the object holds nothing else. A module leaves out an optional
+   * field that holds nothing, which is read as `null`, and writes one that holds something as what
+   * it holds: an optional field holding `null` is not one a module writes.
    */
-  #readFields(declaration: Declaration & { is: "product" }, written: unknown, into: Record<string, unknown>):
-    Record<string, unknown> {
-    const members = this.#members(written);
+  #readFields(declaration: Declaration & { is: "product" }, members: Map<string, unknown>,
+    into: Record<string, unknown>, beside: readonly string[]): Record<string, unknown> {
+    this.#only(keyOf(declaration), members, [...beside, ...declaration.fields.map((field) => field.name)]);
     for (const field of declaration.fields) {
       if (members.has(field.name)) {
-        into[field.name] = this.read(field.type, members.get(field.name));
+        into[field.name] = this.read(field.type.is === "option" ? field.type.of : field.type, members.get(field.name));
       } else if (field.type.is === "option") {
         into[field.name] = null;
       } else {
-        throw new Error(`the module left out ${field.name}, which ${keyOf(declaration)} requires`);
+        throw new ProtocolViolation(`the module left out ${field.name}, which ${keyOf(declaration)} requires`);
       }
     }
     return into;
   }
 
-  #readAlternative(cases: readonly Shape[], form: Form, written: unknown): unknown {
+  #readAlternative(cases: readonly CaseShape[], form: Form, written: unknown): unknown {
     if (form.is === "enumeration") {
       const chosen = cases.find((each) => tagOf(each) === written);
       if (chosen === undefined) {
-        throw new Error(`the module wrote ${describe(written)}, which is none of its type's cases`);
+        throw new ProtocolViolation(`the module wrote ${describe(written)}, which is none of its type's cases`);
       }
       return written;
     }
@@ -238,21 +382,35 @@ export class Values {
     const tag = members.get(form.tag);
     const chosen = cases.find((each) => tagOf(each) === tag);
     if (chosen === undefined) {
-      throw new Error(`the module wrote a case tagged ${String(tag)}, which is none of its type's`);
+      throw new ProtocolViolation(`the module wrote a case tagged ${describe(tag)}, which is none of its type's`);
     }
     const into: Record<string, unknown> = { [form.tag]: tag };
     if (chosen.is === "declared") {
       const declaration = this.#declaration(chosen);
       if (declaration.is === "unit") {
+        this.#only(tagOf(chosen), members, [form.tag]);
         return into;
       }
       if (declaration.is === "product") {
-        return this.#readFields(declaration, written, into);
+        return this.#readFields(declaration, members, into, [form.tag]);
       }
     }
     // A newtype or a primitive is what it is written as, under a member of its own beside the tag.
+    this.#only(tagOf(chosen), members, [form.tag, form.contents]);
+    if (!members.has(form.contents)) {
+      throw new ProtocolViolation(`the module left out ${form.contents}, which the case ${tagOf(chosen)} holds its value under`);
+    }
     into[form.contents] = this.read(chosen, members.get(form.contents));
     return into;
+  }
+
+  /** Refuses an object of `what` holding a member none of `known` names. */
+  #only(what: string, members: Map<string, unknown>, known: readonly string[]): void {
+    const unknown = [...members.keys()].filter((name) => !known.includes(name));
+    if (unknown.length > 0) {
+      throw new ProtocolViolation(`the module wrote ${unknown.map((name) => JSON.stringify(name)).join(", ")} in a `
+        + `${what}, which has no such member`);
+    }
   }
 
   #writtenDeclared(declaration: Declaration, value: unknown): unknown {
@@ -271,20 +429,21 @@ export class Values {
   /**
    * The fields of a record, beside what `into` already holds, a case's tag: each as what reading it
    * answers, written as the field's type. One that reads as nothing is left out, which the module
-   * reads as it reads one that is not there.
+   * reads as it reads one that is not there; and so is an optional one that holds nothing, `null`,
+   * as the module itself writes it.
    */
   #writtenFields(declaration: Declaration & { is: "product" }, value: object, into: Map<string, unknown>):
     Map<string, unknown> {
     for (const field of declaration.fields) {
       const each = fieldOf(value, field.name);
-      if (each !== undefined) {
+      if (each !== undefined && !(each === null && field.type.is === "option")) {
         into.set(field.name, this.written(field.type, each));
       }
     }
     return into;
   }
 
-  #writtenAlternative(cases: readonly Shape[], form: Form, value: unknown): unknown {
+  #writtenAlternative(cases: readonly CaseShape[], form: Form, value: unknown): unknown {
     if (form.is === "enumeration" || !isRecord(value)) {
       return value;
     }
@@ -323,7 +482,7 @@ export class Values {
     }
   }
 
-  #formedAlternative(cases: readonly Shape[], form: Form, value: unknown, emptyAsNothing: boolean): unknown {
+  #formedAlternative(cases: readonly CaseShape[], form: Form, value: unknown, emptyAsNothing: boolean): unknown {
     if (form.is === "enumeration") {
       return value;
     }
@@ -351,10 +510,11 @@ export class Values {
    */
   #formedObject(value: unknown, emptyAsNothing: boolean,
     typed: (members: ReadonlyMap<string, unknown>) => (name: string) => Shape | undefined): unknown {
-    if (!isObject(value)) {
+    const owned = isObject(value) ? ownMembersOf(value) : undefined;
+    if (owned === undefined) {
       return value;
     }
-    const members = new Map(ownMembersOf(value));
+    const members = new Map(owned);
     const shapeOf = typed(members);
     for (const [name, each] of members) {
       const shape = shapeOf(name);
@@ -367,17 +527,85 @@ export class Values {
 
   #members(written: unknown): Map<string, unknown> {
     if (!(written instanceof Map)) {
-      throw new Error(`the module wrote ${describe(written)} where its type has an object`);
+      throw new ProtocolViolation(`the module wrote ${describe(written)} where its type has an object`);
     }
     return written as Map<string, unknown>;
   }
 
   #elements(written: unknown): unknown[] {
     if (!Array.isArray(written)) {
-      throw new Error(`the module wrote ${describe(written)} where its type has an array`);
+      throw new ProtocolViolation(`the module wrote ${describe(written)} where its type has an array`);
     }
     return written;
   }
+}
+
+/** Whether `text` is in the canonical form a `String` is held in, NFC, which is the only one the module writes. */
+function isCanonicalText(text: string): boolean {
+  return text.normalize("NFC") === text;
+}
+
+/**
+ * Where a value the module wrote stands among others written in its place, by what each is written
+ * as (`Representations.compareExternalForms`, the order a set is written in): `null` first, then
+ * `false`, `true`, numbers, strings, arrays and objects; numbers by the amount and then by how each
+ * is written, strings by scalar value, arrays element by element with the shorter first, objects as
+ * their members read in key order, each key before its value. Nought for two written the same.
+ */
+function writtenOrder(left: unknown, right: unknown): number {
+  const [a, b] = [rankOf(left), rankOf(right)];
+  if (a !== b) {
+    return Math.sign(a - b);
+  }
+  if (left instanceof JsonNumber && right instanceof JsonNumber) {
+    const byAmount = Decimal.parse(left.lexeme)!.compare(Decimal.parse(right.lexeme)!);
+    return byAmount !== 0 ? byAmount : left.lexeme < right.lexeme ? -1 : left.lexeme > right.lexeme ? 1 : 0;
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    return byScalarValue(left, right);
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return byMembers(left, right, (x, y) => writtenOrder(x, y));
+  }
+  if (left instanceof Map && right instanceof Map) {
+    const keys = (members: Map<string, unknown>): string[] => [...members.keys()].sort(byScalarValue);
+    const [xs, ys] = [keys(left as Map<string, unknown>), keys(right as Map<string, unknown>)];
+    for (let at = 0; at < Math.min(xs.length, ys.length); at++) {
+      const order = byScalarValue(xs[at], ys[at]) || writtenOrder(left.get(xs[at]), right.get(ys[at]));
+      if (order !== 0) {
+        return order;
+      }
+    }
+    return Math.sign(xs.length - ys.length);
+  }
+  return 0;
+}
+
+/** Where each kind of JSON value stands among the others, as {@link writtenOrder} places them. */
+function rankOf(written: unknown): number {
+  return written === null ? 0 : written === false ? 1 : written === true ? 2 : written instanceof JsonNumber ? 3
+    : typeof written === "string" ? 4 : Array.isArray(written) ? 5 : 6;
+}
+
+/** Two sequences, each pair of members in turn by `order`, the shorter first where one begins the other. */
+function byMembers<T>(left: readonly T[], right: readonly T[], order: (x: T, y: T) => number): number {
+  for (let at = 0; at < Math.min(left.length, right.length); at++) {
+    const each = order(left[at], right[at]);
+    if (each !== 0) {
+      return each;
+    }
+  }
+  return Math.sign(left.length - right.length);
+}
+
+/**
+ * Two strings by their scalar values, which is the language's order on text, and not by the UTF-16
+ * units JavaScript compares them by: a character past U+FFFF comes after U+FFFF, where its first
+ * unit would place it before.
+ */
+function byScalarValue(left: string, right: string): number {
+  return byMembers(Array.from(left, (each) => each.codePointAt(0)!), Array.from(right, (each) => each.codePointAt(0)!),
+    (x, y) => Math.sign(x - y));
 }
 
 /** What a value the module wrote is, said where it is not what its type has. */
@@ -402,13 +630,36 @@ function isObject(value: unknown): value is object {
   }
 }
 
+const mapEntries = Map.prototype.entries;
+
+/** Whether any property `value` holds of its own is a getter or a setter, and not data. */
+function holdsAGetter(value: object): boolean {
+  return Object.values(Object.getOwnPropertyDescriptors(value)).some((held) => !("value" in held));
+}
+
 /**
  * An object's members as Raoh observes them, which is what it writes to the module: a `Map`'s
- * `entries()`, or the object's own enumerable properties. Raoh's `membersOf` reads them so and is
- * not exported; a test holds this to what Raoh's `stringify` writes of every kind of object.
+ * entries as `Map` itself holds them, whatever class extends it, or the object's own enumerable
+ * properties, as data. Raoh runs no code of the program's to read a value, so an object with a
+ * getter among them is no object of its input model: it is answered as nothing here, and left as
+ * it is, for Raoh to refuse. Raoh's `membersOf` reads them so and is not exported; a test holds
+ * this to what Raoh's `stringify` writes of every kind of object.
  */
-function ownMembersOf(value: object): [string, unknown][] {
-  return value instanceof Map ? [...(value as Map<string, unknown>).entries()] : Object.entries(value);
+function ownMembersOf(value: object): [string, unknown][] | undefined {
+  if (value instanceof Map) {
+    return [...mapEntries.call(value as Map<string, unknown>)];
+  }
+  const members: [string, unknown][] = [];
+  for (const [name, held] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
+    if (!held.enumerable) {
+      continue;
+    }
+    if (!("value" in held)) {
+      return undefined;
+    }
+    members.push([name, held.value]);
+  }
+  return members;
 }
 
 /**

@@ -28,7 +28,9 @@
       "about": "a newtype value that holds is the value",
       "type": "shop.Sku",
       "input": "ABC-1234",
-      "expect": "value"
+      "expect": {
+        "value": "ABC-1234"
+      }
     },
     {
       "about": "a length a newtype holds its value to fails as too short",

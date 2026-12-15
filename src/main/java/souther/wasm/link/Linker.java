@@ -145,6 +145,7 @@ public final class Linker {
                     layout.dataSegmentCount() + fragment.dataSegments().size()));
         }
 
+        custom.add(abi());
         return assemble(sections, custom, surface(fragment));
     }
 
@@ -467,13 +468,32 @@ public final class Linker {
         return held == null ? new byte[0] : custom(SURFACE, held);
     }
 
+    /** Which ABI the runtime linked in is, under the name a reader looks for it by. */
+    static final String ABI = "souther:abi";
+
+    /**
+     * Which ABI the runtime linked in is, as a section of the module: {@link RuntimeAbi#VERSION},
+     * which {@link LinkPlan#reading} refuses a runtime that does not answer, as four bytes,
+     * little-endian. Said where a host reads it before it runs the module, which is when it would
+     * otherwise have to ask the runtime.
+     */
+    private static byte[] abi() {
+        int version = RuntimeAbi.VERSION;
+        return custom(ABI, new byte[] {
+                (byte) version, (byte) (version >>> 8), (byte) (version >>> 16), (byte) (version >>> 24)});
+    }
+
     /** A custom section: its name, then what it says. */
     private static byte[] custom(String named, String written) {
+        return custom(named, written.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A custom section: its name, then what it says. */
+    private static byte[] custom(String named, byte[] written) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         WasmWriter writer = new WasmWriter(out);
         byte[] name = named.getBytes(StandardCharsets.UTF_8);
-        writer.writeUnsignedLeb128(name.length).write(name)
-                .write(written.getBytes(StandardCharsets.UTF_8));
+        writer.writeUnsignedLeb128(name.length).write(name).write(written);
         return out.toByteArray();
     }
 

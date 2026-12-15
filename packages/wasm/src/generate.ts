@@ -5,7 +5,11 @@
 // own. Nothing about a model is decided here, so a case renamed in the model is a type renamed in
 // the binding, and a page that still names the old one does not compile.
 
-import { type Declaration, declaredIn, type Form, keyOf as key, type Shape, type Surface, tagOf } from "./surface.ts";
+import type { BindingContract } from "./index.ts";
+import {
+  behaviorKeyOf, type CaseShape, type Declaration, declarationsOf, type Form, keyOf as key, type Shape, type Surface,
+  tagOf,
+} from "./surface.ts";
 import { parameterNames, typeName } from "./names.ts";
 
 /**
@@ -16,7 +20,7 @@ import { parameterNames, typeName } from "./names.ts";
  */
 const OWN = {
   runtime: "souther",
-  fingerprint: "FINGERPRINT",
+  contract: "CONTRACT",
   supplied: "Supplied",
   bound: "Bound",
   load: "load",
@@ -29,18 +33,22 @@ const NOTHING = "{ readonly [key: string]: never }";
 /**
  * The binding of a module whose surface is `surface`, as TypeScript source.
  *
+ * `surface` is one `readSurface` read, so every name it holds is declared and every shape is one
+ * the compiler writes where it stands; this writes what it says and asks none of that again.
+ *
  * What the model names is the binding's to call whatever it likes only where a property says it: a
  * module, a behavior and a type a value is read as are each a property, under the name the model
  * gives it, so `bound.modules.cart.price`, `bound.decode.cart.Sku` and `bound.form.cart.Cart`. What is declared at the top
  * — a type for each declaration — is named by `typeName`, and the runtime is read through one name,
  * so no type of the model's stands in for one of the runtime's.
  *
- * @param fingerprint what identifies the surface (`fingerprintOf`), which the binding refuses any
- *     other module than one carrying
+ * @param contract what the binding is generated from (`contractOf`): the surface, which the binding
+ *     refuses any other module than one carrying, and the representation of values its types
+ *     describe, which it refuses a package of any other representation for
  * @param runtime what the binding imports the runtime as
  */
-export function bindingFor(surface: Surface, fingerprint: string, runtime = "@souther-lang/wasm"): string {
-  const declared = declaredIn(surface);
+export function bindingFor(surface: Surface, contract: BindingContract, runtime = "@souther-lang/wasm"): string {
+  const declared = declarationsOf(surface);
   const names = new Map(Array.from(declared, ([named, each]) => [named, typeName(each)]));
   const typeOf = (shape: Shape): string => written(shape, names, declared);
   const out: string[] = [
@@ -49,8 +57,12 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
     "",
     `import * as ${R} from ${JSON.stringify(runtime)};`,
     "",
-    "/** What identifies the surface this binding was generated from; a module carrying another is refused. */",
-    `export const ${OWN.fingerprint} = ${JSON.stringify(fingerprint)};`,
+    "/**",
+    " * What this binding was generated from: the surface, by its fingerprint, and how values are represented.",
+    " * A module carrying another surface is refused, and so is a package representing values otherwise.",
+    " */",
+    `export const ${OWN.contract} = { surface: ${JSON.stringify(contract.surface)}, `
+      + `representation: ${JSON.stringify(contract.representation)} } as const;`,
     "",
   ];
 
@@ -64,7 +76,7 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
   // publishes it or keeps it: a kept one is reached for all the same.
   const reaching = surface.modules.flatMap((module) => module.behaviors
     .filter((behavior) => behavior.reachOut !== undefined)
-    .map((behavior) => ({ behavior, named: `${module.name}.${behavior.name}` })));
+    .map((behavior) => ({ behavior, named: behaviorKeyOf(module, behavior) })));
   out.push("/** What answers each behavior the program reaches out for. */");
   out.push(`export interface ${OWN.supplied} {`);
   for (const { behavior, named } of reaching) {
@@ -116,7 +128,7 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
   // What it answers is a promise of the binding, which TypeScript says without being told: the
   // binding names no global type, and a model's `Promise` cannot stand in for one it does not name.
   out.push(`export async function ${OWN.load}(source: ${R}.Source, supplied: ${OWN.supplied}${optional}) {`);
-  out.push(`  const program = await ${R}.load(source, supplied as unknown as ${R}.Supplied, ${OWN.fingerprint});`);
+  out.push(`  const program = await ${R}.load(source, supplied as unknown as ${R}.Supplied, ${OWN.contract});`);
   out.push(`  const bound: ${OWN.bound} = {`);
   out.push("    program,");
   out.push("    modules: {");
@@ -177,7 +189,7 @@ function declarationType(
   declaration: Declaration,
   typeOf: (shape: Shape) => string,
   names: Map<string, string>,
-  declared: Map<string, Declaration>,
+  declared: ReadonlyMap<string, Declaration>,
 ): string {
   switch (declaration.is) {
     case "product": {
@@ -199,10 +211,10 @@ function declarationType(
 
 /** A set of alternatives, as the form it travels in writes each of them. */
 function alternatives(
-  cases: readonly Shape[],
+  cases: readonly CaseShape[],
   form: Form,
   names: Map<string, string>,
-  declared: Map<string, Declaration>,
+  declared: ReadonlyMap<string, Declaration>,
   typeOf: (shape: Shape) => string,
 ): string {
   if (form.is === "enumeration") {
@@ -224,7 +236,7 @@ function alternatives(
   }).join(" | ");
 }
 
-function written(shape: Shape, names: Map<string, string>, declared: Map<string, Declaration>): string {
+function written(shape: Shape, names: Map<string, string>, declared: ReadonlyMap<string, Declaration>): string {
   const typeOf = (inner: Shape): string => written(inner, names, declared);
   switch (shape.is) {
     case "scalar":
@@ -240,7 +252,7 @@ function written(shape: Shape, names: Map<string, string>, declared: Map<string,
           return "string";
       }
     case "declared":
-      return names.get(key(shape)) ?? "unknown";
+      return names.get(key(shape))!;
     case "list":
     case "set":
       return `readonly (${typeOf(shape.of)})[]`;

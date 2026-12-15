@@ -13,7 +13,8 @@ Compatibility is kept at the boundaries this compiler offers the ones who use wh
 - the command line: its arguments, its exit status, and the files it writes (below, under
   "Running it");
 - the JavaScript package `@souther-lang/wasm` (`packages/wasm`);
-- what a module it writes holds a host to: the host contract and its ABI version, the
+- what a module it writes holds a host to: the host contract and its ABI version, which the
+  module's `souther:abi` section says as four bytes, little-endian, the
   `souther:surface` section and its version, and the interfaces a component exports and imports
   (a package for each module under `souther:program-*`, `souther:decode-*` and
   `souther:reached-*`, all at the one version `0.1.0`), and those of a typed one
@@ -28,7 +29,9 @@ carries, not of the JSON a behavior takes and answers. Raising it keeps what goe
 of a call as it was; what it changes is which glue reads the module. `@souther-lang/wasm` reads
 modules of the one ABI it was released with and refuses any other when it loads one, rather than
 reading it as this one: a module written by an earlier compiler is read by the glue released with
-that compiler. The ABI went from 15 to 16 when a descriptor came to say where a value lies when it
+that compiler. It reads which ABI a module is from its `souther:abi` section, before running
+anything of the module, and refuses one with no such section as written by a compiler older than
+the section. The ABI went from 15 to 16 when a descriptor came to say where a value lies when it
 crosses typed; a JSON call answers what it answered under 15.
 
 The Java classes here are how this compiler is written, and none of them is offered to a caller. A

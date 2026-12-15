@@ -1,0 +1,115 @@
+{
+  "model": "module texts\n\ndata Point = { x: Int, label: String }\n",
+  "cases": [
+    {
+      "about": "a document read as it is written",
+      "type": "texts.Point",
+      "inputText": "{\"label\":\"a\",\"x\":1}",
+      "expect": {
+        "value": {
+          "x": 1,
+          "label": "a"
+        }
+      }
+    },
+    {
+      "about": "an escape that names a character",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"label\":\"\\u00e9\"}",
+      "expect": {
+        "value": {
+          "x": 1,
+          "label": "\u00e9"
+        }
+      }
+    },
+    {
+      "about": "text in a form other than its canonical one, let in as that",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"label\":\"e\u0301\"}",
+      "expect": {
+        "value": {
+          "x": 1,
+          "label": "\u00e9"
+        }
+      }
+    },
+    {
+      "about": "a member written twice",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"x\":2,\"label\":\"a\"}",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 7
+        }
+      }
+    },
+    {
+      "about": "a lone surrogate",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"label\":\"\\ud800\"}",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 22
+        }
+      }
+    },
+    {
+      "about": "a control character written bare",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"label\":\"a\u0001\"}",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 17
+        }
+      }
+    },
+    {
+      "about": "a comma after the last member",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"label\":\"a\",}",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 19
+        }
+      }
+    },
+    {
+      "about": "a number with a leading zero",
+      "type": "texts.Point",
+      "inputText": "{\"x\":01,\"label\":\"a\"}",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 6
+        }
+      }
+    },
+    {
+      "about": "two documents",
+      "type": "texts.Point",
+      "inputText": "{\"x\":1,\"label\":\"a\"} {}",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 20
+        }
+      }
+    },
+    {
+      "about": "no JSON at all",
+      "type": "texts.Point",
+      "inputText": "x",
+      "expect": {
+        "ended": {
+          "reason": "MALFORMED_JSON",
+          "at": 0
+        }
+      }
+    }
+  ]
+}

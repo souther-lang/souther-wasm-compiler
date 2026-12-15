@@ -1381,7 +1381,7 @@ pub unsafe extern "C" fn __souther_date_add_years(by: u32, cell: u32) -> u32 {
 /// `Date.daysBetween(from, to)`.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_date_days_between(from: u32, to: u32) -> u32 {
-    __souther_int(temporal::day(to) as i64 - temporal::day(from) as i64)
+    __souther_int(temporal::day(to) - temporal::day(from))
 }
 
 enum DatePart {
@@ -1512,10 +1512,10 @@ unsafe fn datetime_add(by: u32, cell: u32, each: i64) -> u32 {
         None => abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, seconds as u64, 0),
     };
     let day = held.div_euclid(86_400);
-    if day > i32::MAX as i64 || day < i32::MIN as i64 {
+    if !temporal::holds_a_day(day as i128) {
         abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, day as u64, 0);
     }
-    temporal::made(value::TAG_DATE_TIME, day as i32, held.rem_euclid(86_400) as i32)
+    temporal::made(value::TAG_DATE_TIME, day, held.rem_euclid(86_400) as i32)
 }
 
 /// `DateTime.addMinutes(minutes, dt)`.

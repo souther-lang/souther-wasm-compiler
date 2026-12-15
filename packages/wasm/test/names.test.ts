@@ -7,8 +7,11 @@ import { describe, it } from "node:test";
 import ts from "typescript";
 import { bindingFor } from "../src/generate.ts";
 import { identifier, parameterNames, RESERVED, typeName } from "../src/names.ts";
-import { keyOf, type Surface } from "../src/surface.ts";
-import { Values } from "../src/values.ts";
+import { keyOf, readSurface, type Surface, type SurfaceDocument } from "../src/surface.ts";
+import { REPRESENTATION, Values } from "../src/values.ts";
+
+/** What a binding written here says it was generated from, which none of these tests loads. */
+const CONTRACT = { surface: "0".repeat(64), representation: REPRESENTATION } as const;
 
 const TARGET = ts.ScriptTarget.ES2020;
 
@@ -142,7 +145,7 @@ describe("what a type is called", () => {
       assert.ok(reads(name), name);
       assert.ok(name.includes("$"), name);
     }
-    for (const reserved of [...RESERVED, "souther", "FINGERPRINT", "Supplied", "Bound", "load", "string", "never"]) {
+    for (const reserved of [...RESERVED, "souther", "CONTRACT", "Supplied", "Bound", "load", "string", "never"]) {
       assert.ok(!reserved.includes("$"), reserved);
     }
   });
@@ -199,7 +202,9 @@ describe("the names made with $", () => {
     assert.deepEqual(parameterNames([null, null]), ["$0", "$1"]);
   });
 
-  it("are refused a surface that declares one type twice, for a binding and for the values alike", () => {
+  // A surface declaring one type twice is refused where it is read; what is not read is not taken
+  // at its word, for a binding and for the values alike, whatever it looks like.
+  it("are refused a surface readSurface did not read, for a binding and for the values alike", () => {
     const twice = {
       version: 5,
       modules: [],
@@ -207,23 +212,25 @@ describe("the names made with $", () => {
         { module: "m", name: "X", by: "module", published: true, is: "unit" },
         { module: "m", name: "X", by: "module", published: true, is: "unit" },
       ],
-    } satisfies Surface;
-    assert.throws(() => bindingFor(twice, "fingerprint"), /declares m\.X twice/);
-    assert.throws(() => new Values(twice), /declares m\.X twice/);
+    } satisfies SurfaceDocument;
+    assert.throws(() => readSurface(new TextEncoder().encode(JSON.stringify(twice))), /declares m\.X twice/);
+    const forged = twice as unknown as Surface;
+    assert.throws(() => bindingFor(forged, CONTRACT), /one readSurface read/);
+    assert.throws(() => new Values(forged), /one readSurface read/);
   });
 });
 
 describe("a binding", () => {
   it("does not let a name in the module it is generated from end the comment it is named in", () => {
     // A module is read as it is, and one written by hand can name a declaration whatever it likes.
-    const surface = {
+    const surface = readSurface(new TextEncoder().encode(JSON.stringify({
       version: 5,
       modules: [],
       declarations: [{ module: "m", name: "X */ export const injected = 1; /*", by: "module", published: true, is: "unit" }],
-    } satisfies Surface;
-    const source = ts.createSourceFile("binding.ts", bindingFor(surface, "fingerprint"), TARGET, true);
+    } satisfies SurfaceDocument)));
+    const source = ts.createSourceFile("binding.ts", bindingFor(surface, CONTRACT), TARGET, true);
     const declared = source.statements.flatMap((each) => ts.isVariableStatement(each)
       ? each.declarationList.declarations.map((it) => it.name.getText(source)) : []);
-    assert.deepEqual(declared, ["FINGERPRINT"]);
+    assert.deepEqual(declared, ["CONTRACT"]);
   });
 });

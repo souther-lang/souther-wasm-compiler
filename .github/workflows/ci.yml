@@ -590,12 +590,16 @@ jobs:
         working-directory: packages/wasm
         run: node scripts/check-oldest-typescript.mjs "${{ runner.temp }}/built/souther-wasm.tgz" "${{ runner.temp }}/built/model.wasm"
       # The example names the released package, as a project would. What is checked here is this
-      # commit's glue against this commit's module, so the package built above is installed over it.
+      # commit's glue against this commit's module, so the package built above is installed over it:
+      # the archive the installed test packed, which is what a release publishes, and not the
+      # package's directory, which links its sources and its own node_modules in and so builds
+      # against what no project installs. The archive asks of its peers what this commit's glue
+      # asks, so an example naming a Raoh the glue no longer takes is refused here.
       - name: Build the example
         working-directory: examples/react-cart
         run: |
           npm ci
-          npm install --no-save ../../packages/wasm
+          npm install --no-save "${{ runner.temp }}/built/souther-wasm.tgz"
           npm run build
           test -s dist/cart.wasm
 

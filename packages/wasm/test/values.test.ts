@@ -9,7 +9,8 @@ import { inspect } from "node:util";
 import { describe, it } from "node:test";
 import { JsonNumber, parse, stringify } from "@raoh/core";
 import { bindingFor } from "../src/generate.ts";
-import { type Shape, type Surface } from "../src/surface.ts";
+import { type CaseShape, type KeyShape, readSurface, type Shape, type Surface, type SurfaceDocument } from "../src/surface.ts";
+import { ProtocolViolation } from "../src/protocol.ts";
 import { REPRESENTATION, Values } from "../src/values.ts";
 
 /** Every name `Object.prototype` answers for, which a key may be called. */
@@ -18,13 +19,18 @@ const INHERITED = Object.getOwnPropertyNames(Object.prototype);
 /** The ones a field may be called: a model's name does not start with `_`. */
 const INHERITED_FIELDS = INHERITED.filter((name) => !name.startsWith("_"));
 
-const STRING: Shape = { is: "scalar", scalar: "string" };
-const INT: Shape = { is: "scalar", scalar: "int" };
-const NOTE: Shape = { is: "declared", module: "m", name: "Note" };
-const SAID: Shape = { is: "declared", module: "m", name: "Said" };
-const COUNTS: Shape = { is: "map", key: STRING, value: INT };
-const TALLY: Shape = { is: "declared", module: "m", name: "Tally" };
-const GONE: Shape = { is: "declared", module: "m", name: "Gone" };
+const STRING = { is: "scalar", scalar: "string" } as const satisfies KeyShape;
+const INT = { is: "scalar", scalar: "int" } as const satisfies CaseShape;
+const NOTE = { is: "declared", module: "m", name: "Note" } as const satisfies CaseShape;
+const SAID = { is: "declared", module: "m", name: "Said" } as const satisfies CaseShape;
+const COUNTS = { is: "map", key: STRING, value: INT } as const satisfies Shape;
+const TALLY = { is: "declared", module: "m", name: "Tally" } as const satisfies CaseShape;
+const GONE = { is: "declared", module: "m", name: "Gone" } as const satisfies CaseShape;
+
+/** A surface written by hand, read as one a module carries is. */
+function surfaceOf(document: SurfaceDocument): Surface {
+  return readSurface(new TextEncoder().encode(JSON.stringify(document)));
+}
 
 const SURFACE = {
   version: 5,
@@ -45,9 +51,9 @@ const SURFACE = {
       fields: [{ name: "counts", type: COUNTS }, { name: "notes", type: { is: "list", of: NOTE } }],
     },
   ],
-} satisfies Surface;
+} satisfies SurfaceDocument;
 
-const VALUES = new Values(SURFACE);
+const VALUES = new Values(surfaceOf(SURFACE));
 
 /** `value`, held by a page, handed to the module and read as what it wrote again. */
 function again(shape: Shape, value: unknown): unknown {
@@ -104,7 +110,89 @@ describe("a value the module wrote", () => {
   // never writes: read as nothing, they would be a value no page could tell from one it wrote.
   it("is refused where it is no value of its type", () => {
     assert.throws(() => VALUES.read(NOTE, parse("{}")), /left out body/);
-    assert.throws(() => VALUES.read(INT, parse('"1"')), /"1" where a int is/);
+    assert.throws(() => VALUES.read(INT, parse('"1"')), /"1" where an Int is/);
+  });
+
+  // Each of these is what no runtime writes, and each would be read as a value a page cannot tell
+  // from one it did write, were it not refused where it is read.
+  it("is refused where it is written as no runtime writes it, as a protocol violation", () => {
+    const DATE = { is: "scalar", scalar: "date" } as const satisfies KeyShape;
+    const cases: [Shape, string, RegExp][] = [
+      [NOTE, '{"body":"b","other":"o"}', /wrote "other" in a/],
+      [NOTE, '{"body":"b","title":null}', /wrote null where a String is$/],
+      [SAID, '{"type":"Note","body":"b","other":"o"}', /wrote "other" in a/],
+      [SAID, '{"type":"Gone","body":"b"}', /wrote "body" in a/],
+      [SAID, '{"type":"Int","value":1,"other":2}', /wrote "other" in a/],
+      [SAID, '{"type":"Int"}', /left out value, which the case Int holds its value under$/],
+      [SAID, '{"type":"int","value":1}', /a case tagged "int", which is none of its type's$/],
+      [{ is: "declared", module: "m", name: "Gone" }, '{"other":1}', /wrote "other" in a/],
+      [{ is: "list", of: INT }, '{"0":1}', /where its type has an array$/],
+      [DATE, '"2024-02-30"', /where a Date is$/],
+      [DATE, "20240101", /where a Date is$/],
+      [{ is: "scalar", scalar: "decimal" }, '"1.0"', /where a Decimal is$/],
+      [{ is: "scalar", scalar: "bool" }, "0", /where a Bool is$/],
+      [{ is: "map", key: DATE, value: INT }, '{"2024-13-01":1}', /the key "2024-13-01" in a map keyed by a Date$/],
+    ];
+    for (const [shape, json, said] of cases) {
+      assert.throws(() => VALUES.read(shape, parse(json)),
+        (thrown) => thrown instanceof ProtocolViolation && said.test(thrown.message), json);
+    }
+    assert.equal(String(VALUES.read(DATE, parse('"+10000-01-01"'))), "+10000-01-01");
+  });
+
+  // What a boundary reads is wider than what an encoder writes: an amount, a moment, a text and a
+  // set each have more than one way to be read, and the encoder writes one. A value written another
+  // way is no value the module wrote, and is refused, however well it reads.
+  it("is read only in the one form an encoder writes it in", () => {
+    const scalar = (name: "int" | "decimal" | "string" | "time" | "datetime" | "instant" | "date") =>
+      ({ is: "scalar", scalar: name }) as const;
+    const TIME = { is: "scalar", scalar: "time" } as const satisfies KeyShape;
+    const written: [Shape, string][] = [
+      [scalar("int"), "-1"], [scalar("int"), "0"],
+      [scalar("decimal"), "1.5"], [scalar("decimal"), "100"], [scalar("decimal"), "0"], [scalar("decimal"), "-0.5"],
+      [scalar("decimal"), "1E-7"], [scalar("decimal"), "1E+1001"],
+      [scalar("string"), '"é"'],
+      [scalar("date"), '"-0001-01-01"'],
+      [TIME, '"09:00"'], [TIME, '"09:00:30"'],
+      [scalar("datetime"), '"2026-07-25T09:00"'],
+      [scalar("instant"), '"2026-07-25T00:00:00Z"'], [scalar("instant"), '"2026-07-25T00:00:00.500Z"'],
+      [{ is: "map", key: TIME, value: INT }, '{"09:00":1,"09:00:30":2}'],
+      [{ is: "set", of: INT }, "[-1,0,2]"],
+      [{ is: "set", of: STRING }, '["￿","\u{1f600}"]'],
+      [{ is: "set", of: { is: "option", of: INT } }, "[null,1]"],
+      [{ is: "set", of: NOTE }, '[{"body":"a"},{"body":"a","title":"t"},{"body":"b"}]'],
+    ];
+    for (const [shape, json] of written) {
+      assert.doesNotThrow(() => VALUES.read(shape, parse(json)), json);
+    }
+    const refused: [Shape, string, RegExp][] = [
+      [scalar("int"), "-0", /the number -0 where an Int is$/],
+      [scalar("decimal"), "1.50", /the number 1\.50 where a Decimal is$/],
+      [scalar("decimal"), "1e2", /where a Decimal is$/],
+      [scalar("decimal"), "1E+2", /where a Decimal is$/],
+      [scalar("decimal"), "0.0", /where a Decimal is$/],
+      [scalar("decimal"), "0.0000001", /where a Decimal is$/],
+      [scalar("string"), '"é"', /where a String is$/],
+      [scalar("date"), '"+2026-01-01"', /where a Date is$/],
+      [TIME, '"09:00:00"', /where a Time is$/],
+      [TIME, '"09:00:00.5"', /where a Time is$/],
+      [scalar("datetime"), '"2026-07-25T09:00:00"', /where a DateTime is$/],
+      [scalar("datetime"), '"2026-07-25T09:00:30.000"', /where a DateTime is$/],
+      [scalar("instant"), '"2026-07-25T09:00:00+09:00"', /where an Instant is$/],
+      [scalar("instant"), '"2026-07-25T00:00:00.5Z"', /where an Instant is$/],
+      [scalar("instant"), '"2026-07-24T24:00:00Z"', /where an Instant is$/],
+      [{ is: "map", key: TIME, value: INT }, '{"09:00:00":1}', /the key "09:00:00" in a map keyed by a Time$/],
+      [COUNTS, '{"é":1}', /in a map keyed by a String$/],
+      [{ is: "set", of: INT }, "[1,1]", /wrote the number 1 twice in a set$/],
+      [{ is: "set", of: INT }, "[2,1]", /wrote the number 1 after the number 2 in a set/],
+      [{ is: "set", of: STRING }, '["\u{1f600}","￿"]', /in a set, whose members are written in ascending order/],
+      [{ is: "set", of: { is: "option", of: INT } }, "[1,null]", /wrote null after the number 1 in a set/],
+      [{ is: "set", of: NOTE }, '[{"body":"b"},{"body":"a"}]', /in a set, whose members are written in ascending order/],
+    ];
+    for (const [shape, json, said] of refused) {
+      assert.throws(() => VALUES.read(shape, parse(json)),
+        (thrown) => thrown instanceof ProtocolViolation && said.test(thrown.message), json);
+    }
   });
 
   it("reads a map as a Map, which answers nothing for a key it does not hold, whatever the key is", () => {
@@ -281,12 +369,17 @@ describe("a form's value", () => {
     assert.equal(formed({ is: "option", of: INT }, "", true), "null");
   });
 
-  it("reads each member once", () => {
+  // A getter is code, and Raoh runs none of a value nothing typed: it refuses the value instead,
+  // and so nothing of the value is read on its way to that refusal either.
+  it("runs no getter, leaving a value holding one for Raoh to refuse", () => {
     const [note, noted] = counted({ type: "Note", body: "b", other: "1" });
     const [counts, counting] = counted({ a: "1" });
-    assert.equal(formed(SAID, note), '{"type":"Note","body":"b","other":"1"}');
-    assert.equal(formed(COUNTS, counts), '{"a":1}');
-    assert.deepEqual([...noted.values(), ...counting.values()], [1, 1, 1, 1]);
+    const listed = ["1"];
+    Object.defineProperty(listed, 0, { get: () => counting.set("element", 1) && "1", enumerable: true });
+    for (const [shape, value] of [[SAID, note], [COUNTS, counts], [{ is: "list", of: INT }, listed]] as const) {
+      assert.throws(() => formed(shape, value), /is a getter, which is code and no value of the input model/);
+    }
+    assert.deepEqual([...noted.values(), ...counting.values()], []);
   });
 });
 
@@ -295,8 +388,8 @@ describe("a form's value", () => {
 // it goes by: a change to either is a change to the representation, and takes the next number.
 describe("the representation", () => {
   it("is the one its number says", () => {
-    const at = (name: string): Shape => ({ is: "declared", module: "r", name });
-    const surface = {
+    const at = (name: string) => ({ is: "declared", module: "r", name }) as const satisfies CaseShape;
+    const document = {
       version: 5,
       modules: [],
       declarations: [
@@ -317,12 +410,14 @@ describe("the representation", () => {
           form: { is: "discriminated", tag: "type", contents: "value" },
         },
       ],
-    } satisfies Surface;
+    } satisfies SurfaceDocument;
+    const surface = surfaceOf(document);
     const values = new Values(surface);
     const shown = (value: unknown): string => inspect(value, { breakLength: Infinity });
     const said = [
-      ...bindingFor(surface, "f", "rt").split("\n").filter((line) => line.startsWith("export type")),
-      shown(values.read(at("S"), parse('{"type":"P","s":"x","d":1.50,"m":{"k":[true]}}'))),
+      ...bindingFor(surface, { surface: "f", representation: REPRESENTATION }, "rt").split("\n")
+        .filter((line) => line.startsWith("export type")),
+      shown(values.read(at("S"), parse('{"type":"P","s":"x","d":1.5,"m":{"k":[true]}}'))),
       shown(values.read(at("S"), parse('{"type":"U"}'))),
       shown(values.read(at("S"), parse('{"type":"Int","value":2}'))),
       shown(values.read(at("N"), parse("[1]"))),
@@ -338,7 +433,7 @@ describe("the representation", () => {
         "export type r$V = { readonly [key: string]: never };",
         'export type r$E = "U" | "V";',
         'export type r$S = ({ readonly type: "P" } & r$P) | { readonly type: "U" } | { readonly type: "Int"; readonly value: bigint };',
-        "{ type: 'P', s: 'x', o: null, d: Decimal [@raoh/core Decimal] { coefficient: 150n, scale: 2 }, m: Map(1) { 'k' => [ true ] } }",
+        "{ type: 'P', s: 'x', o: null, d: Decimal [@raoh/core Decimal] { coefficient: 15n, scale: 1 }, m: Map(1) { 'k' => [ true ] } }",
         "{ type: 'U' }",
         "{ type: 'Int', value: 2n }",
         "[ 1n ]",

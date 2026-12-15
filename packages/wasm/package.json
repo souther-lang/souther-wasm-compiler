@@ -52,11 +52,11 @@
     "generate:identifiers": "node scripts/generate-identifier-table.mjs"
   },
   "devDependencies": {
-    "@raoh/core": "0.9.0",
+    "@raoh/core": "0.9.1",
     "@types/node": "^22.20.5",
     "typescript": "^5.9.0"
   },
   "peerDependencies": {
-    "@raoh/core": "^0.9.0"
+    "@raoh/core": "^0.9.1"
   }
 }

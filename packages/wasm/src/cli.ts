@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { asked, USAGE } from "./command.ts";
 import { bindingFor } from "./generate.ts";
-import { fingerprintOf, surfaceOf } from "./index.ts";
+import { contractOf, surfaceOf } from "./index.ts";
 
 const line = asked(process.argv.slice(2));
 if (line.is === "help") {
@@ -23,5 +23,5 @@ if (line.is === "wrong") {
 
 const module = await WebAssembly.compile(readFileSync(line.module));
 const [surface, held] = surfaceOf(module);
-writeFileSync(line.output, bindingFor(surface, await fingerprintOf(held), line.runtime));
+writeFileSync(line.output, bindingFor(surface, await contractOf(held), line.runtime));
 process.stdout.write(`wrote ${line.output} from ${line.module}\n`);

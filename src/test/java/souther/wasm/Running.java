@@ -14,7 +14,9 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import souther.wasm.abi.FailureRecord;
 import souther.wasm.abi.RuntimeAbi;
 import souther.wasm.link.LinkPlan;
@@ -240,6 +242,15 @@ public final class Running {
      * @throws AssertionError where the module carries no such section
      */
     public static String customSection(byte[] module, String name) {
+        return new String(customSectionBytes(module, name), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * What the custom section {@code name} of {@code module} says, as the bytes it is.
+     *
+     * @throws AssertionError where the module carries no such section
+     */
+    public static byte[] customSectionBytes(byte[] module, String name) {
         return section(module, name)
                 .orElseThrow(() -> new AssertionError("the module carries no " + name));
     }
@@ -249,7 +260,7 @@ public final class Running {
         return section(module, name).isPresent();
     }
 
-    private static java.util.Optional<String> section(byte[] module, String name) {
+    private static Optional<byte[]> section(byte[] module, String name) {
         int at = 8;
         while (at < module.length) {
             int id = module[at++] & 0xff;
@@ -261,13 +272,12 @@ public final class Running {
                 int nameAt = (int) length[1];
                 int from = nameAt + (int) length[0];
                 if (new String(module, nameAt, (int) length[0], StandardCharsets.UTF_8).equals(name)) {
-                    return java.util.Optional.of(
-                            new String(module, from, end - from, StandardCharsets.UTF_8));
+                    return Optional.of(Arrays.copyOfRange(module, from, end));
                 }
             }
             at = end;
         }
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     /** An unsigned LEB128 at {@code at}: the value, and where what follows it starts. */
