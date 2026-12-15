@@ -161,21 +161,28 @@ export function tagOf(shape: CaseShape): string {
 }
 
 /**
- * A declaration's name with its module's, which is what tells it from every other.
+ * A declaration's or a behavior's name with its module's, which is what tells it from every other
+ * of its kind: what the binding finds a type by, and what a behavior is exported, called and
+ * supplied under (`WasmCompiler.exportName`).
  *
- * One key is one declaration because a name holds no `.`, so the last one is where the module
- * ends; and what a binding calls the type is this key with a `$` for each `.`, which is one type's
- * because neither part holds a `$`. A surface a Souther compiler wrote holds neither. One written
- * by hand may, and `a.b` declaring `C` would then be `a` declaring `b.C`; so a part that holds
- * one is refused here, where the two are made one string, whoever handed the surface over.
+ * One key is one name because a name holds no `.`, so the last one is where the module ends; and
+ * what a binding calls the type is this key with a `$` for each `.`, which is one type's because
+ * neither part holds a `$`. A surface a Souther compiler wrote holds neither. One written by hand
+ * may, and `a.b` declaring `C` would then be `a` declaring `b.C`; so a part that holds one is
+ * refused here, where the two are made one string, whoever handed the surface over.
  */
-export function keyOf(declaration: { readonly module: string; readonly name: string }): string {
-  const { module, name } = declaration;
+export function keyOf(named: { readonly module: string; readonly name: string }): string {
+  const { module, name } = named;
   if (module.includes("$") || name.includes("$") || name.includes(".")) {
     throw new Error(`${JSON.stringify(name)} of the module ${JSON.stringify(module)} is no name a `
-      + "model declares: a module's name holds no $, and a declaration's neither a $ nor a .");
+      + "model declares: a module's name holds no $, and a declaration's or a behavior's neither a $ nor a .");
   }
   return `${module}.${name}`;
+}
+
+/** A behavior's key ({@link keyOf}), which is what it is exported, called and supplied under. */
+export function behaviorKeyOf(module: { readonly name: string }, behavior: Behavior): string {
+  return keyOf({ module: module.name, name: behavior.name });
 }
 
 /**
@@ -216,11 +223,6 @@ export function keyTextOf(key: KeyShape, declared: ReadonlyMap<string, Declarati
     }
     at = declaration.wraps;
   }
-}
-
-/** What a behavior is exported as, which is the compiler's rule (`WasmCompiler.exportName`). */
-export function exportNameOf(module: string, behavior: string): string {
-  return `${module}.${behavior}`;
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -400,6 +402,15 @@ function refuse(what: string): never {
   throw new Error(`this module's surface is not one a Souther compiler writes: ${what}`);
 }
 
+/** A key {@link keyOf} makes, or the surface refused for a name it makes none of. */
+function keyed(key: () => string): string {
+  try {
+    return key();
+  } catch (cause) {
+    return refuse((cause as Error).message);
+  }
+}
+
 /** What identifies a case of an alternative among the others: its declaration, or its primitive. */
 function identityOf(shape: CaseShape): string {
   return shape.is === "declared" ? `declared ${keyOf(shape)}` : `scalar ${shape.scalar}`;
@@ -436,13 +447,7 @@ function related(surface: SurfaceDocument): Map<string, Declaration> {
   once(surface.modules.map((module) => module.name), (name) => `the module ${name} is there twice`);
   const declared = new Map<string, Declaration>();
   for (const each of surface.declarations) {
-    const key = (() => {
-      try {
-        return keyOf(each);
-      } catch (cause) {
-        return refuse((cause as Error).message);
-      }
-    })();
+    const key = keyed(() => keyOf(each));
     if (declared.has(key)) {
       refuse(`this surface declares ${key} twice`);
     }
@@ -565,28 +570,30 @@ function related(surface: SurfaceDocument): Map<string, Declaration> {
   }
   numbered(surface.declarations.flatMap((each) => each.decode === undefined ? [] : [each.decode]), "decode");
 
+  // Every behavior is found by its key, wherever it is found: exported, called and supplied under
+  // it. So the key is what is asked to be one behavior's, and an export, which is the key, is then
+  // one behavior's too.
+  const behaviors = surface.modules.flatMap((module) => module.behaviors
+    .map((behavior) => ({ behavior, named: keyed(() => behaviorKeyOf(module, behavior)) })));
+  once(behaviors.map((it) => it.named), (named) => `this surface has two behaviors called ${named}`);
   const reachOut: number[] = [];
-  for (const module of surface.modules) {
-    once(module.behaviors.map((it) => it.name), (name) => `the module ${module.name} has two behaviors called ${name}`);
-    for (const behavior of module.behaviors) {
-      const named = `${module.name}.${behavior.name}`;
-      if (behavior.published !== (behavior.export !== undefined)) {
-        refuse(`${named} is ${behavior.published ? "" : "not "}published, and ${behavior.export === undefined ? "has no" : "has an"} export`);
-      }
-      if (behavior.export !== undefined && behavior.export !== exportNameOf(module.name, behavior.name)) {
-        refuse(`${named} is exported as ${behavior.export}`);
-      }
-      const reached = behavior.implementation === "injected" || behavior.implementation === "elsewhere";
-      if (reached !== (behavior.reachOut !== undefined)) {
-        refuse(`${named} is implemented ${behavior.implementation}, and ${behavior.reachOut === undefined ? "is" : "is not"} reached out for`);
-      }
-      if (behavior.reachOut !== undefined) {
-        reachOut.push(behavior.reachOut);
-      }
-      behavior.parameters.forEach((it, place) => shapeHolds(it.type, `${named}'s parameter ${place}`));
-      shapeHolds(behavior.answers, named);
-      behavior.ensures?.rules.forEach((rule) => rule.case === null || shapeHolds(rule.case, named));
+  for (const { behavior, named } of behaviors) {
+    if (behavior.published !== (behavior.export !== undefined)) {
+      refuse(`${named} is ${behavior.published ? "" : "not "}published, and ${behavior.export === undefined ? "has no" : "has an"} export`);
     }
+    if (behavior.export !== undefined && behavior.export !== named) {
+      refuse(`${named} is exported as ${behavior.export}`);
+    }
+    const reached = behavior.implementation === "injected" || behavior.implementation === "elsewhere";
+    if (reached !== (behavior.reachOut !== undefined)) {
+      refuse(`${named} is implemented ${behavior.implementation}, and ${behavior.reachOut === undefined ? "is" : "is not"} reached out for`);
+    }
+    if (behavior.reachOut !== undefined) {
+      reachOut.push(behavior.reachOut);
+    }
+    behavior.parameters.forEach((it, place) => shapeHolds(it.type, `${named}'s parameter ${place}`));
+    shapeHolds(behavior.answers, named);
+    behavior.ensures?.rules.forEach((rule) => rule.case === null || shapeHolds(rule.case, named));
   }
   numbered(reachOut, "reachOut");
   return declared;

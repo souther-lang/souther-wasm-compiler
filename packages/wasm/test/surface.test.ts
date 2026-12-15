@@ -130,7 +130,15 @@ describe("a surface the compiler never writes", () => {
     ["declares a module twice", (s) => { s.modules.push(s.modules[0]); }, /the module every is there twice/],
     ["declares a type twice", (s) => { s.declarations.push(declaration(s, "Point")); }, /declares every\.Point twice/],
     ["gives a behavior twice", (s) => { s.modules[0].behaviors.push(behavior(s, "pick")); },
-      /the module every has two behaviors called pick/],
+      /this surface has two behaviors called every\.pick/],
+    ["names a behavior with a dot, which would be another module's", (s) => {
+      // `every.a` publishing `b` and `every` publishing `a.b` would both be `every.a.b`.
+      const kept = behavior(s, "unoffered");
+      kept.name = "a.b";
+      s.modules.push({ name: "every.a", behaviors: [{ ...kept, name: "b" }] });
+    }, /"a\.b" of the module "every" is no name a model declares/],
+    ["names a behavior with a $", (s) => { behavior(s, "unoffered").name = "un$offered"; },
+      /"un\$offered" of the module "every" is no name a model declares/],
     ["gives a record two fields of one name", (s) => {
       const point = declaration(s, "Point");
       point.fields.push(point.fields[0]);

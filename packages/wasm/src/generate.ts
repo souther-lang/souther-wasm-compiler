@@ -7,7 +7,8 @@
 
 import type { BindingContract } from "./index.ts";
 import {
-  type CaseShape, type Declaration, declarationsOf, type Form, keyOf as key, type Shape, type Surface, tagOf,
+  behaviorKeyOf, type CaseShape, type Declaration, declarationsOf, type Form, keyOf as key, type Shape, type Surface,
+  tagOf,
 } from "./surface.ts";
 import { parameterNames, typeName } from "./names.ts";
 
@@ -75,7 +76,7 @@ export function bindingFor(surface: Surface, contract: BindingContract, runtime 
   // publishes it or keeps it: a kept one is reached for all the same.
   const reaching = surface.modules.flatMap((module) => module.behaviors
     .filter((behavior) => behavior.reachOut !== undefined)
-    .map((behavior) => ({ behavior, named: `${module.name}.${behavior.name}` })));
+    .map((behavior) => ({ behavior, named: behaviorKeyOf(module, behavior) })));
   out.push("/** What answers each behavior the program reaches out for. */");
   out.push(`export interface ${OWN.supplied} {`);
   for (const { behavior, named } of reaching) {

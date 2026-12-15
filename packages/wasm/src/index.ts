@@ -10,7 +10,9 @@
 import { Decoder, type Issues, type Path, type Result, failed, parse, stringify } from "@raoh/core";
 import { issuesIn, issuesOf, type Reading } from "./issues.ts";
 import { ProtocolViolation } from "./protocol.ts";
-import { type Behavior, readSurface, type Shape, type Surface, SURFACE_VERSION } from "./surface.ts";
+import {
+  type Behavior, behaviorKeyOf, keyOf, readSurface, type Shape, type Surface, SURFACE_VERSION,
+} from "./surface.ts";
 import { REPRESENTATION, Values } from "./values.ts";
 
 export { messageOf, messagesFor } from "./issues.ts";
@@ -323,7 +325,7 @@ function answering(surface: Surface, supplied: Supplied): ReadonlyMap<number, Cr
 function reachedFor(surface: Surface): { readonly named: string; readonly behavior: Behavior }[] {
   return surface.modules.flatMap((module) => module.behaviors
     .filter((behavior) => behavior.reachOut !== undefined)
-    .map((behavior) => ({ named: `${module.name}.${behavior.name}`, behavior })));
+    .map((behavior) => ({ named: behaviorKeyOf(module, behavior), behavior })));
 }
 
 /** What an export of the module is, as far as this glue calls it: a function, or the memory. */
@@ -459,7 +461,7 @@ class Program {
     // type each one is.
     this.#decodable = new Map(surface.declarations
       .filter((declared) => declared.decode !== undefined)
-      .map((declared) => [`${declared.module}.${declared.name}`, declared.decode as number]));
+      .map((declared) => [keyOf(declared), declared.decode as number]));
   }
 
   /** What this program offers a caller, as the module says it. */
