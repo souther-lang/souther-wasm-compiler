@@ -32,7 +32,10 @@
 
 import { Decimal, Instant, JsonNumber, kindOf, LocalDate, LocalDateTime, LocalTime } from "@raoh/core";
 import { ProtocolViolation } from "./protocol.ts";
-import { type Declaration, declaredIn, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
+import {
+  type CaseShape, type Declaration, declarationsOf, type Form, type KeyShape, type KeyText, keyOf, keyTextOf,
+  type Scalar, type Shape, type Surface, type Temporal, tagOf,
+} from "./surface.ts";
 
 /**
  * How a value of the surface's types is a JavaScript value, in what a module answers and in what a
@@ -58,21 +61,65 @@ const SCALAR_NAMES: Readonly<Record<Scalar, string>> = {
   date: "a Date", time: "a Time", datetime: "a DateTime", instant: "an Instant",
 };
 
-/** Whether text is a temporal of each kind as the module writes one, by what Raoh reads as it. */
-const TEMPORAL: Readonly<Record<"date" | "time" | "datetime" | "instant", (text: string) => boolean>> = {
-  date: (text) => LocalDate.parse(text) !== undefined,
-  time: (text) => LocalTime.parse(text) !== undefined,
-  datetime: (text) => LocalDateTime.parse(text) !== undefined,
-  instant: (text) => Instant.parse(text) !== undefined,
+/**
+ * Whether text is a temporal of each kind as a Souther encoder writes one, which is narrower than
+ * what a boundary reads (spec §temporal-text: what an encoder writes is inside what source writes,
+ * which is inside what a boundary reads). A value of the kind's own domain, a `Time` and a
+ * `DateTime` held to the second, written in the one text the encoder writes it as: the minutes'
+ * seconds only where there are some, an `Instant` in UTC with its seconds and a fraction of three,
+ * six or nine digits only where there is one. Raoh writes each kind in that text, so a text is the
+ * encoder's exactly where it is what Raoh writes of what it names.
+ */
+const TEMPORAL: Readonly<Record<Temporal, (text: string) => boolean>> = {
+  date: (text) => LocalDate.parse(text)?.toString() === text,
+  time: (text) => {
+    const read = LocalTime.parse(text);
+    return read !== undefined && read.nanosecond === 0 && read.toString() === text;
+  },
+  datetime: (text) => {
+    const read = LocalDateTime.parse(text);
+    return read !== undefined && read.time.nanosecond === 0 && read.toString() === text;
+  },
+  instant: (text) => Instant.parse(text)?.toString() === text,
 };
+
+/**
+ * The most digits an amount is spelt out to where it is written: past them, an amount of many
+ * zeros is written with an exponent (`ExactDecimals.MAX_SPELT_OUT_DIGITS`).
+ */
+const MAX_SPELT_OUT_DIGITS = 1000;
+
+/** The least scale a `Decimal` has. */
+const INT32_LEAST = -(2 ** 31);
+
+/**
+ * The one form an amount is written in (`Representations.canonicalNumber`): as few digits as carry
+ * it, and those spelt out to a whole number where it is one, unless that takes more digits than
+ * {@link MAX_SPELT_OUT_DIGITS}. `1.50` is written `1.5`, `1E+2` is written `100`, nought is `0`.
+ */
+function canonical(amount: Decimal): Decimal {
+  if (amount.coefficient === 0n) {
+    return new Decimal(0n, 0);
+  }
+  let { coefficient, scale } = amount;
+  // A scale is an int32, so the zeros taken off stop at its floor, as they do in Souther's.
+  while (coefficient % 10n === 0n && scale > INT32_LEAST) {
+    coefficient /= 10n;
+    scale -= 1;
+  }
+  const digits = (coefficient < 0n ? -coefficient : coefficient).toString().length;
+  return scale < 0 && digits - scale <= MAX_SPELT_OUT_DIGITS
+    ? new Decimal(coefficient * 10n ** BigInt(-scale), 0) : new Decimal(coefficient, scale);
+}
 
 /** The types a program's values are, by the declarations its surface names. */
 export class Values {
   readonly #declared: ReadonlyMap<string, Declaration>;
   readonly #named = new WeakMap<object, Declaration>();
+  readonly #keys = new WeakMap<KeyShape, KeyText>();
 
   constructor(surface: Surface) {
-    this.#declared = declaredIn(surface);
+    this.#declared = declarationsOf(surface);
   }
 
   /**
@@ -81,12 +128,15 @@ export class Values {
    * field its type declares, every map a `Map`, nothing `null`, an `Int` a `bigint` and a `Decimal`
    * a `Decimal` at the scale it was written to.
    *
-   * Read as the module writes a value of `shape` and nothing else: no member its type does not
-   * declare, no number that is not of its type's kind and range, no temporal that is not one, and
-   * an optional field either left out or holding what it holds, never `null` for nothing.
+   * Read as a Souther encoder writes a value of `shape` and nothing else, which is narrower than
+   * what a boundary reads: no member its type does not declare, every number in the one form its
+   * amount is written in and within its type's range, text in its canonical form (NFC), a temporal
+   * in the one text it is written as, a set's members each once and in the order a set is written
+   * in, and an optional field either left out or holding what it holds, never `null` for nothing.
+   * So no value read here is one a page could hold two ways, or one the module could not hold.
    *
-   * @throws ProtocolViolation where what was written is not a value of `shape`, which a module never
-   *   writes
+   * @throws ProtocolViolation where what was written is not a value of `shape` as the module writes
+   *   one
    */
   read(shape: Shape, written: unknown): unknown {
     switch (shape.is) {
@@ -95,8 +145,23 @@ export class Values {
       case "declared":
         return this.#readDeclared(this.#declaration(shape), written);
       case "list":
-      case "set":
         return this.#elements(written).map((each) => this.read(shape.of, each));
+      case "set": {
+        const members = this.#elements(written);
+        // Each read first, so what is ordered is a value of the set's type as the module writes one.
+        const read = members.map((each) => this.read(shape.of, each));
+        for (let at = 1; at < members.length; at++) {
+          const order = writtenOrder(members[at - 1], members[at]);
+          if (order === 0) {
+            throw new ProtocolViolation(`the module wrote ${describe(members[at])} twice in a set`);
+          }
+          if (order > 0) {
+            throw new ProtocolViolation(`the module wrote ${describe(members[at])} after ${describe(members[at - 1])} `
+              + "in a set, whose members are written in ascending order of what each is written as");
+          }
+        }
+        return read;
+      }
       case "map":
         return new Map([...this.#members(written)].map(([name, each]) => {
           this.#key(shape.key, name);
@@ -110,27 +175,35 @@ export class Values {
   }
 
   /**
-   * Refuses a map's key the module could not have written for a key of `shape`: what it spells a
-   * key as is its text, a temporal as it writes one, and a case of an enumeration as its name.
+   * Refuses a map's key the module could not have written for a key of `shape`, which is written
+   * as `keyTextOf` says: text as it is held, in its canonical form; a temporal as the encoder
+   * writes it; a case of an enumeration as its name.
    */
-  #key(shape: Shape, name: string): void {
-    if (shape.is === "scalar") {
-      if (shape.scalar === "string" || (shape.scalar in TEMPORAL && TEMPORAL[shape.scalar as keyof typeof TEMPORAL](name))) {
-        return;
-      }
-    } else if (shape.is === "declared") {
-      const declaration = this.#declaration(shape);
-      if (declaration.is === "newtype") {
-        this.#key(declaration.wraps, name);
-        return;
-      }
-      if (declaration.is === "sum" && declaration.form.is === "enumeration"
-        && declaration.cases.some((each) => tagOf(each) === name)) {
-        return;
-      }
+  #key(shape: KeyShape, name: string): void {
+    const written = this.#keyText(shape);
+    const holds = written.is === "text" ? isCanonicalText(name)
+      : written.is === "temporal" ? TEMPORAL[written.scalar](name)
+        : written.cases.some((each) => tagOf(each) === name);
+    if (!holds) {
+      throw new ProtocolViolation(`the module wrote the key ${JSON.stringify(name)} in a map keyed by `
+        + (shape.is === "declared" ? keyOf(shape) : SCALAR_NAMES[shape.scalar]));
     }
-    throw new ProtocolViolation(`the module wrote the key ${JSON.stringify(name)} in a map keyed by `
-      + (shape.is === "declared" ? keyOf(shape) : shape.is === "scalar" ? SCALAR_NAMES[shape.scalar] : shape.is));
+  }
+
+  /** What a key of `shape` is written as, which the surface's reader settled is something. */
+  #keyText(shape: KeyShape): KeyText {
+    const found = this.#keys.get(shape);
+    if (found !== undefined) {
+      return found;
+    }
+    const written = keyTextOf(shape, this.#declared);
+    if (written === undefined) {
+      // The surface was read, and a map keyed by what is no key is refused there; this is a shape
+      // from somewhere else.
+      throw new Error(`${shape.is === "declared" ? keyOf(shape) : shape.scalar} is no key this program's surface has`);
+    }
+    this.#keys.set(shape, written);
+    return written;
   }
 
   /**
@@ -207,9 +280,10 @@ export class Values {
   #scalar(scalar: Scalar, written: unknown): unknown {
     switch (scalar) {
       case "int":
+        // Its digits, and no `-0`: what an `Int` is written as is what its value writes.
         if (written instanceof JsonNumber && INTEGER.test(written.lexeme)) {
           const value = BigInt(written.lexeme);
-          if (value >= INT_RANGE.least && value <= INT_RANGE.greatest) {
+          if (value >= INT_RANGE.least && value <= INT_RANGE.greatest && value.toString() === written.lexeme) {
             return value;
           }
         }
@@ -217,7 +291,7 @@ export class Values {
       case "decimal":
         if (written instanceof JsonNumber) {
           const value = Decimal.parse(written.lexeme);
-          if (value !== undefined) {
+          if (value !== undefined && canonical(value).toString() === written.lexeme) {
             return value;
           }
         }
@@ -228,7 +302,7 @@ export class Values {
         }
         break;
       case "string":
-        if (typeof written === "string") {
+        if (typeof written === "string" && isCanonicalText(written)) {
           return written;
         }
         break;
@@ -296,7 +370,7 @@ export class Values {
     return into;
   }
 
-  #readAlternative(cases: readonly Shape[], form: Form, written: unknown): unknown {
+  #readAlternative(cases: readonly CaseShape[], form: Form, written: unknown): unknown {
     if (form.is === "enumeration") {
       const chosen = cases.find((each) => tagOf(each) === written);
       if (chosen === undefined) {
@@ -369,7 +443,7 @@ export class Values {
     return into;
   }
 
-  #writtenAlternative(cases: readonly Shape[], form: Form, value: unknown): unknown {
+  #writtenAlternative(cases: readonly CaseShape[], form: Form, value: unknown): unknown {
     if (form.is === "enumeration" || !isRecord(value)) {
       return value;
     }
@@ -408,7 +482,7 @@ export class Values {
     }
   }
 
-  #formedAlternative(cases: readonly Shape[], form: Form, value: unknown, emptyAsNothing: boolean): unknown {
+  #formedAlternative(cases: readonly CaseShape[], form: Form, value: unknown, emptyAsNothing: boolean): unknown {
     if (form.is === "enumeration") {
       return value;
     }
@@ -464,6 +538,74 @@ export class Values {
     }
     return written;
   }
+}
+
+/** Whether `text` is in the canonical form a `String` is held in, NFC, which is the only one the module writes. */
+function isCanonicalText(text: string): boolean {
+  return text.normalize("NFC") === text;
+}
+
+/**
+ * Where a value the module wrote stands among others written in its place, by what each is written
+ * as (`Representations.compareExternalForms`, the order a set is written in): `null` first, then
+ * `false`, `true`, numbers, strings, arrays and objects; numbers by the amount and then by how each
+ * is written, strings by scalar value, arrays element by element with the shorter first, objects as
+ * their members read in key order, each key before its value. Nought for two written the same.
+ */
+function writtenOrder(left: unknown, right: unknown): number {
+  const [a, b] = [rankOf(left), rankOf(right)];
+  if (a !== b) {
+    return Math.sign(a - b);
+  }
+  if (left instanceof JsonNumber && right instanceof JsonNumber) {
+    const byAmount = Decimal.parse(left.lexeme)!.compare(Decimal.parse(right.lexeme)!);
+    return byAmount !== 0 ? byAmount : left.lexeme < right.lexeme ? -1 : left.lexeme > right.lexeme ? 1 : 0;
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    return byScalarValue(left, right);
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return byMembers(left, right, (x, y) => writtenOrder(x, y));
+  }
+  if (left instanceof Map && right instanceof Map) {
+    const keys = (members: Map<string, unknown>): string[] => [...members.keys()].sort(byScalarValue);
+    const [xs, ys] = [keys(left as Map<string, unknown>), keys(right as Map<string, unknown>)];
+    for (let at = 0; at < Math.min(xs.length, ys.length); at++) {
+      const order = byScalarValue(xs[at], ys[at]) || writtenOrder(left.get(xs[at]), right.get(ys[at]));
+      if (order !== 0) {
+        return order;
+      }
+    }
+    return Math.sign(xs.length - ys.length);
+  }
+  return 0;
+}
+
+/** Where each kind of JSON value stands among the others, as {@link writtenOrder} places them. */
+function rankOf(written: unknown): number {
+  return written === null ? 0 : written === false ? 1 : written === true ? 2 : written instanceof JsonNumber ? 3
+    : typeof written === "string" ? 4 : Array.isArray(written) ? 5 : 6;
+}
+
+/** Two sequences, each pair of members in turn by `order`, the shorter first where one begins the other. */
+function byMembers<T>(left: readonly T[], right: readonly T[], order: (x: T, y: T) => number): number {
+  for (let at = 0; at < Math.min(left.length, right.length); at++) {
+    const each = order(left[at], right[at]);
+    if (each !== 0) {
+      return each;
+    }
+  }
+  return Math.sign(left.length - right.length);
+}
+
+/**
+ * Two strings by their scalar values, which is the language's order on text, and not by the UTF-16
+ * units JavaScript compares them by: a character past U+FFFF comes after U+FFFF, where its first
+ * unit would place it before.
+ */
+function byScalarValue(left: string, right: string): number {
+  return byMembers(Array.from(left, (each) => each.codePointAt(0)!), Array.from(right, (each) => each.codePointAt(0)!),
+    (x, y) => Math.sign(x - y));
 }
 
 /** What a value the module wrote is, said where it is not what its type has. */

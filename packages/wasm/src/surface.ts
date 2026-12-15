@@ -6,7 +6,16 @@
 // A surface is read once, by `readSurface`, and what it answers is a surface everything after it
 // takes at its word: every member is what its type says, nothing is there that a compiler does not
 // write, every name it refers to is declared, and nothing in it can be read two ways. Nothing that
-// reads a surface checks any of that again.
+// reads a surface checks any of that again, and nothing but `readSurface` makes a `Surface`: the
+// type says it was read, and what it declares is kept beside it from the reading (`declarationsOf`).
+//
+// What a compiler writes where is narrower than one shape everywhere. A behavior's parameter is
+// what a boundary reads, its answer what a boundary writes, a union among them; a field or what a
+// newtype wraps is what a codec reads and writes, the one place an optional stands, and never an
+// optional of an optional; a case is a declaration or a primitive; a map's key is one of the few
+// types written as text. Each place is read by what the compiler writes there
+// (`CheckedBoundaryInput`, `CheckedBoundaryOutput`, `CheckedCodecShape`, `MapKeyRepresentation`),
+// so a shape the compiler cannot write anywhere is refused where it stands.
 
 import {
   type Decoder, JsonNumber, bool, discriminate, field, int, lazy, list, literal, object, oneOf, optionalField,
@@ -20,19 +29,44 @@ export const SURFACE_VERSION = 5;
 export type Scalar =
   | "string" | "int" | "bool" | "decimal" | "date" | "time" | "datetime" | "instant";
 
-/** A type a value is written as. */
-export type Shape =
+/** A scalar written as text a calendar or a clock reads. */
+export type Temporal = "date" | "time" | "datetime" | "instant";
+
+/**
+ * A scalar a map is keyed by: text, or a temporal, each written as the text it is everywhere else.
+ * A number or a yes or no is written as itself, and a type is not written two ways by where it
+ * stands, so none of those keys a map.
+ */
+export type KeyScalar = "string" | Temporal;
+
+/** What a case of an alternative is: a declaration, or a primitive. */
+export type CaseShape =
   | { readonly is: "scalar"; readonly scalar: Scalar }
-  | { readonly is: "declared"; readonly module: string; readonly name: string }
+  | { readonly is: "declared"; readonly module: string; readonly name: string };
+
+/**
+ * What a map is keyed by: a scalar written as text, or a declaration, which is a key where it is
+ * an enumeration or a newtype over a key (`keyTextOf`), and the surface's reader refuses it
+ * otherwise.
+ */
+export type KeyShape =
+  | { readonly is: "scalar"; readonly scalar: KeyScalar }
+  | { readonly is: "declared"; readonly module: string; readonly name: string };
+
+/** A type a value is written as, holding something wherever it stands. */
+export type Present =
+  | CaseShape
   | { readonly is: "list"; readonly of: Shape }
   | { readonly is: "set"; readonly of: Shape }
-  | { readonly is: "map"; readonly key: Shape; readonly value: Shape }
-  | { readonly is: "option"; readonly of: Shape }
+  | { readonly is: "map"; readonly key: KeyShape; readonly value: Shape }
   | {
     readonly is: "union";
-    readonly members: readonly Shape[];
-    readonly crossing: { readonly cases: readonly Shape[]; readonly form: Form };
+    readonly members: readonly CaseShape[];
+    readonly crossing: { readonly cases: readonly CaseShape[]; readonly form: Form };
   };
+
+/** A type a value is written as: one that holds something, or an optional one of those. */
+export type Shape = Present | { readonly is: "option"; readonly of: Present };
 
 /** How a set of alternatives travels. */
 export type Form =
@@ -42,7 +76,7 @@ export type Form =
 /** What a behavior declares its answer keeps: where the module holds it, and each rule. */
 export interface Ensures {
   readonly held: "callee" | "crossing";
-  readonly rules: readonly { readonly name: string | null; readonly case: Shape | null }[];
+  readonly rules: readonly { readonly name: string | null; readonly case: CaseShape | null }[];
 }
 
 export interface Behavior {
@@ -59,8 +93,8 @@ export interface Behavior {
    * `ENSURES_NOT_HELD`, a host's answer included.
    */
   readonly ensures?: Ensures;
-  readonly parameters: readonly { readonly name: string | null; readonly type: Shape }[];
-  readonly answers: Shape;
+  readonly parameters: readonly { readonly name: string | null; readonly type: Present }[];
+  readonly answers: Present;
 }
 
 interface Named {
@@ -80,14 +114,39 @@ export type Declaration = Named & (
     readonly rules: Rules;
   }
   | { readonly is: "newtype"; readonly wraps: Shape; readonly rules: Rules }
-  | { readonly is: "sum"; readonly cases: readonly Shape[]; readonly form: Form }
+  | { readonly is: "sum"; readonly cases: readonly CaseShape[]; readonly form: Form }
   | { readonly is: "unit" }
 );
 
-export interface Surface {
+/** What a surface says, as a document: what `readSurface` reads, before anything is taken at its word. */
+export interface SurfaceDocument {
   readonly version: number;
   readonly modules: readonly { readonly name: string; readonly behaviors: readonly Behavior[] }[];
   readonly declarations: readonly Declaration[];
+}
+
+declare const READ: unique symbol;
+
+/**
+ * A surface `readSurface` read, and nothing else: what takes one takes it at its word, and a
+ * document that only looks like one is not one.
+ */
+export type Surface = SurfaceDocument & { readonly [READ]: true };
+
+/** What each surface `readSurface` answered declares, by its keys, kept from the reading. */
+const DECLARED = new WeakMap<object, ReadonlyMap<string, Declaration>>();
+
+/**
+ * The declarations of `surface` by their keys (`keyOf`), each key one declaration's.
+ *
+ * @throws Error for a surface `readSurface` did not answer, which only a cast makes
+ */
+export function declarationsOf(surface: Surface): ReadonlyMap<string, Declaration> {
+  const declared = DECLARED.get(surface);
+  if (declared === undefined) {
+    throw new Error("a surface is one readSurface read, and this one was not");
+  }
+  return declared;
 }
 
 /** How a primitive standing as a case of an alternative is tagged: by its name in the language. */
@@ -97,15 +156,8 @@ const PRIMITIVE_TAGS: Readonly<Record<Scalar, string>> = {
 };
 
 /** What a case of an alternative is tagged with where it travels: its declaration's name, or its primitive's. */
-export function tagOf(shape: Shape): string {
-  switch (shape.is) {
-    case "declared":
-      return shape.name;
-    case "scalar":
-      return PRIMITIVE_TAGS[shape.scalar];
-    default:
-      throw new Error(`a case is a declaration or a primitive, and this is ${shape.is}`);
-  }
+export function tagOf(shape: CaseShape): string {
+  return shape.is === "declared" ? shape.name : PRIMITIVE_TAGS[shape.scalar];
 }
 
 /**
@@ -126,17 +178,44 @@ export function keyOf(declaration: { readonly module: string; readonly name: str
   return `${module}.${name}`;
 }
 
-/** The declarations of a surface by their keys, refusing a surface that declares one twice. */
-export function declaredIn(surface: Surface): Map<string, Declaration> {
-  const declared = new Map<string, Declaration>();
-  for (const each of surface.declarations) {
-    const key = keyOf(each);
-    if (declared.has(key)) {
-      throw new Error(`this surface declares ${key} twice`);
+/**
+ * What a map's key is written as: its text, a temporal's text, or the name of one of `cases`.
+ * Every key of one map is written one of these ways, whatever declaration it is reached through.
+ */
+export type KeyText =
+  | { readonly is: "text" }
+  | { readonly is: "temporal"; readonly scalar: Temporal }
+  | { readonly is: "case"; readonly cases: readonly CaseShape[] };
+
+/**
+ * What a key of `key` is written as, or `undefined` where `key` is no key: a newtype is a key
+ * exactly where what it wraps is one, and is written as that is; an enumeration is written as its
+ * case's name; anything else a model declares is no key (`MapKeyRepresentation`). The one place
+ * this is decided, for the surface's reader, which refuses a map keyed by what is no key, and for
+ * what reads a key, which reads it as this says.
+ */
+export function keyTextOf(key: KeyShape, declared: ReadonlyMap<string, Declaration>): KeyText | undefined {
+  const seen = new Set<string>();
+  let at: Shape = key;
+  for (;;) {
+    if (at.is === "scalar") {
+      return at.scalar === "string" ? { is: "text" }
+        : at.scalar === "date" || at.scalar === "time" || at.scalar === "datetime" || at.scalar === "instant"
+          ? { is: "temporal", scalar: at.scalar } : undefined;
     }
-    declared.set(key, each);
+    if (at.is !== "declared" || seen.has(keyOf(at))) {
+      return undefined;
+    }
+    seen.add(keyOf(at));
+    const declaration = declared.get(keyOf(at));
+    if (declaration?.is === "sum") {
+      return declaration.form.is === "enumeration" ? { is: "case", cases: declaration.cases } : undefined;
+    }
+    if (declaration?.is !== "newtype") {
+      return undefined;
+    }
+    at = declaration.wraps;
   }
-  return declared;
 }
 
 /** What a behavior is exported as, which is the compiler's rule (`WasmCompiler.exportName`). */
@@ -152,9 +231,10 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
  * Read in four steps, each over what the one before it settled: the bytes as JSON, read as Raoh
  * reads it, so a member written twice or a lone surrogate is refused; the version, alone, so a
  * surface of another is said to be one and not misread as this; the structure, every member of the
- * type it is and none that a compiler does not write; and what the members say of each other, so
- * that nothing a reader asks of the surface has two answers or none. What it answers is frozen all
- * the way down, so no one holding it can make it say something else.
+ * type it is, every shape the one the compiler writes where it stands, and none that a compiler
+ * does not write; and what the members say of each other, so that nothing a reader asks of the
+ * surface has two answers or none. What it answers is frozen all the way down, so no one holding
+ * it can make it say something else.
  *
  * @throws Error where the bytes are not a surface of {@link SURFACE_VERSION}, saying what is wrong
  */
@@ -176,8 +256,10 @@ export function readSurface(bytes: Uint8Array): Surface {
       + read.issues.list.map((issue) => `${issue.path.isRoot ? "(root)" : issue.path.toString()} ${issue.code}`
         + `${issue.messageKey === issue.code ? "" : ` (${issue.messageKey})`}`).join(", "));
   }
-  related(read.value);
-  return frozen(read.value);
+  const declared = related(read.value);
+  const surface = frozen(read.value) as Surface;
+  DECLARED.set(surface, declared);
+  return surface;
 }
 
 /** A string that is one of `texts`, as written: the surface spells each of its words one way. */
@@ -192,31 +274,67 @@ const maybeText = string().nullable();
 
 const SCALAR: Decoder<Scalar> = oneOfTexts("string", "int", "bool", "decimal", "date", "time", "datetime", "instant");
 
+const KEY_SCALAR: Decoder<KeyScalar> = oneOfTexts("string", "date", "time", "datetime", "instant");
+
 const FORM: Decoder<Form> = discriminate("is", {
   enumeration: object(is("enumeration")).strict().map((): Form => ({ is: "enumeration" })),
   discriminated: object(is("discriminated"), field("tag", text), field("contents", text)).strict()
     .map(([, tag, contents]): Form => ({ is: "discriminated", tag, contents })),
 });
 
-const SHAPE: Decoder<Shape> = lazy(() => discriminate("is", {
-  scalar: object(is("scalar"), field("scalar", SCALAR)).strict()
-    .map(([, scalar]): Shape => ({ is: "scalar", scalar })),
-  declared: object(is("declared"), field("module", text), field("name", text)).strict()
-    .map(([, module, name]): Shape => ({ is: "declared", module, name })),
-  list: object(is("list"), field("of", SHAPE)).strict().map(([, of]): Shape => ({ is: "list", of })),
-  set: object(is("set"), field("of", SHAPE)).strict().map(([, of]): Shape => ({ is: "set", of })),
-  map: object(is("map"), field("key", SHAPE), field("value", SHAPE)).strict()
-    .map(([, key, value]): Shape => ({ is: "map", key, value })),
-  option: object(is("option"), field("of", SHAPE)).strict().map(([, of]): Shape => ({ is: "option", of })),
-  union: object(is("union"), field("members", list(SHAPE)),
-    field("crossing", object(field("cases", list(SHAPE)), field("form", FORM)).strict()
-      .map(([cases, form]) => ({ cases, form })))).strict()
-    .map(([, members, crossing]): Shape => ({ is: "union", members, crossing })),
-}));
+const SCALAR_SHAPE = object(is("scalar"), field("scalar", SCALAR)).strict()
+  .map(([, scalar]): CaseShape => ({ is: "scalar", scalar }));
+
+const DECLARED_SHAPE = object(is("declared"), field("module", text), field("name", text)).strict()
+  .map(([, module, name]): CaseShape & KeyShape => ({ is: "declared", module, name }));
+
+/** A case of an alternative, a member of a union, or what a rule of what an answer keeps is held of. */
+const CASE: Decoder<CaseShape> = discriminate("is", { scalar: SCALAR_SHAPE, declared: DECLARED_SHAPE });
+
+/** What a map is keyed by (`MapKeyRepresentation`). */
+const KEY: Decoder<KeyShape> = discriminate("is", {
+  scalar: object(is("scalar"), field("scalar", KEY_SCALAR)).strict()
+    .map(([, scalar]): KeyShape => ({ is: "scalar", scalar })),
+  declared: DECLARED_SHAPE,
+});
+
+/** What a union is written as: its members as the model wrote them, and how a value of it crosses. */
+const UNION = object(is("union"), field("members", list(CASE)),
+  field("crossing", object(field("cases", list(CASE)), field("form", FORM)).strict()
+    .map(([cases, form]) => ({ cases, form })))).strict()
+  .map(([, members, crossing]): Present => ({ is: "union", members, crossing }));
+
+/** The shapes every place has: a case, and each collection, holding what `inner` reads. */
+function holding(inner: () => Decoder<Shape>) {
+  const of = lazy(inner);
+  return {
+    scalar: SCALAR_SHAPE,
+    declared: DECLARED_SHAPE,
+    list: object(is("list"), field("of", of)).strict().map(([, held]): Present => ({ is: "list", of: held })),
+    set: object(is("set"), field("of", of)).strict().map(([, held]): Present => ({ is: "set", of: held })),
+    map: object(is("map"), field("key", KEY), field("value", of)).strict()
+      .map(([, key, value]): Present => ({ is: "map", key, value })),
+  };
+}
+
+/** What a behavior is given (`CheckedBoundaryInput`): no optional, and no union. */
+const INPUT: Decoder<Present> = discriminate("is", holding(() => INPUT));
+
+/** What a behavior answers (`CheckedBoundaryOutput`): no optional, and a union among them. */
+const OUTPUT: Decoder<Present> = discriminate("is", { ...holding(() => OUTPUT), union: UNION });
+
+/** What a codec reads where it holds something (`CheckedCodecShape.Bare`). */
+const BARE: Decoder<Present> = discriminate("is", holding(() => CODEC));
+
+/** What a field holds and a newtype wraps (`CheckedCodecShape`): an optional, of what is not one. */
+const CODEC: Decoder<Shape> = discriminate("is", {
+  ...holding(() => CODEC),
+  option: object(is("option"), field("of", BARE)).strict().map(([, of]): Shape => ({ is: "option", of })),
+});
 
 const ENSURES: Decoder<Ensures> = object(
   field("held", oneOfTexts("callee", "crossing")),
-  field("rules", list(object(field("name", maybeText), field("case", SHAPE.nullable())).strict()
+  field("rules", list(object(field("name", maybeText), field("case", CASE.nullable())).strict()
     .map(([name, held]) => ({ name, case: held })))),
 ).strict().map(([held, rules]) => ({ held, rules }));
 
@@ -227,9 +345,9 @@ const BEHAVIOR: Decoder<Behavior> = object(
   field("implementation", oneOfTexts("here", "injected", "unwritten", "elsewhere")),
   optionalField("reachOut", int()),
   optionalField("ensures", ENSURES),
-  field("parameters", list(object(field("name", maybeText), field("type", SHAPE)).strict()
+  field("parameters", list(object(field("name", maybeText), field("type", INPUT)).strict()
     .map(([name, type]) => ({ name, type })))),
-  field("answers", SHAPE),
+  field("answers", OUTPUT),
 ).strict().map(([name, exported, published, implementation, reachOut, ensures, parameters, answers]): Behavior => ({
   name,
   ...(exported === undefined ? {} : { export: exported }),
@@ -255,14 +373,14 @@ function namedOf(module: string, name: string, by: Named["by"], published: boole
 }
 
 const DECLARATION: Decoder<Declaration> = discriminate("is", {
-  product: object(...NAMED, is("product"), field("fields", list(object(field("name", text), field("type", SHAPE))
+  product: object(...NAMED, is("product"), field("fields", list(object(field("name", text), field("type", CODEC))
     .strict().map(([name, type]) => ({ name, type })))), field("rules", RULES)).strict()
     .map(([module, name, by, published, decode, , fields, rules]): Declaration =>
       ({ ...namedOf(module, name, by, published, decode), is: "product", fields, rules })),
-  newtype: object(...NAMED, is("newtype"), field("wraps", SHAPE), field("rules", RULES)).strict()
+  newtype: object(...NAMED, is("newtype"), field("wraps", CODEC), field("rules", RULES)).strict()
     .map(([module, name, by, published, decode, , wraps, rules]): Declaration =>
       ({ ...namedOf(module, name, by, published, decode), is: "newtype", wraps, rules })),
-  sum: object(...NAMED, is("sum"), field("cases", list(SHAPE)), field("form", FORM)).strict()
+  sum: object(...NAMED, is("sum"), field("cases", list(CASE)), field("form", FORM)).strict()
     .map(([module, name, by, published, decode, , cases, form]): Declaration =>
       ({ ...namedOf(module, name, by, published, decode), is: "sum", cases, form })),
   unit: object(...NAMED, is("unit")).strict()
@@ -270,7 +388,7 @@ const DECLARATION: Decoder<Declaration> = discriminate("is", {
       ({ ...namedOf(module, name, by, published, decode), is: "unit" })),
 });
 
-const SURFACE: Decoder<Surface> = object(
+const SURFACE: Decoder<SurfaceDocument> = object(
   field("version", int()),
   field("modules", list(object(field("name", text), field("behaviors", list(BEHAVIOR))).strict()
     .map(([name, behaviors]) => ({ name, behaviors })))),
@@ -283,8 +401,8 @@ function refuse(what: string): never {
 }
 
 /** What identifies a case of an alternative among the others: its declaration, or its primitive. */
-function identityOf(shape: Shape): string {
-  return shape.is === "declared" ? `declared ${keyOf(shape)}` : `${shape.is} ${shape.is === "scalar" ? shape.scalar : ""}`;
+function identityOf(shape: CaseShape): string {
+  return shape.is === "declared" ? `declared ${keyOf(shape)}` : `scalar ${shape.scalar}`;
 }
 
 /** Refuses the first of `names` that is there twice, as `what` says it. */
@@ -308,32 +426,37 @@ function numbered(numbers: readonly number[], what: string): void {
 
 /**
  * Refuses a surface whose members say something of each other that a compiler never writes: two
- * of anything a reader finds by its name, a name that is declared nowhere, a number given twice or
- * outside the ones given out, alternatives that cannot be told apart where they travel, a union
- * whose cases are not what its members descend to, and a behavior whose export or call out is not
- * what its module and implementation say.
+ * of anything a reader finds by its name, a name that is declared nowhere, a newtype that wraps
+ * itself, a map keyed by what is no key, a number given twice or outside the ones given out,
+ * alternatives that cannot be told apart where they travel, a union whose cases are not what its
+ * members descend to, and a behavior whose export or call out is not what its module and
+ * implementation say. Answers its declarations by their keys.
  */
-function related(surface: Surface): void {
+function related(surface: SurfaceDocument): Map<string, Declaration> {
   once(surface.modules.map((module) => module.name), (name) => `the module ${name} is there twice`);
-  const declared = (() => {
-    try {
-      return declaredIn(surface);
-    } catch (cause) {
-      return refuse((cause as Error).message);
+  const declared = new Map<string, Declaration>();
+  for (const each of surface.declarations) {
+    const key = (() => {
+      try {
+        return keyOf(each);
+      } catch (cause) {
+        return refuse((cause as Error).message);
+      }
+    })();
+    if (declared.has(key)) {
+      refuse(`this surface declares ${key} twice`);
     }
-  })();
-  const declarationOf = (shape: Shape & { is: "declared" }): Declaration =>
+    declared.set(key, each);
+  }
+  const declarationOf = (shape: CaseShape & { is: "declared" }): Declaration =>
     declared.get(keyOf(shape)) ?? refuse(`${keyOf(shape)} is named and declared nowhere`);
 
   /** Refuses a set of alternatives that cannot be told apart in the form they travel in. */
-  const alternatives = (cases: readonly Shape[], form: Form, of: string): void => {
+  const alternatives = (cases: readonly CaseShape[], form: Form, of: string): void => {
     if (cases.length === 0) {
       refuse(`${of} has no case`);
     }
     for (const each of cases) {
-      if (each.is !== "scalar" && each.is !== "declared") {
-        refuse(`${of} has a ${each.is} as a case, where a case is a declaration or a primitive`);
-      }
       if (each.is === "declared" && declarationOf(each).is === "sum") {
         refuse(`${of} has the sum ${keyOf(each)} as a case, where a sum's cases are the ones it descends to`);
       }
@@ -360,8 +483,8 @@ function related(surface: Surface): void {
   };
 
   /** What a union's members descend to, each sum walked into, a case reached twice kept where it was first. */
-  const atoms = (members: readonly Shape[]): Shape[] => {
-    const leaves = new Map<string, Shape>();
+  const atoms = (members: readonly CaseShape[]): CaseShape[] => {
+    const leaves = new Map<string, CaseShape>();
     for (const member of members) {
       const descended = member.is === "declared" ? declarationOf(member) : undefined;
       for (const leaf of descended?.is === "sum" ? descended.cases : [member]) {
@@ -386,19 +509,15 @@ function related(surface: Surface): void {
         shapeHolds(shape.of, at);
         return;
       case "map":
-        if (shape.key.is !== "scalar" && shape.key.is !== "declared") {
-          refuse(`${at} has a map keyed by a ${shape.key.is}, where a key is a declaration or a primitive`);
-        }
         shapeHolds(shape.key, at);
+        if (keyTextOf(shape.key, declared) === undefined) {
+          refuse(`${at} has a map keyed by ${shape.key.is === "declared" ? keyOf(shape.key) : shape.key.scalar}, `
+            + "which is neither an enumeration nor a newtype over a key");
+        }
         shapeHolds(shape.value, at);
         return;
       case "union": {
-        for (const member of shape.members) {
-          if (member.is !== "scalar" && member.is !== "declared") {
-            refuse(`${at} has a union with a ${member.is} as a member`);
-          }
-          shapeHolds(member, at);
-        }
+        shape.members.forEach((member) => shapeHolds(member, at));
         shape.crossing.cases.forEach((each) => shapeHolds(each, at));
         const descended = atoms(shape.members).map(identityOf);
         const cases = shape.crossing.cases.map(identityOf);
@@ -412,6 +531,17 @@ function related(surface: Surface): void {
     }
   };
 
+  // A newtype is written as what it wraps, so one that comes back to itself is written as nothing.
+  for (const each of surface.declarations) {
+    const seen = new Set<string>();
+    for (let at: Declaration | undefined = each; at?.is === "newtype" && at.wraps.is === "declared";) {
+      seen.add(keyOf(at));
+      if (seen.has(keyOf(at.wraps))) {
+        refuse(`${keyOf(each)} is a newtype that comes back to ${keyOf(at.wraps)}, and wraps no value`);
+      }
+      at = declared.get(keyOf(at.wraps));
+    }
+  }
   for (const each of surface.declarations) {
     const key = keyOf(each);
     if ((each.published === null) !== (each.by !== "module")) {
@@ -459,6 +589,7 @@ function related(surface: Surface): void {
     }
   }
   numbered(reachOut, "reachOut");
+  return declared;
 }
 
 /** `value`, every object and array in it frozen. */

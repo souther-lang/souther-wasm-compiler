@@ -110,11 +110,14 @@ loaded, not when it is first called:
   module's `souther:abi` section: four bytes, little-endian. A module with none was compiled by a
   compiler older than this package, and is to be compiled again;
 - the surface: its `version`, which says how what the module says is to be read, then every member
-  as a compiler writes it, and then what its members say of each other — one module, behavior,
-  declaration or field of each name, every type it names declared, the numbers it gives each given
-  once from nought, a sum's cases told apart in the form they travel in, and a union's cases the
-  ones its members descend to. What a surface says that no compiler writes is refused here, so
-  nothing that reads it afterwards asks again;
+  as a compiler writes it, each type the kind a compiler writes where it stands — an optional only
+  in a field or what a newtype wraps, and never of an optional; a union only in what a behavior
+  answers; a map keyed only by text, a temporal, an enumeration or a newtype over one of those —
+  and then what its members say of each other — one module, behavior, declaration or field of each
+  name, every type it names declared, no newtype that comes back to itself, the numbers it gives
+  each given once from nought, a sum's cases told apart in the form they travel in, and a union's
+  cases the ones its members descend to. What a surface says that no compiler writes is refused
+  here, so nothing that reads it afterwards asks again;
 - the binding's contract, which says the module is the one the binding was written from, and this
   package represents values as the binding was written for;
 - what the module imports, which has to be the one function this glue hands it;
@@ -128,7 +131,13 @@ All but the last are checked before the module is instantiated, since instantiat
 
 What a module writes after it is loaded is read as strictly: an answer is an object holding its
 `value` or its `issues` and nothing else, a value holds what its type has and nothing else, and a
-failure record names a reason the runtime gives, with each address in a wasm32 memory. A module
+failure record names a reason the runtime gives, with each address in a wasm32 memory. A value is
+read in the one form Souther's encoder writes it in, which is narrower than what a boundary reads:
+an amount with as few digits as carry it (`1.5`, never `1.50`), an `Int` never `-0`, text in NFC,
+a `Time` or a `DateTime` to the second and with its seconds only where there are some, an
+`Instant` in UTC with a fraction of three, six or nine digits only where there is one, and a set's
+members each once, in ascending order of what each is written as. So no value a page is handed is
+one it could hold two ways. A module
 that writes anything else has broken the protocol this package speaks with it, and the call throws
 a `ProtocolViolation` saying what was written, rather than a value or issues a caller would have to
 doubt. A failure record that is there but cannot be read is an `UnreadableEnding`, which keeps the

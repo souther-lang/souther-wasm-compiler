@@ -13,6 +13,7 @@ import { describe, it } from "node:test";
 import { bindingFor } from "../src/generate.ts";
 import { Decimal } from "@raoh/core";
 import { contractOf, surfaceOf } from "../src/index.ts";
+import { readSurface } from "../src/surface.ts";
 import { compiled } from "./compiled.ts";
 
 const RUNTIME = join(import.meta.dirname, "..", "src", "index.ts");
@@ -105,7 +106,7 @@ function writing(model: string | readonly string[], page = PAGE, surfaced = (jso
     const at = mkdtempSync(join(tmpdir(), "souther-binding-"));
     const [surface, held] = surfaceOf(await WebAssembly.compile(bytes));
     writeFileSync(join(at, "binding.ts"),
-      bindingFor(JSON.parse(surfaced(JSON.stringify(surface))), await contractOf(held), RUNTIME));
+      bindingFor(readSurface(new TextEncoder().encode(surfaced(JSON.stringify(surface)))), await contractOf(held), RUNTIME));
     writeFileSync(join(at, "page.ts"), page);
     return { at, bytes };
   })();

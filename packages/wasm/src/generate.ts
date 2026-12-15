@@ -6,7 +6,9 @@
 // the binding, and a page that still names the old one does not compile.
 
 import type { BindingContract } from "./index.ts";
-import { type Declaration, declaredIn, type Form, keyOf as key, type Shape, type Surface, tagOf } from "./surface.ts";
+import {
+  type CaseShape, type Declaration, declarationsOf, type Form, keyOf as key, type Shape, type Surface, tagOf,
+} from "./surface.ts";
 import { parameterNames, typeName } from "./names.ts";
 
 /**
@@ -30,6 +32,9 @@ const NOTHING = "{ readonly [key: string]: never }";
 /**
  * The binding of a module whose surface is `surface`, as TypeScript source.
  *
+ * `surface` is one `readSurface` read, so every name it holds is declared and every shape is one
+ * the compiler writes where it stands; this writes what it says and asks none of that again.
+ *
  * What the model names is the binding's to call whatever it likes only where a property says it: a
  * module, a behavior and a type a value is read as are each a property, under the name the model
  * gives it, so `bound.modules.cart.price`, `bound.decode.cart.Sku` and `bound.form.cart.Cart`. What is declared at the top
@@ -42,7 +47,7 @@ const NOTHING = "{ readonly [key: string]: never }";
  * @param runtime what the binding imports the runtime as
  */
 export function bindingFor(surface: Surface, contract: BindingContract, runtime = "@souther-lang/wasm"): string {
-  const declared = declaredIn(surface);
+  const declared = declarationsOf(surface);
   const names = new Map(Array.from(declared, ([named, each]) => [named, typeName(each)]));
   const typeOf = (shape: Shape): string => written(shape, names, declared);
   const out: string[] = [
@@ -183,7 +188,7 @@ function declarationType(
   declaration: Declaration,
   typeOf: (shape: Shape) => string,
   names: Map<string, string>,
-  declared: Map<string, Declaration>,
+  declared: ReadonlyMap<string, Declaration>,
 ): string {
   switch (declaration.is) {
     case "product": {
@@ -205,10 +210,10 @@ function declarationType(
 
 /** A set of alternatives, as the form it travels in writes each of them. */
 function alternatives(
-  cases: readonly Shape[],
+  cases: readonly CaseShape[],
   form: Form,
   names: Map<string, string>,
-  declared: Map<string, Declaration>,
+  declared: ReadonlyMap<string, Declaration>,
   typeOf: (shape: Shape) => string,
 ): string {
   if (form.is === "enumeration") {
@@ -230,7 +235,7 @@ function alternatives(
   }).join(" | ");
 }
 
-function written(shape: Shape, names: Map<string, string>, declared: Map<string, Declaration>): string {
+function written(shape: Shape, names: Map<string, string>, declared: ReadonlyMap<string, Declaration>): string {
   const typeOf = (inner: Shape): string => written(inner, names, declared);
   switch (shape.is) {
     case "scalar":
@@ -246,7 +251,7 @@ function written(shape: Shape, names: Map<string, string>, declared: Map<string,
           return "string";
       }
     case "declared":
-      return names.get(key(shape)) ?? "unknown";
+      return names.get(key(shape))!;
     case "list":
     case "set":
       return `readonly (${typeOf(shape.of)})[]`;

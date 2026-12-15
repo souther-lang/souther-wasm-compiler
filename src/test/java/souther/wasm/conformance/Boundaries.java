@@ -1,5 +1,6 @@
 package souther.wasm.conformance;
 
+import com.dylibso.chicory.wasm.ChicoryException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,7 +17,9 @@ import net.unit8.raoh.decode.Decoder;
 import net.unit8.raoh.encode.Encoder;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
+import souther.wasm.abi.FailureRecord;
 import souther.wasm.abi.RuntimeAbi;
+import souther.wasm.abi.WasmFault;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.StreamReadFeature;
@@ -88,25 +91,34 @@ final class Boundaries {
     }
 
     /**
-     * What a backend answered, made comparable to what a fixture says: every number its amount, so
-     * {@code 1.50} and {@code 1.5} are one, as a value of the language is. The order of an object's
-     * members is already none of its equality.
+     * Whether what a backend answered is what a fixture says, as one JSON value is another as Souther
+     * writes values: of one kind, a number never text and nothing never {@code "null"}; two numbers
+     * the same where they are one amount at one scale, so {@code 1} is {@code 1E0} and is not
+     * {@code 1.0}, since the scale is part of what an encoder writes; arrays the same members in the
+     * same order; objects the same members, whatever order they are written in. The TypeScript side
+     * holds the same fixtures to the same contract ({@code same-json.ts}).
      */
-    static JsonNode compared(JsonNode node) {
-        if (node.isNumber()) {
-            return JSON.getNodeFactory().numberNode(node.decimalValue().stripTrailingZeros());
+    static boolean same(JsonNode left, JsonNode right) {
+        if (left.isNumber() || right.isNumber()) {
+            return left.isNumber() && right.isNumber() && left.decimalValue().equals(right.decimalValue());
         }
-        if (node.isObject()) {
-            ObjectNode out = JSON.createObjectNode();
-            node.properties().forEach(member -> out.set(member.getKey(), compared(member.getValue())));
-            return out;
+        if (left.isArray() || right.isArray()) {
+            if (!left.isArray() || !right.isArray() || left.size() != right.size()) {
+                return false;
+            }
+            for (int at = 0; at < left.size(); at++) {
+                if (!same(left.get(at), right.get(at))) {
+                    return false;
+                }
+            }
+            return true;
         }
-        if (node.isArray()) {
-            ArrayNode out = JSON.createArrayNode();
-            node.forEach(element -> out.add(compared(element)));
-            return out;
+        if (left.isObject() || right.isObject()) {
+            return left.isObject() && right.isObject() && left.size() == right.size()
+                    && left.properties().stream().allMatch(member -> right.has(member.getKey())
+                            && same(member.getValue(), right.get(member.getKey())));
         }
-        return node;
+        return left.equals(right);
     }
 
     /** Raoh's own catalog, as the JVM resolves an issue's message from it. */
@@ -197,7 +209,11 @@ final class Boundaries {
         }
     }
 
-    /** The module's reading of the text as it is: its value as it writes it, or its issues. */
+    /**
+     * The module's reading of the text as it is: its value as it writes it, or its issues; or, for
+     * text that is no document, the call ended, as {@code ended} with the fault its record names and
+     * the byte of the text where the reading stopped.
+     */
     private static JsonNode wasm(Reading reading, String type, String input) {
         Running running = reading.running();
         Integer number = reading.decodes().get(type);
@@ -205,13 +221,26 @@ final class Boundaries {
             throw new IllegalStateException(type + " is no type the module reads on its own");
         }
         // The instance is every case's, so what a reading took of the arena is handed back.
+        int snapshot = running.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = running.call(RuntimeAbi.ALLOC_MARK);
         int at = running.staged(input);
-        long[] answer = running.callWith("__souther_decode", number, at,
-                input.getBytes(StandardCharsets.UTF_8).length);
-        JsonNode read = JSON.readTree(new String(
-                running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8));
-        running.call(RuntimeAbi.ALLOC_RESET, mark);
-        return read;
+        try {
+            long[] answer = running.callWith("__souther_decode", number, at,
+                    input.getBytes(StandardCharsets.UTF_8).length);
+            return JSON.readTree(new String(running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8));
+        } catch (ChicoryException trapped) {
+            FailureRecord record = running.failureRecord();
+            if (!record.describesTrapAfter(snapshot)) {
+                throw new IllegalStateException("the module trapped reading " + input + " without a record", trapped);
+            }
+            ObjectNode answer = JSON.createObjectNode();
+            ObjectNode ended = answer.putObject("ended");
+            ended.put("reason", WasmFault.of(record.reason()).map(WasmFault::name)
+                    .orElseThrow(() -> new IllegalStateException("the module ended for no fault, " + record, trapped)));
+            ended.put("at", record.aux0() - at);
+            return answer;
+        } finally {
+            running.call(RuntimeAbi.ALLOC_RESET, mark);
+        }
     }
 }

@@ -29,6 +29,10 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>The fixtures are read by the TypeScript side too, so the one file says what a value comes to
  * from the model down to the message a person reads.
+ *
+ * <p>A case's input is a value, which every backend is handed as the text the fixture writes it as.
+ * Which text is one JSON document at all is asked only of a backend that reads text itself, in
+ * {@code conformance/text} ({@link EveryTextReaderSaysWhatTheBoundarySaysTest}).
  */
 class EveryBackendSaysWhatTheBoundarySaysTest {
 
@@ -78,8 +82,9 @@ class EveryBackendSaysWhatTheBoundarySaysTest {
                                 .isEqualTo(each.get("messages"));
                         ((ObjectNode) answered).remove("messages");
                     }
-                    assertThat(Boundaries.compared(answered)).describedAs(backend + " reading " + input)
-                            .isEqualTo(Boundaries.compared(expected(each.get("expect"))));
+                    JsonNode expected = expected(each.get("expect"));
+                    assertThat(Boundaries.same(answered, expected)).describedAs("%s reading %s answered %s, where the "
+                            + "case expects %s", backend, input, answered, expected).isTrue();
                 }));
             }
             assertThat(inputs).describedAs("an input for each case of " + file).hasSize(fixture.get("cases").size());

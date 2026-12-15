@@ -36,6 +36,7 @@ data Wide =
     , tags: Set<String>
     , byCode: Map<Code, Int>
     , byDay: Map<Date, Option<Decimal>>
+    , byColour: Map<Colour, Int>
     , at: Time
     , stamped: DateTime
     , moment: Instant
@@ -79,6 +80,13 @@ const encoded = (surface: unknown): Uint8Array => new TextEncoder().encode(JSON.
 function declaration(surface: Record<string, any>, name: string): Record<string, any> {
   const found = surface.declarations.find((each: { name: string }) => each.name === name);
   assert.ok(found, `${name} is declared`);
+  return found;
+}
+
+/** The field called `name` of the record called `record`, in `surface`. */
+function fieldOf(surface: Record<string, any>, record: string, name: string): Record<string, any> {
+  const found = declaration(surface, record).fields.find((each: { name: string }) => each.name === name);
+  assert.ok(found, `${record} has ${name}`);
   return found;
 }
 
@@ -163,6 +171,39 @@ describe("a surface the compiler never writes", () => {
     ["answers a union of other cases than its members", (s) => {
       behavior(s, "pick").answers.crossing.cases.reverse();
     }, /every\.pick answers a union whose cases are .*, where its members descend to /],
+    // What stands where is what the compiler writes there, and nothing it could write elsewhere.
+    ["keys a map by a number", (s) => { fieldOf(s, "Wide", "byCode").type.key = { is: "scalar", scalar: "int" }; },
+      /fields\/\d+\/type\/key\/scalar/],
+    ["keys a map by a record", (s) => {
+      fieldOf(s, "Wide", "byCode").type.key = { is: "declared", module: "every", name: "Point" };
+    }, /every\.Wide\.byCode has a map keyed by every\.Point, which is neither an enumeration nor a newtype over a key/],
+    ["keys a map by a sum that carries something", (s) => {
+      fieldOf(s, "Wide", "byCode").type.key = { is: "declared", module: "every", name: "Shape" };
+    }, /keyed by every\.Shape, which is neither/],
+    ["keys a map by a newtype over a number", (s) => { declaration(s, "Code").wraps = { is: "scalar", scalar: "int" }; },
+      /keyed by every\.Code, which is neither/],
+    ["keys a map by a collection", (s) => {
+      fieldOf(s, "Wide", "byCode").type.key = { is: "list", of: { is: "scalar", scalar: "string" } };
+    }, /fields\/\d+\/type\/key\/is/],
+    ["holds an optional of an optional", (s) => {
+      const note = fieldOf(s, "Wide", "note");
+      note.type = { is: "option", of: note.type };
+    }, /fields\/\d+\/type\/of\/is/],
+    ["gives a behavior an optional", (s) => {
+      behavior(s, "price").parameters[0].type = { is: "option", of: { is: "scalar", scalar: "int" } };
+    }, /parameters\/0\/type\/is/],
+    ["gives a behavior a union", (s) => { behavior(s, "price").parameters[0].type = behavior(s, "pick").answers; },
+      /parameters\/0\/type\/is/],
+    ["answers an optional", (s) => { behavior(s, "pick").answers = { is: "option", of: { is: "scalar", scalar: "int" } }; },
+      /answers\/is/],
+    ["holds a union in a field", (s) => { fieldOf(s, "Wide", "flag").type = behavior(s, "pick").answers; },
+      /fields\/\d+\/type\/is/],
+    ["has a collection as a case", (s) => {
+      declaration(s, "Shape").cases.push({ is: "list", of: { is: "scalar", scalar: "int" } });
+    }, /cases\/\d+\/is/],
+    ["has a newtype wrap itself", (s) => {
+      declaration(s, "Code").wraps = { is: "declared", module: "every", name: "Code" };
+    }, /every\.Code is a newtype that comes back to every\.Code, and wraps no value/],
   ];
 
   for (const [what, change, said] of CHANGES) {

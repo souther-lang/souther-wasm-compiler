@@ -5,76 +5,38 @@
 // model is loaded through this package, each case is read as its type, and what comes back is held
 // to the fixture's issues and what this package says of them to the messages the JVM's resolver
 // wrote from Raoh's catalog.
+//
+// A fixture is read as Raoh reads JSON, and so is what is compared with it: a case's input is the
+// value of Raoh's input model the fixture writes, every number the digits it was written as, which
+// is what a page hands a decoder; and what comes back is held to what the case expects as one JSON
+// value is to another (`sameJson`), a number never text and an amount at the scale it is written.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { Decimal, type Issue, JsonNumber, parse, stringify } from "@raoh/core";
+import { type Issue, parse, stringify } from "@raoh/core";
 import { load, messageOf, type Program, surfaceOf } from "../src/index.ts";
-import { readSurface } from "../src/surface.ts";
 import { Values } from "../src/values.ts";
 import { compiled, ROOT } from "./compiled.ts";
+import { sameJson } from "./same-json.ts";
 
 const FIXTURES = join(ROOT, "conformance", "issues");
 
-interface Case {
-  readonly about: string;
-  readonly type: string;
-  readonly input: unknown;
-  readonly expect: { readonly value: unknown } | readonly unknown[];
-  readonly messages?: { readonly en: readonly string[]; readonly ja: readonly string[] };
+/** A fixture as Raoh reads it: every object a `Map`, every number a `JsonNumber` of its digits. */
+function fixture(file: string): Map<string, unknown> {
+  return parse(readFileSync(file, "utf-8")) as Map<string, unknown>;
 }
 
-/** A fixture, its numbers read as the digits they were written as, so none is rounded on the way. */
-function fixture(file: string): { model: string; cases: Case[] } {
-  return JSON.parse(readFileSync(file, "utf-8"), (_key, value, context?: { source?: string }) =>
-    typeof value === "number" && context?.source !== undefined ? new JsonNumber(context.source) : value);
-}
-
-/**
- * The same fixture, read as Raoh reads JSON, for what is expected: every number the text of the
- * amount it is, as an issue's metadata states it.
- */
-function expected(file: string): { cases: Case[] } {
-  return plain(parse(readFileSync(file, "utf-8"))) as { cases: Case[] };
-}
-
-/** A value read by Raoh's `parse` as plain JSON values, each number the text of its amount. */
-function plain(value: unknown): unknown {
-  if (value instanceof JsonNumber) {
-    return amountText(value.lexeme);
-  }
-  if (value instanceof Map) {
-    return Object.fromEntries([...value].map(([name, each]) => [name, plain(each)]));
-  }
-  return Array.isArray(value) ? value.map(plain) : value;
-}
-
-function amountText(lexeme: string): string {
-  return /^-?[0-9]+$/.test(lexeme) ? BigInt(lexeme).toString() : String(Decimal.parse(lexeme));
-}
-
-/** An issue as the module wrote it, each metadata number the text of the amount it was read as. */
+/** An issue as the module wrote it, as JSON Raoh reads: its metadata numbers the digits Raoh writes of them. */
 function written(issue: Issue): unknown {
-  const meta = (value: unknown): unknown => {
-    if (typeof value === "bigint" || value instanceof Decimal) {
-      return amountText(String(value));
-    }
-    if (Array.isArray(value)) {
-      return value.map(meta);
-    }
-    return typeof value === "object" && value !== null
-      ? Object.fromEntries(Object.entries(value).map(([name, each]) => [name, meta(each)]))
-      : value;
-  };
-  return {
+  return parse(stringify({
     path: issue.path.toString(),
     code: issue.code,
     messageKey: issue.messageKey,
-    meta: meta(issue.meta),
+    meta: issue.meta,
     ...(issue.givenMessage === undefined ? {} : { message: issue.givenMessage }),
-  };
+  }));
 }
 
 async function loaded(model: string): Promise<Program> {
@@ -84,39 +46,42 @@ async function loaded(model: string): Promise<Program> {
 // Every fixture's module is compiled at once, side by side, before any is read: what compiling costs
 // is a compiler started, and starting three one after another is waiting three times.
 const names = readdirSync(FIXTURES).filter((each) => each.endsWith(".json")).sort();
-const programs = new Map(names.map((name) => [name, loaded(fixture(join(FIXTURES, name)).model)]));
+const modelOf = (name: string): string => fixture(join(FIXTURES, name)).get("model") as string;
+const programs = new Map(names.map((name) => [name, loaded(modelOf(name))]));
 /** What each fixture's module says of its values, which is how this package writes one back. */
 const valuesOf = new Map(names.map((name) => [name, (async () => {
-  const [, held] = surfaceOf(await WebAssembly.compile((await compiled(fixture(join(FIXTURES, name)).model)).bytes));
-  return new Values(readSurface(held));
+  const [surface] = surfaceOf(await WebAssembly.compile((await compiled(modelOf(name))).bytes));
+  return new Values(surface);
 })()]));
 
 for (const name of names) {
-  const file = join(FIXTURES, name);
-  const { cases } = fixture(file);
-  const wanted = expected(file).cases;
+  const cases = fixture(join(FIXTURES, name)).get("cases") as Map<string, unknown>[];
   describe(name, async () => {
     const program = await programs.get(name)!;
-    cases.forEach((each, at) => {
-      it(each.about, async () => {
-        const read = program.decode(each.type, each.input);
-        const expect = wanted[at].expect;
-        if ("value" in expect) {
-          assert.ok(read.issues === undefined, `${each.about}: ${JSON.stringify(read.issues)}`);
+    for (const each of cases) {
+      const type = each.get("type") as string;
+      it(each.get("about") as string, async () => {
+        const read = program.decode(type, each.get("input"));
+        const expect = each.get("expect");
+        if (expect instanceof Map) {
+          assert.ok(read.issues === undefined, `${JSON.stringify(read.issues)}`);
           // The value as this package hands it back to the module, which is what it read.
-          const at = each.type.lastIndexOf(".");
-          const shape = { is: "declared", module: each.type.slice(0, at), name: each.type.slice(at + 1) } as const;
+          const at = type.lastIndexOf(".");
+          const shape = { is: "declared", module: type.slice(0, at), name: type.slice(at + 1) } as const;
           const values = await valuesOf.get(name)!;
-          assert.deepStrictEqual(plain(parse(stringify(values.written(shape, read.value)))), expect.value);
+          const answered = parse(stringify(values.written(shape, read.value)));
+          assert.ok(sameJson(answered, expect.get("value")),
+            `${stringify(answered)} is what was read, where the case expects ${stringify(expect.get("value"))}`);
           return;
         }
         const issues = read.issues?.list ?? [];
-        assert.deepEqual(issues.map(written), expect);
-        const messages = wanted[at].messages;
+        const answered = issues.map(written);
+        assert.ok(sameJson(answered, expect), `${stringify(answered)} is what was said, where the case expects ${stringify(expect)}`);
+        const messages = each.get("messages") as Map<string, unknown> | undefined;
         assert.ok(messages, "a case with issues says what is read of them");
-        assert.deepEqual(issues.map((issue) => messageOf(issue, "en")), messages.en);
-        assert.deepEqual(issues.map((issue) => messageOf(issue, "ja")), messages.ja);
+        assert.deepEqual(issues.map((issue) => messageOf(issue, "en")), messages.get("en"));
+        assert.deepEqual(issues.map((issue) => messageOf(issue, "ja")), messages.get("ja"));
       });
-    });
+    }
   });
 }
