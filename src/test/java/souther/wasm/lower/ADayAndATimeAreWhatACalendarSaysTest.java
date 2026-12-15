@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.dylibso.chicory.wasm.ChicoryException;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -137,20 +138,59 @@ class ADayAndATimeAreWhatACalendarSaysTest {
                 .isEqualTo(value(quoted("1970-01-01")));
     }
 
+    /**
+     * A {@code Date} holds the years from -999999999 to 999999999 (spec §temporal-text), which is
+     * what {@code java.time} holds too: every one is read, written, taken apart, built and moved
+     * as the calendar says, out to the last day either way, and the first day past it is no day.
+     */
     @Test
-    void saysSoWhereADayIsPastWhatOneIsHeldIn() {
-        Running module = compiled();
+    void holdsEveryYearADateHolds() {
+        CheckedProgram program = program();
+        Running module = Running.linked(Compiled.module(program));
 
-        // A day is held as one number of days from a fixed one, and a reader takes years this
-        // cannot count that far to. Taking such a year would put a value here saying a different
-        // day than the text did — which is the one thing the reading exists not to do.
-        for (String written : new String[] {
-            "+999999999-12-31", "+10000000-01-01", "-999999999-01-01", "-10000000-01-01",
-        }) {
-            assertThat(readableByTheJvm(written))
-                    .describedAs(written + " is a day to java.time").isTrue();
+        String[] far = {"+999999999-12-31", "+10000000-01-01", "-999999999-01-01", "-10000000-01-01"};
+        for (String written : far) {
+            LocalDate held = LocalDate.parse(written);
             assertThat(answerOf(module, "diary.same", quoted(written)))
-                    .describedAs(written).contains("\"code\":\"invalid_format\"");
+                    .describedAs(written).isEqualTo(value(quoted(held.toString())));
+            assertThat(answerOf(module, "diary.year", quoted(written)))
+                    .describedAs(written).isEqualTo(value(Integer.toString(held.getYear())));
+            assertThat(answerOf(module, "diary.of", held.getYear() + "," + held.getMonthValue() + ","
+                    + held.getDayOfMonth() + "," + quoted("1970-01-01")))
+                    .describedAs(written).isEqualTo(value(quoted(held.toString())));
+            for (long by : new long[] {-1, 1, 9_000_000_000L, -9_000_000_000L}) {
+                String arguments = quoted(written) + "," + by;
+                if (movesWithinTheCalendar(held, by)) {
+                    assertThat(answerOf(module, "diary.later", arguments))
+                            .describedAs(written + " + " + by + " days")
+                            .isEqualTo(value(quoted(held.plusDays(by).toString())));
+                } else {
+                    assertThat(causeOf(module, "diary.later", arguments))
+                            .describedAs(written + " + " + by + " days")
+                            .isEqualTo(new FailureCause.Language(onlyAbortOf(program, Kernel.DATE_ADD_DAYS)));
+                }
+            }
+            for (String other : far) {
+                assertThat(answerOf(module, "diary.apart", quoted(written) + "," + quoted(other)))
+                        .describedAs(written + " to " + other)
+                        .isEqualTo(value(Long.toString(ChronoUnit.DAYS.between(held, LocalDate.parse(other)))));
+            }
+        }
+
+        assertThat(readableByTheJvm("+1000000000-01-01")).isFalse();
+        assertThat(answerOf(module, "diary.same", quoted("+1000000000-01-01")))
+                .contains("\"code\":\"invalid_format\"");
+        assertThat(answerOf(module, "diary.of", "1000000000,1,1," + quoted("1970-01-01")))
+                .isEqualTo(value(quoted("1970-01-01")));
+    }
+
+    /** Whether {@code java.time} moves {@code held} by {@code by} days to a day it holds. */
+    private static boolean movesWithinTheCalendar(LocalDate held, long by) {
+        try {
+            held.plusDays(by);
+            return true;
+        } catch (DateTimeException ignored) {
+            return false;
         }
     }
 
@@ -162,7 +202,7 @@ class ADayAndATimeAreWhatACalendarSaysTest {
         // by wrapping round, which is a day nobody asked for and nothing marks as wrong.
         for (String[] far : new String[][] {
             {"diary.monthsOn", "90000000000"}, {"diary.yearsOn", "9000000000"},
-            {"diary.later", "9000000000"},
+            {"diary.later", "900000000000"},
         }) {
             assertThatThrownBy(() -> answerOf(module, far[0], quoted("2026-09-04") + "," + far[1]))
                     .describedAs(far[0] + " by " + far[1])
@@ -239,7 +279,7 @@ class ADayAndATimeAreWhatACalendarSaysTest {
         try {
             LocalDate.parse(written);
             return true;
-        } catch (java.time.format.DateTimeParseException ignored) {
+        } catch (DateTimeException ignored) {
             return false;
         }
     }
