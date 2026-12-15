@@ -9,9 +9,8 @@
 // A value a page holds is one of two kinds of JavaScript object, and never both. A record's names
 // are the ones its type declares, so it is an object holding each of them as its own property; a
 // map's keys are whatever the model put in it, so it is a `Map`, where no key is a member JavaScript
-// gives every object. Nothing is `null` wherever a value is read, a field included: a module that
-// leaves an optional field out wrote the same value as one that writes `null`, and a page reads one
-// value.
+// gives every object. Nothing is `null` wherever a value is read, a field included: a module leaves
+// an optional field out where it holds nothing, and a page reads that as `null`.
 //
 // What a page hands over is one of two things, and what may be done to it on its way to the module
 // is decided by which, never by where in a value it stands. A value of the binding's types, which a
@@ -31,7 +30,8 @@
 // means is not something the text says: an optional String holds the empty string as well as
 // nothing, so that an empty box is nothing is a page's to choose, and not read off the type.
 
-import { Decimal, JsonNumber, kindOf } from "@raoh/core";
+import { Decimal, Instant, JsonNumber, kindOf, LocalDate, LocalDateTime, LocalTime } from "@raoh/core";
+import { ProtocolViolation } from "./protocol.ts";
 import { type Declaration, declaredIn, type Form, keyOf, type Scalar, type Shape, type Surface, tagOf } from "./surface.ts";
 
 /**
@@ -45,6 +45,26 @@ export const REPRESENTATION = 2;
 
 /** A JSON number, as RFC 8259 writes one: what text in a box must be to be read as a number. */
 const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
+
+/** An `Int` as the module writes one: its digits, a minus where it is below nought. */
+const INTEGER = /^-?(?:0|[1-9][0-9]*)$/;
+
+/** The least and the greatest `Int`, which is signed 64-bit. */
+const INT_RANGE = { least: -(2n ** 63n), greatest: 2n ** 63n - 1n } as const;
+
+/** Each scalar as a model calls it, after the article it is said with. */
+const SCALAR_NAMES: Readonly<Record<Scalar, string>> = {
+  string: "a String", int: "an Int", bool: "a Bool", decimal: "a Decimal",
+  date: "a Date", time: "a Time", datetime: "a DateTime", instant: "an Instant",
+};
+
+/** Whether text is a temporal of each kind as the module writes one, by what Raoh reads as it. */
+const TEMPORAL: Readonly<Record<"date" | "time" | "datetime" | "instant", (text: string) => boolean>> = {
+  date: (text) => LocalDate.parse(text) !== undefined,
+  time: (text) => LocalTime.parse(text) !== undefined,
+  datetime: (text) => LocalDateTime.parse(text) !== undefined,
+  instant: (text) => Instant.parse(text) !== undefined,
+};
 
 /** The types a program's values are, by the declarations its surface names. */
 export class Values {
@@ -61,7 +81,12 @@ export class Values {
    * field its type declares, every map a `Map`, nothing `null`, an `Int` a `bigint` and a `Decimal`
    * a `Decimal` at the scale it was written to.
    *
-   * @throws Error where what was written is not a value of `shape`, which a module never writes
+   * Read as the module writes a value of `shape` and nothing else: no member its type does not
+   * declare, no number that is not of its type's kind and range, no temporal that is not one, and
+   * an optional field either left out or holding what it holds, never `null` for nothing.
+   *
+   * @throws ProtocolViolation where what was written is not a value of `shape`, which a module never
+   *   writes
    */
   read(shape: Shape, written: unknown): unknown {
     switch (shape.is) {
@@ -73,12 +98,39 @@ export class Values {
       case "set":
         return this.#elements(written).map((each) => this.read(shape.of, each));
       case "map":
-        return new Map([...this.#members(written)].map(([name, each]) => [name, this.read(shape.value, each)]));
+        return new Map([...this.#members(written)].map(([name, each]) => {
+          this.#key(shape.key, name);
+          return [name, this.read(shape.value, each)];
+        }));
       case "option":
         return written === null ? null : this.read(shape.of, written);
       case "union":
         return this.#readAlternative(shape.crossing.cases, shape.crossing.form, written);
     }
+  }
+
+  /**
+   * Refuses a map's key the module could not have written for a key of `shape`: what it spells a
+   * key as is its text, a temporal as it writes one, and a case of an enumeration as its name.
+   */
+  #key(shape: Shape, name: string): void {
+    if (shape.is === "scalar") {
+      if (shape.scalar === "string" || (shape.scalar in TEMPORAL && TEMPORAL[shape.scalar as keyof typeof TEMPORAL](name))) {
+        return;
+      }
+    } else if (shape.is === "declared") {
+      const declaration = this.#declaration(shape);
+      if (declaration.is === "newtype") {
+        this.#key(declaration.wraps, name);
+        return;
+      }
+      if (declaration.is === "sum" && declaration.form.is === "enumeration"
+        && declaration.cases.some((each) => tagOf(each) === name)) {
+        return;
+      }
+    }
+    throw new ProtocolViolation(`the module wrote the key ${JSON.stringify(name)} in a map keyed by `
+      + (shape.is === "declared" ? keyOf(shape) : shape.is === "scalar" ? SCALAR_NAMES[shape.scalar] : shape.is));
   }
 
   /**
@@ -138,7 +190,10 @@ export class Values {
         return this.#formedDeclared(this.#declaration(shape), value, emptyAsNothing);
       case "list":
       case "set":
-        return Array.isArray(value) ? value.map((each) => this.formed(shape.of, each, emptyAsNothing)) : value;
+        // An element that is a getter is code and not an element, which Raoh refuses: the array is
+        // left as it is for that, and none of its elements is read.
+        return Array.isArray(value) && !holdsAGetter(value)
+          ? value.map((each) => this.formed(shape.of, each, emptyAsNothing)) : value;
       case "map":
         return this.#formedObject(value, emptyAsNothing, () => () => shape.value);
       case "option":
@@ -152,13 +207,19 @@ export class Values {
   #scalar(scalar: Scalar, written: unknown): unknown {
     switch (scalar) {
       case "int":
-        if (written instanceof JsonNumber) {
-          return BigInt(written.lexeme);
+        if (written instanceof JsonNumber && INTEGER.test(written.lexeme)) {
+          const value = BigInt(written.lexeme);
+          if (value >= INT_RANGE.least && value <= INT_RANGE.greatest) {
+            return value;
+          }
         }
         break;
       case "decimal":
         if (written instanceof JsonNumber) {
-          return Decimal.parse(written.lexeme);
+          const value = Decimal.parse(written.lexeme);
+          if (value !== undefined) {
+            return value;
+          }
         }
         break;
       case "bool":
@@ -166,13 +227,18 @@ export class Values {
           return written;
         }
         break;
-      default:
-        // A String and every temporal are written as text.
+      case "string":
         if (typeof written === "string") {
           return written;
         }
+        break;
+      default:
+        // Every temporal is written as text, which is kept as it was written.
+        if (typeof written === "string" && TEMPORAL[scalar](written)) {
+          return written;
+        }
     }
-    throw new Error(`the module wrote ${describe(written)} where a ${scalar} is`);
+    throw new ProtocolViolation(`the module wrote ${describe(written)} where ${SCALAR_NAMES[scalar]} is`);
   }
 
   /**
@@ -186,6 +252,8 @@ export class Values {
     }
     const declaration = this.#declared.get(keyOf(shape));
     if (declaration === undefined) {
+      // The surface was read, and a name it does not declare is refused there; this is a shape
+      // from somewhere else.
       throw new Error(`${keyOf(shape)} is a type this program's surface does not declare`);
     }
     this.#named.set(shape, declaration);
@@ -195,11 +263,11 @@ export class Values {
   #readDeclared(declaration: Declaration, written: unknown): unknown {
     switch (declaration.is) {
       case "product":
-        return this.#readFields(declaration, written, {});
+        return this.#readFields(declaration, this.#members(written), {}, []);
       case "newtype":
         return this.read(declaration.wraps, written);
       case "unit":
-        this.#members(written);
+        this.#only(keyOf(declaration), this.#members(written), []);
         return {};
       case "sum":
         return this.#readAlternative(declaration.cases, declaration.form, written);
@@ -207,20 +275,22 @@ export class Values {
   }
 
   /**
-   * The fields of a product the module wrote, beside what `into` already holds: the tag of a case.
-   * Every field the type declares is one of the object's own properties, whatever it is called. A
-   * module leaves out only an optional field, which holds nothing: `null`.
+   * The fields of a product the module wrote, beside what `into` already holds: the tag of a case,
+   * which `beside` names. Every field the type declares is one of the object's own properties,
+   * whatever it is called, and the object holds nothing else. A module leaves out an optional
+   * field that holds nothing, which is read as `null`, and writes one that holds something as what
+   * it holds: an optional field holding `null` is not one a module writes.
    */
-  #readFields(declaration: Declaration & { is: "product" }, written: unknown, into: Record<string, unknown>):
-    Record<string, unknown> {
-    const members = this.#members(written);
+  #readFields(declaration: Declaration & { is: "product" }, members: Map<string, unknown>,
+    into: Record<string, unknown>, beside: readonly string[]): Record<string, unknown> {
+    this.#only(keyOf(declaration), members, [...beside, ...declaration.fields.map((field) => field.name)]);
     for (const field of declaration.fields) {
       if (members.has(field.name)) {
-        into[field.name] = this.read(field.type, members.get(field.name));
+        into[field.name] = this.read(field.type.is === "option" ? field.type.of : field.type, members.get(field.name));
       } else if (field.type.is === "option") {
         into[field.name] = null;
       } else {
-        throw new Error(`the module left out ${field.name}, which ${keyOf(declaration)} requires`);
+        throw new ProtocolViolation(`the module left out ${field.name}, which ${keyOf(declaration)} requires`);
       }
     }
     return into;
@@ -230,7 +300,7 @@ export class Values {
     if (form.is === "enumeration") {
       const chosen = cases.find((each) => tagOf(each) === written);
       if (chosen === undefined) {
-        throw new Error(`the module wrote ${describe(written)}, which is none of its type's cases`);
+        throw new ProtocolViolation(`the module wrote ${describe(written)}, which is none of its type's cases`);
       }
       return written;
     }
@@ -238,21 +308,35 @@ export class Values {
     const tag = members.get(form.tag);
     const chosen = cases.find((each) => tagOf(each) === tag);
     if (chosen === undefined) {
-      throw new Error(`the module wrote a case tagged ${String(tag)}, which is none of its type's`);
+      throw new ProtocolViolation(`the module wrote a case tagged ${describe(tag)}, which is none of its type's`);
     }
     const into: Record<string, unknown> = { [form.tag]: tag };
     if (chosen.is === "declared") {
       const declaration = this.#declaration(chosen);
       if (declaration.is === "unit") {
+        this.#only(tagOf(chosen), members, [form.tag]);
         return into;
       }
       if (declaration.is === "product") {
-        return this.#readFields(declaration, written, into);
+        return this.#readFields(declaration, members, into, [form.tag]);
       }
     }
     // A newtype or a primitive is what it is written as, under a member of its own beside the tag.
+    this.#only(tagOf(chosen), members, [form.tag, form.contents]);
+    if (!members.has(form.contents)) {
+      throw new ProtocolViolation(`the module left out ${form.contents}, which the case ${tagOf(chosen)} holds its value under`);
+    }
     into[form.contents] = this.read(chosen, members.get(form.contents));
     return into;
+  }
+
+  /** Refuses an object of `what` holding a member none of `known` names. */
+  #only(what: string, members: Map<string, unknown>, known: readonly string[]): void {
+    const unknown = [...members.keys()].filter((name) => !known.includes(name));
+    if (unknown.length > 0) {
+      throw new ProtocolViolation(`the module wrote ${unknown.map((name) => JSON.stringify(name)).join(", ")} in a `
+        + `${what}, which has no such member`);
+    }
   }
 
   #writtenDeclared(declaration: Declaration, value: unknown): unknown {
@@ -271,13 +355,14 @@ export class Values {
   /**
    * The fields of a record, beside what `into` already holds, a case's tag: each as what reading it
    * answers, written as the field's type. One that reads as nothing is left out, which the module
-   * reads as it reads one that is not there.
+   * reads as it reads one that is not there; and so is an optional one that holds nothing, `null`,
+   * as the module itself writes it.
    */
   #writtenFields(declaration: Declaration & { is: "product" }, value: object, into: Map<string, unknown>):
     Map<string, unknown> {
     for (const field of declaration.fields) {
       const each = fieldOf(value, field.name);
-      if (each !== undefined) {
+      if (each !== undefined && !(each === null && field.type.is === "option")) {
         into.set(field.name, this.written(field.type, each));
       }
     }
@@ -351,10 +436,11 @@ export class Values {
    */
   #formedObject(value: unknown, emptyAsNothing: boolean,
     typed: (members: ReadonlyMap<string, unknown>) => (name: string) => Shape | undefined): unknown {
-    if (!isObject(value)) {
+    const owned = isObject(value) ? ownMembersOf(value) : undefined;
+    if (owned === undefined) {
       return value;
     }
-    const members = new Map(ownMembersOf(value));
+    const members = new Map(owned);
     const shapeOf = typed(members);
     for (const [name, each] of members) {
       const shape = shapeOf(name);
@@ -367,14 +453,14 @@ export class Values {
 
   #members(written: unknown): Map<string, unknown> {
     if (!(written instanceof Map)) {
-      throw new Error(`the module wrote ${describe(written)} where its type has an object`);
+      throw new ProtocolViolation(`the module wrote ${describe(written)} where its type has an object`);
     }
     return written as Map<string, unknown>;
   }
 
   #elements(written: unknown): unknown[] {
     if (!Array.isArray(written)) {
-      throw new Error(`the module wrote ${describe(written)} where its type has an array`);
+      throw new ProtocolViolation(`the module wrote ${describe(written)} where its type has an array`);
     }
     return written;
   }
@@ -402,13 +488,36 @@ function isObject(value: unknown): value is object {
   }
 }
 
+const mapEntries = Map.prototype.entries;
+
+/** Whether any property `value` holds of its own is a getter or a setter, and not data. */
+function holdsAGetter(value: object): boolean {
+  return Object.values(Object.getOwnPropertyDescriptors(value)).some((held) => !("value" in held));
+}
+
 /**
  * An object's members as Raoh observes them, which is what it writes to the module: a `Map`'s
- * `entries()`, or the object's own enumerable properties. Raoh's `membersOf` reads them so and is
- * not exported; a test holds this to what Raoh's `stringify` writes of every kind of object.
+ * entries as `Map` itself holds them, whatever class extends it, or the object's own enumerable
+ * properties, as data. Raoh runs no code of the program's to read a value, so an object with a
+ * getter among them is no object of its input model: it is answered as nothing here, and left as
+ * it is, for Raoh to refuse. Raoh's `membersOf` reads them so and is not exported; a test holds
+ * this to what Raoh's `stringify` writes of every kind of object.
  */
-function ownMembersOf(value: object): [string, unknown][] {
-  return value instanceof Map ? [...(value as Map<string, unknown>).entries()] : Object.entries(value);
+function ownMembersOf(value: object): [string, unknown][] | undefined {
+  if (value instanceof Map) {
+    return [...mapEntries.call(value as Map<string, unknown>)];
+  }
+  const members: [string, unknown][] = [];
+  for (const [name, held] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
+    if (!held.enumerable) {
+      continue;
+    }
+    if (!("value" in held)) {
+      return undefined;
+    }
+    members.push([name, held.value]);
+  }
+  return members;
 }
 
 /**

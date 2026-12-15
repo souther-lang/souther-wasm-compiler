@@ -10,6 +10,7 @@
 
 import { Decimal, Issue, Issues, JsonNumber, type MessageResolver, Messages, Path, type Result }
   from "@raoh/core";
+import { ProtocolViolation } from "./protocol.ts";
 
 /** What reading a value came to: the value, or the issues that kept it from being one. */
 export type Reading<T> = Result<T>;
@@ -24,38 +25,76 @@ export type Reading<T> = Result<T>;
  * in every language.
  */
 export function issuesIn(answer: unknown): Issues {
-  const issues = answer instanceof Map ? answer.get("issues") : undefined;
-  if (!Array.isArray(issues) || issues.length === 0) {
-    throw new Error("the module's answer holds no issues where it says it does");
+  if (!(answer instanceof Map) || answer.size !== 1 || !answer.has("issues")) {
+    throw new ProtocolViolation("the module wrote its issues as something other than an object holding them alone");
   }
-  return new Issues(issues.map(issueOf));
+  return issuesOf(answer.get("issues"));
 }
+
+/**
+ * The issues a module wrote, as an array of them, which is never empty: each an object holding its
+ * `path`, `code` and `messageKey` as text, and, where it has them, its `meta` as an object and its
+ * `message` as text, and nothing else.
+ *
+ * @throws ProtocolViolation where they are not that, which no module writes
+ */
+export function issuesOf(written: unknown): Issues {
+  if (!Array.isArray(written) || written.length === 0) {
+    throw new ProtocolViolation("the module wrote issues that are not a list of at least one");
+  }
+  return new Issues(written.map(issueOf));
+}
+
+/** What an issue the module writes holds, and nothing else. */
+const ISSUE_MEMBERS: readonly string[] = ["path", "code", "messageKey", "meta", "message"];
 
 function issueOf(written: unknown): Issue {
   if (!(written instanceof Map)) {
-    throw new Error("an issue the module wrote is not an object");
+    throw new ProtocolViolation("an issue the module wrote is not an object");
+  }
+  const unknown = [...written.keys()].filter((name) => !ISSUE_MEMBERS.includes(name as string));
+  if (unknown.length > 0) {
+    throw new ProtocolViolation(`an issue the module wrote holds ${unknown.map((name) => JSON.stringify(name)).join(", ")}, `
+      + "which no issue does");
   }
   const text = (name: string): string => {
     const value = written.get(name);
     if (typeof value !== "string") {
-      throw new Error(`an issue the module wrote has no ${name}`);
+      throw new ProtocolViolation(`an issue the module wrote has no ${name} written as text`);
     }
     return value;
   };
-  const message = written.get("message");
   const meta = written.get("meta");
+  if (written.has("meta") && !(meta instanceof Map)) {
+    throw new ProtocolViolation("an issue the module wrote has a meta that is not an object");
+  }
+  let path: Path;
+  try {
+    path = Path.parse(text("path"));
+  } catch (cause) {
+    throw new ProtocolViolation(`an issue the module wrote is at ${JSON.stringify(written.get("path"))}, which is `
+      + "no path", { cause });
+  }
   return new Issue(text("code"), {
     messageKey: text("messageKey"),
-    path: Path.parse(text("path")),
-    meta: meta instanceof Map ? metaOf(meta) as Record<string, unknown> : {},
-    message: typeof message === "string" ? message : undefined,
+    path,
+    meta: meta === undefined ? {} : metaOf(meta) as Record<string, unknown>,
+    message: written.has("message") ? text("message") : undefined,
   });
 }
 
 /** A metadata value as the module wrote it, every number read as the amount it is written as. */
 function metaOf(value: unknown): unknown {
   if (value instanceof JsonNumber) {
-    return /^-?[0-9]+$/.test(value.lexeme) ? BigInt(value.lexeme) : Decimal.parse(value.lexeme);
+    if (/^-?[0-9]+$/.test(value.lexeme)) {
+      return BigInt(value.lexeme);
+    }
+    const amount = Decimal.parse(value.lexeme);
+    if (amount === undefined) {
+      throw new ProtocolViolation(`an issue the module wrote has the number ${value.lexeme} in its meta, `
+        + "which is no decimal");
+    }
+    return amount;
   }
   if (value instanceof Map) {
     return Object.fromEntries([...value].map(([name, each]) => [name, metaOf(each)]));

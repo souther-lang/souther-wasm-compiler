@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { JsonNumber, parse, stringify } from "@raoh/core";
 import { bindingFor } from "../src/generate.ts";
 import { type Shape, type Surface } from "../src/surface.ts";
+import { ProtocolViolation } from "../src/protocol.ts";
 import { REPRESENTATION, Values } from "../src/values.ts";
 
 /** Every name `Object.prototype` answers for, which a key may be called. */
@@ -104,7 +105,34 @@ describe("a value the module wrote", () => {
   // never writes: read as nothing, they would be a value no page could tell from one it wrote.
   it("is refused where it is no value of its type", () => {
     assert.throws(() => VALUES.read(NOTE, parse("{}")), /left out body/);
-    assert.throws(() => VALUES.read(INT, parse('"1"')), /"1" where a int is/);
+    assert.throws(() => VALUES.read(INT, parse('"1"')), /"1" where an Int is/);
+  });
+
+  // Each of these is what no runtime writes, and each would be read as a value a page cannot tell
+  // from one it did write, were it not refused where it is read.
+  it("is refused where it is written as no runtime writes it, as a protocol violation", () => {
+    const DATE: Shape = { is: "scalar", scalar: "date" };
+    const cases: [Shape, string, RegExp][] = [
+      [NOTE, '{"body":"b","other":"o"}', /wrote "other" in a/],
+      [NOTE, '{"body":"b","title":null}', /wrote null where a String is$/],
+      [SAID, '{"type":"Note","body":"b","other":"o"}', /wrote "other" in a/],
+      [SAID, '{"type":"Gone","body":"b"}', /wrote "body" in a/],
+      [SAID, '{"type":"Int","value":1,"other":2}', /wrote "other" in a/],
+      [SAID, '{"type":"Int"}', /left out value, which the case Int holds its value under$/],
+      [SAID, '{"type":"int","value":1}', /a case tagged "int", which is none of its type's$/],
+      [{ is: "declared", module: "m", name: "Gone" }, '{"other":1}', /wrote "other" in a/],
+      [{ is: "list", of: INT }, '{"0":1}', /where its type has an array$/],
+      [DATE, '"2024-02-30"', /where a Date is$/],
+      [DATE, "20240101", /where a Date is$/],
+      [{ is: "scalar", scalar: "decimal" }, '"1.0"', /where a Decimal is$/],
+      [{ is: "scalar", scalar: "bool" }, "0", /where a Bool is$/],
+      [{ is: "map", key: DATE, value: INT }, '{"2024-13-01":1}', /the key "2024-13-01" in a map keyed by a Date$/],
+    ];
+    for (const [shape, json, said] of cases) {
+      assert.throws(() => VALUES.read(shape, parse(json)),
+        (thrown) => thrown instanceof ProtocolViolation && said.test(thrown.message), json);
+    }
+    assert.equal(String(VALUES.read(DATE, parse('"+10000-01-01"'))), "+10000-01-01");
   });
 
   it("reads a map as a Map, which answers nothing for a key it does not hold, whatever the key is", () => {
@@ -281,12 +309,17 @@ describe("a form's value", () => {
     assert.equal(formed({ is: "option", of: INT }, "", true), "null");
   });
 
-  it("reads each member once", () => {
+  // A getter is code, and Raoh runs none of a value nothing typed: it refuses the value instead,
+  // and so nothing of the value is read on its way to that refusal either.
+  it("runs no getter, leaving a value holding one for Raoh to refuse", () => {
     const [note, noted] = counted({ type: "Note", body: "b", other: "1" });
     const [counts, counting] = counted({ a: "1" });
-    assert.equal(formed(SAID, note), '{"type":"Note","body":"b","other":"1"}');
-    assert.equal(formed(COUNTS, counts), '{"a":1}');
-    assert.deepEqual([...noted.values(), ...counting.values()], [1, 1, 1, 1]);
+    const listed = ["1"];
+    Object.defineProperty(listed, 0, { get: () => counting.set("element", 1) && "1", enumerable: true });
+    for (const [shape, value] of [[SAID, note], [COUNTS, counts], [{ is: "list", of: INT }, listed]] as const) {
+      assert.throws(() => formed(shape, value), /is a getter, which is code and no value of the input model/);
+    }
+    assert.deepEqual([...noted.values(), ...counting.values()], []);
   });
 });
 
@@ -321,7 +354,8 @@ describe("the representation", () => {
     const values = new Values(surface);
     const shown = (value: unknown): string => inspect(value, { breakLength: Infinity });
     const said = [
-      ...bindingFor(surface, "f", "rt").split("\n").filter((line) => line.startsWith("export type")),
+      ...bindingFor(surface, { surface: "f", representation: REPRESENTATION }, "rt").split("\n")
+        .filter((line) => line.startsWith("export type")),
       shown(values.read(at("S"), parse('{"type":"P","s":"x","d":1.50,"m":{"k":[true]}}'))),
       shown(values.read(at("S"), parse('{"type":"U"}'))),
       shown(values.read(at("S"), parse('{"type":"Int","value":2}'))),

@@ -30,7 +30,7 @@ out for, published or kept, by `"<module>.<behavior>"`. Each declaration is a ty
 module and its name, with `$` where the model writes `.` and between the two: `shop.Line` is
 `shop$Line`, and `shop.order.Line` is `shop$order$Line`. A page that wants a shorter name writes
 `import { type shop$Line as Line }`. No model writes `$` in a name, so a type of the model's is
-never what the binding declares itself (`Bound`, `Supplied`, `load`, `FINGERPRINT`) nor what
+never what the binding declares itself (`Bound`, `Supplied`, `load`, `CONTRACT`) nor what
 TypeScript reserves, and what a type is called does not change with what else the model declares.
 
 A name is written as the model wrote it, in whatever script, where TypeScript reads it as an
@@ -90,29 +90,49 @@ const read = cart.form.cart.Cart.decode({ lines: [{ sku: "ABC-1234", quantity: "
 read.issues?.at(["lines", 0, "quantity"]).map((issue) => messageOf(issue, locale)); // ["expected long"]
 ```
 
-A binding knows what it was generated from: the SHA-256 of that module's surface and of how this
-package represents its values, which has a number of its own (`REPRESENTATION` in `src/values.ts`).
-Loading any other module through it is refused, rather than calling it with the first one's numbers
-and shapes, and so is loading it through a package that represents values another way, which would
-hand the page values its types do not describe; generate the binding again whenever the module is
-compiled again or this package is upgraded to another representation.
+A binding knows what it was generated from, and says it as `CONTRACT`: `surface`, the SHA-256 of
+that module's `souther:surface` section as its bytes are, and `representation`, the number of how
+this package represents values (`REPRESENTATION` in `src/values.ts`). The two are checked apart and
+a refusal says which failed. Loading any other module through the binding is refused, rather than
+calling it with the first one's numbers and shapes; so is loading it through a package that
+represents values another way, which would hand the page values its types do not describe, and
+the refusal says whether the package is earlier or later than the binding. Generate the binding
+again whenever the module is compiled again or this package is upgraded to another representation.
+A binding generated before `CONTRACT` says one fingerprint of the two together, and is loaded only
+where that is the fingerprint of the module's surface under this package's representation.
 
 ## What is checked when a module is loaded
 
 Each of these is a different question, and a module failing any of them is refused when it is
 loaded, not when it is first called:
 
-- the surface's `version`, which says how what the module says is to be read;
-- the binding's fingerprint, which says the module is the one the binding was written from, and
-  this package represents values as the binding was written for;
+- the runtime's ABI, which says how a call into the module is made and how it ends, read from the
+  module's `souther:abi` section: four bytes, little-endian. A module with none was compiled by a
+  compiler older than this package, and is to be compiled again;
+- the surface: its `version`, which says how what the module says is to be read, then every member
+  as a compiler writes it, and then what its members say of each other — one module, behavior,
+  declaration or field of each name, every type it names declared, the numbers it gives each given
+  once from nought, a sum's cases told apart in the form they travel in, and a union's cases the
+  ones its members descend to. What a surface says that no compiler writes is refused here, so
+  nothing that reads it afterwards asks again;
+- the binding's contract, which says the module is the one the binding was written from, and this
+  package represents values as the binding was written for;
 - what the module imports, which has to be the one function this glue hands it;
-- what is supplied, which has to be a function for every behavior the program reaches out for;
-- the runtime's ABI, which says how a call into the module is made and how it ends;
 - what the module exports, which has to hold everything this glue calls: what the runtime gives
-  every module, and each behavior the surface says is exported.
+  every module, and each behavior the surface says is exported;
+- what is supplied, which has to be a function for every behavior the program reaches out for;
+- and, once it is instantiated, that the runtime answers the ABI its section says.
 
 A refusal names every part it is about: each behavior nothing answers, each import, each export.
-What is supplied is checked before the module is instantiated, since instantiating it runs it.
+All but the last are checked before the module is instantiated, since instantiating it runs it.
+
+What a module writes after it is loaded is read as strictly: an answer is an object holding its
+`value` or its `issues` and nothing else, a value holds what its type has and nothing else, and a
+failure record names a reason the runtime gives, with each address in a wasm32 memory. A module
+that writes anything else has broken the protocol this package speaks with it, and the call throws
+a `ProtocolViolation` saying what was written, rather than a value or issues a caller would have to
+doubt. A failure record that is there but cannot be read is an `UnreadableEnding`, which keeps the
+record and the trap.
 
 What answers each behavior is taken when the module is loaded, and called as a function, with
 `this` undefined: a function put under the name afterwards is not the one the program calls, so a

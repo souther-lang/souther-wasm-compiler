@@ -5,6 +5,7 @@
 // own. Nothing about a model is decided here, so a case renamed in the model is a type renamed in
 // the binding, and a page that still names the old one does not compile.
 
+import type { BindingContract } from "./index.ts";
 import { type Declaration, declaredIn, type Form, keyOf as key, type Shape, type Surface, tagOf } from "./surface.ts";
 import { parameterNames, typeName } from "./names.ts";
 
@@ -16,7 +17,7 @@ import { parameterNames, typeName } from "./names.ts";
  */
 const OWN = {
   runtime: "souther",
-  fingerprint: "FINGERPRINT",
+  contract: "CONTRACT",
   supplied: "Supplied",
   bound: "Bound",
   load: "load",
@@ -35,11 +36,12 @@ const NOTHING = "{ readonly [key: string]: never }";
  * — a type for each declaration — is named by `typeName`, and the runtime is read through one name,
  * so no type of the model's stands in for one of the runtime's.
  *
- * @param fingerprint what identifies the surface (`fingerprintOf`), which the binding refuses any
- *     other module than one carrying
+ * @param contract what the binding is generated from (`contractOf`): the surface, which the binding
+ *     refuses any other module than one carrying, and the representation of values its types
+ *     describe, which it refuses a package of any other representation for
  * @param runtime what the binding imports the runtime as
  */
-export function bindingFor(surface: Surface, fingerprint: string, runtime = "@souther-lang/wasm"): string {
+export function bindingFor(surface: Surface, contract: BindingContract, runtime = "@souther-lang/wasm"): string {
   const declared = declaredIn(surface);
   const names = new Map(Array.from(declared, ([named, each]) => [named, typeName(each)]));
   const typeOf = (shape: Shape): string => written(shape, names, declared);
@@ -49,8 +51,12 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
     "",
     `import * as ${R} from ${JSON.stringify(runtime)};`,
     "",
-    "/** What identifies the surface this binding was generated from; a module carrying another is refused. */",
-    `export const ${OWN.fingerprint} = ${JSON.stringify(fingerprint)};`,
+    "/**",
+    " * What this binding was generated from: the surface, by its fingerprint, and how values are represented.",
+    " * A module carrying another surface is refused, and so is a package representing values otherwise.",
+    " */",
+    `export const ${OWN.contract} = { surface: ${JSON.stringify(contract.surface)}, `
+      + `representation: ${JSON.stringify(contract.representation)} } as const;`,
     "",
   ];
 
@@ -116,7 +122,7 @@ export function bindingFor(surface: Surface, fingerprint: string, runtime = "@so
   // What it answers is a promise of the binding, which TypeScript says without being told: the
   // binding names no global type, and a model's `Promise` cannot stand in for one it does not name.
   out.push(`export async function ${OWN.load}(source: ${R}.Source, supplied: ${OWN.supplied}${optional}) {`);
-  out.push(`  const program = await ${R}.load(source, supplied as unknown as ${R}.Supplied, ${OWN.fingerprint});`);
+  out.push(`  const program = await ${R}.load(source, supplied as unknown as ${R}.Supplied, ${OWN.contract});`);
   out.push(`  const bound: ${OWN.bound} = {`);
   out.push("    program,");
   out.push("    modules: {");

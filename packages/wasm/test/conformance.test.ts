@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { Decimal, type Issue, JsonNumber, parse } from "@raoh/core";
-import { load, messageOf, type Program } from "../src/index.ts";
+import { Decimal, type Issue, JsonNumber, parse, stringify } from "@raoh/core";
+import { load, messageOf, type Program, surfaceOf } from "../src/index.ts";
+import { readSurface } from "../src/surface.ts";
+import { Values } from "../src/values.ts";
 import { compiled, ROOT } from "./compiled.ts";
 
 const FIXTURES = join(ROOT, "conformance", "issues");
@@ -20,7 +22,7 @@ interface Case {
   readonly about: string;
   readonly type: string;
   readonly input: unknown;
-  readonly expect: "value" | readonly unknown[];
+  readonly expect: { readonly value: unknown } | readonly unknown[];
   readonly messages?: { readonly en: readonly string[]; readonly ja: readonly string[] };
 }
 
@@ -83,6 +85,11 @@ async function loaded(model: string): Promise<Program> {
 // is a compiler started, and starting three one after another is waiting three times.
 const names = readdirSync(FIXTURES).filter((each) => each.endsWith(".json")).sort();
 const programs = new Map(names.map((name) => [name, loaded(fixture(join(FIXTURES, name)).model)]));
+/** What each fixture's module says of its values, which is how this package writes one back. */
+const valuesOf = new Map(names.map((name) => [name, (async () => {
+  const [, held] = surfaceOf(await WebAssembly.compile((await compiled(fixture(join(FIXTURES, name)).model)).bytes));
+  return new Values(readSurface(held));
+})()]));
 
 for (const name of names) {
   const file = join(FIXTURES, name);
@@ -91,11 +98,16 @@ for (const name of names) {
   describe(name, async () => {
     const program = await programs.get(name)!;
     cases.forEach((each, at) => {
-      it(each.about, () => {
+      it(each.about, async () => {
         const read = program.decode(each.type, each.input);
         const expect = wanted[at].expect;
-        if (expect === "value") {
+        if ("value" in expect) {
           assert.ok(read.issues === undefined, `${each.about}: ${JSON.stringify(read.issues)}`);
+          // The value as this package hands it back to the module, which is what it read.
+          const at = each.type.lastIndexOf(".");
+          const shape = { is: "declared", module: each.type.slice(0, at), name: each.type.slice(at + 1) } as const;
+          const values = await valuesOf.get(name)!;
+          assert.deepStrictEqual(plain(parse(stringify(values.written(shape, read.value)))), expect.value);
           return;
         }
         const issues = read.issues?.list ?? [];

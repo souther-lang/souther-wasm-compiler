@@ -1,6 +1,7 @@
 package souther.wasm.conformance;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -12,9 +13,13 @@ import net.unit8.raoh.Path;
 import net.unit8.raoh.ResourceBundleMessageResolver;
 import net.unit8.raoh.Result;
 import net.unit8.raoh.decode.Decoder;
+import net.unit8.raoh.encode.Encoder;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
 import souther.wasm.abi.RuntimeAbi;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
@@ -32,9 +37,14 @@ import tools.jackson.databind.node.ObjectNode;
  */
 final class Boundaries {
 
-    /** Fractions kept as written, as the spec asks of a reader handing JSON to a decoder. */
+    /**
+     * Fractions kept as written, as the spec asks of a reader handing JSON to a decoder, and a
+     * member written twice refused: a fixture holding one would say two things of a case and be read
+     * as the last.
+     */
     private static final ObjectMapper JSON = JsonMapper.builder()
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
     private Boundaries() {
     }
@@ -44,24 +54,85 @@ final class Boundaries {
         return JSON.readTree(text);
     }
 
+    /**
+     * Each case's {@code input} in a fixture, in order, as the text the fixture writes it as.
+     *
+     * <p>What a backend is handed is that text, and not the text a JSON library writes again of
+     * what it read: {@code 1.0} handed to a reader of an {@code Int} is a case of its own, and
+     * writing it again as {@code 1} or {@code 1.00} would ask a different one.
+     */
+    static List<String> inputs(String fixture) {
+        List<String> inputs = new ArrayList<>();
+        try (JsonParser parser = JSON.createParser(fixture)) {
+            // The member called input of an object in the array called cases, the fixture's own.
+            int depth = 0;
+            boolean inCases = false;
+            for (JsonToken token = parser.nextToken(); token != null; token = parser.nextToken()) {
+                if (token == JsonToken.PROPERTY_NAME && depth == 1) {
+                    inCases = parser.currentName().equals("cases");
+                } else if (token == JsonToken.PROPERTY_NAME && depth == 3 && inCases
+                        && parser.currentName().equals("input")) {
+                    parser.nextToken();
+                    int from = (int) parser.currentTokenLocation().getCharOffset();
+                    parser.skipChildren();
+                    parser.finishToken();
+                    inputs.add(fixture.substring(from, (int) parser.currentLocation().getCharOffset()));
+                } else if (token.isStructStart()) {
+                    depth++;
+                } else if (token.isStructEnd()) {
+                    depth--;
+                }
+            }
+        }
+        return inputs;
+    }
+
+    /**
+     * What a backend answered, made comparable to what a fixture says: every number its amount, so
+     * {@code 1.50} and {@code 1.5} are one, as a value of the language is. The order of an object's
+     * members is already none of its equality.
+     */
+    static JsonNode compared(JsonNode node) {
+        if (node.isNumber()) {
+            return JSON.getNodeFactory().numberNode(node.decimalValue().stripTrailingZeros());
+        }
+        if (node.isObject()) {
+            ObjectNode out = JSON.createObjectNode();
+            node.properties().forEach(member -> out.set(member.getKey(), compared(member.getValue())));
+            return out;
+        }
+        if (node.isArray()) {
+            ArrayNode out = JSON.createArrayNode();
+            node.forEach(element -> out.add(compared(element)));
+            return out;
+        }
+        return node;
+    }
+
     /** Raoh's own catalog, as the JVM resolves an issue's message from it. */
     private static final ResourceBundleMessageResolver CATALOG =
             new ResourceBundleMessageResolver("net.unit8.raoh.messages");
 
-    /** The JVM's reading: the generated class's {@code jsonDecoder()}. */
-    static JsonNode jvm(String model, String type, JsonNode input) {
+    /**
+     * The JVM's reading: the text read as JSON, as a JVM program reads what it is handed, and the
+     * generated class's {@code jsonDecoder()} over it. A value it decodes is written back with the
+     * class's own {@code encoder()}, which is how the JVM says what it read.
+     */
+    static JsonNode jvm(String model, String type, String input) {
         ClassLoader loader = Compiled.jvm(List.of(model));
         Result<?> result;
+        Encoder<Object, ?> encoder;
         try {
-            Decoder<JsonNode, ?> decoder = (Decoder<JsonNode, ?>) loader.loadClass(type)
-                    .getMethod("jsonDecoder").invoke(null);
-            result = decoder.decode(input, Path.ROOT);
+            Class<?> read = loader.loadClass(type);
+            Decoder<JsonNode, ?> decoder = (Decoder<JsonNode, ?>) read.getMethod("jsonDecoder").invoke(null);
+            encoder = (Encoder<Object, ?>) read.getMethod("encoder").invoke(null);
+            result = decoder.decode(document(input), Path.ROOT);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(type + " has no JSON decoder the JVM wrote", e);
+            throw new IllegalStateException(type + " has no JSON codec the JVM wrote", e);
         }
         ObjectNode answer = JSON.createObjectNode();
         switch (result) {
-            case Ok<?> ok -> answer.put("value", "decoded");
+            case Ok<?> ok -> answer.set("value", JSON.valueToTree(encoder.encode(ok.value())));
             case Err<?> err -> {
                 // What a person reads, as the JVM's resolver writes it from Raoh's catalog, in each
                 // language the catalog has: what the TypeScript side is held to as well.
@@ -121,31 +192,26 @@ final class Boundaries {
 
         private final Map<String, Reading> readings = new HashMap<>();
 
-        JsonNode read(String model, String type, JsonNode input) {
+        JsonNode read(String model, String type, String input) {
             return wasm(readings.computeIfAbsent(model, Reading::of), type, input);
         }
     }
 
-    private static JsonNode wasm(Reading reading, String type, JsonNode input) {
+    /** The module's reading of the text as it is: its value as it writes it, or its issues. */
+    private static JsonNode wasm(Reading reading, String type, String input) {
         Running running = reading.running();
         Integer number = reading.decodes().get(type);
         if (number == null) {
             throw new IllegalStateException(type + " is no type the module reads on its own");
         }
         // The instance is every case's, so what a reading took of the arena is handed back.
-        String written = input.toString();
         int mark = running.call(RuntimeAbi.ALLOC_MARK);
-        int at = running.staged(written);
+        int at = running.staged(input);
         long[] answer = running.callWith("__souther_decode", number, at,
-                written.getBytes(StandardCharsets.UTF_8).length);
+                input.getBytes(StandardCharsets.UTF_8).length);
         JsonNode read = JSON.readTree(new String(
                 running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8));
         running.call(RuntimeAbi.ALLOC_RESET, mark);
-        if (read.has("value")) {
-            ObjectNode decoded = JSON.createObjectNode();
-            decoded.put("value", "decoded");
-            return decoded;
-        }
         return read;
     }
 }

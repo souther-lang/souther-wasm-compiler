@@ -140,7 +140,12 @@
         "label": "a",
         "note": null
       },
-      "expect": "value"
+      "expect": {
+        "value": {
+          "x": 1,
+          "label": "a"
+        }
+      }
     },
     {
       "about": "a whole number with a fraction",
@@ -746,7 +751,12 @@
         2,
         1
       ],
-      "expect": "value"
+      "expect": {
+        "value": [
+          1,
+          2
+        ]
+      }
     },
     {
       "about": "a member name that is no date, where a map is keyed by days",
@@ -889,7 +899,12 @@
         "type": "Tracking",
         "value": 7
       },
-      "expect": "value"
+      "expect": {
+        "value": {
+          "type": "Tracking",
+          "value": 7
+        }
+      }
     },
     {
       "about": "a newtype case with nothing under its own key",

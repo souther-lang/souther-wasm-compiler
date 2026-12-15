@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ended, load, READS } from "../src/index.ts";
+import { Ended, load, ProtocolViolation, READS, UnreadableEnding } from "../src/index.ts";
 import { compiled } from "./compiled.ts";
 
 describe("a call that ended", () => {
@@ -53,19 +53,94 @@ let only (x) = if x > 0 then x else unreachable "a count is never under one"
     assert.throws(() => program.call("m.b", []), /past the end of its memory/);
   });
 
-  it("throws the trap as it was where the record cannot be read", async () => {
+  // Where the module keeps its record is the module's to say, and one past its memory is no record
+  // anything can read: that is the module's fault, said as one, with the trap kept as its cause.
+  it("throws a protocol violation, the trap its cause, where the record is not in the memory", async () => {
     const program = await load(module({ behavior: TRAPS, failure: 0x7fff_fff0 }));
     assert.throws(() => program.call("m.b", []),
-      (thrown) => thrown instanceof WebAssembly.RuntimeError && /divide by zero/.test(thrown.message));
+      (thrown) => thrown instanceof ProtocolViolation && /failure record is not in its memory/.test(thrown.message)
+        && thrown.cause instanceof WebAssembly.RuntimeError && /divide by zero/.test(thrown.cause.message));
   });
+
+  // A record that is there and says what no runtime says is not taken for an ending of any kind.
+  it("throws what cannot be read of a record that is there, keeping the record and the trap", async () => {
+    for (const [behavior, reason, said] of [
+      [ENDS_FOR_NO_REASON, 99, /the reason 99 is none the runtime ends a call with$/],
+      [ENDS_POINTING_PAST_WASM32, 9, /says where its words are as 4294967296, which no wasm32 memory holds$/],
+    ] as const) {
+      const program = await load(module({ behavior: [...behavior] }));
+      assert.throws(() => program.call("m.b", []), (thrown) => thrown instanceof UnreadableEnding
+        && said.test(thrown.message) && thrown.record.reason === reason
+        && thrown.cause instanceof WebAssembly.RuntimeError);
+    }
+  });
+});
+
+// What a call answers is the module's to write and the glue's to read, once: an answer no runtime
+// writes is a protocol violation, said where it is read, and never a value or issues a caller then
+// has to doubt.
+describe("an answer", () => {
+  const ISSUE = "{\"path\":\"/a/0\",\"code\":\"c\",\"messageKey\":\"k\"";
+
+  it("is read as the value or the issues the runtime writes", async () => {
+    const valued = await load(module({ behavior: answering("{\"value\":-9223372036854775808}"),
+      answer: "{\"value\":-9223372036854775808}" }));
+    assert.deepEqual(valued.call("m.b", []), { value: -(2n ** 63n) });
+    const written = `{"issues":[${ISSUE},"meta":{"duplicates":2,"share":1.50,"of":"x"},"message":"m"}]}`;
+    const issued = (await load(module({ behavior: answering(written), answer: written }))).call("m.b", []);
+    assert.ok(!("value" in issued));
+    const [issue] = issued.issues.list;
+    assert.equal(issue!.path.toString(), "/a/0");
+    assert.deepEqual([issue!.code, issue!.messageKey, issue!.message()], ["c", "k", "m"]);
+    assert.deepEqual(issue!.meta, { duplicates: 2n, share: issue!.meta.share, of: "x" });
+    assert.equal(String(issue!.meta.share), "1.50");
+    assert.doesNotThrow(() => JSON.stringify(issued.issues));
+  });
+
+  for (const [what, answer, said] of [
+    ["is not UTF-8", [0x7b, 0xff, 0x7d], /which are not UTF-8$/],
+    ["is not JSON", "{\"value\":1", /wrote what is not JSON/],
+    ["holds a member twice", "{\"value\":1,\"value\":2}", /wrote what is not JSON/],
+    ["is no object", "[1]", /something other than an object holding either its value or its issues$/],
+    ["holds neither", "{}", /something other than an object holding either its value or its issues$/],
+    ["holds both", `{"value":1,"issues":[${ISSUE}}]}`, /something other than an object holding either/],
+    ["holds something else", "{\"answer\":1}", /an object holding "answer", where it holds either its value or its issues$/],
+    ["holds a value of another type", "{\"value\":\"1\"}", /wrote "1" where an Int is$/],
+    ["holds a number that is no integer", "{\"value\":1.0}", /wrote the number 1\.0 where an Int is$/],
+    ["holds an integer past 64 bits", "{\"value\":9223372036854775808}", /9223372036854775808 where an Int is$/],
+    ["holds no issue", "{\"issues\":[]}", /issues that are not a list of at least one$/],
+    ["holds issues that are no list", "{\"issues\":{}}", /issues that are not a list of at least one$/],
+    ["holds an issue of a member nobody writes", `{"issues":[${ISSUE},"at":1}]}`, /at/],
+    ["holds an issue with no code", "{\"issues\":[{\"path\":\"\",\"messageKey\":\"k\"}]}", /code/],
+    ["holds an issue at no path", "{\"issues\":[{\"path\":\"a\",\"code\":\"c\",\"messageKey\":\"k\"}]}",
+      /is at "a", which is no path$/],
+    ["holds an issue whose meta is no object", `{"issues":[${ISSUE},"meta":[1]}]}`, /meta/],
+    ["holds an issue whose message is no text", `{"issues":[${ISSUE},"message":1}]}`, /message/],
+  ] as const) {
+    it(`is refused as a protocol violation where it ${what}`, async () => {
+      const program = await load(module({ behavior: answering(answer), answer }));
+      assert.throws(() => program.call("m.b", []), (thrown) => thrown instanceof ProtocolViolation
+        && said.test(thrown.message), `${what}: ${String(answer)}`);
+      // The arena is given back whatever was wrong with what was in it, so the next call is answered.
+      assert.throws(() => program.call("m.b", []), ProtocolViolation);
+    });
+  }
 });
 
 const I32_CONST = 0x41;
 const I32_STORE = [0x36, 0x02, 0x00];
 const UNREACHABLE = 0x00;
 
+/** The bytes of `answer`, as the data segment holds them. */
+const bytesOf = (answer: string | readonly number[]): number[] =>
+  typeof answer === "string" ? [...new TextEncoder().encode(answer)] : [...answer];
+
+/** A behavior answering what `answer` is, where the data segment puts it. */
+const answering = (answer: string | readonly number[]): number[] =>
+  [I32_CONST, ...sleb(2048), I32_CONST, ...sleb(bytesOf(answer).length)];
+
 /** A behavior answering `{"value":1}`, where the data segment put it. */
-const ANSWERS_ONE = [I32_CONST, ...sleb(2048), I32_CONST, ...sleb(11)];
+const ANSWERS_ONE = answering("{\"value\":1}");
 /** A behavior answering sixteen bytes from an address the one page of memory does not reach. */
 const ANSWERS_PAST_MEMORY = [I32_CONST, ...sleb(0x7fff_0000), I32_CONST, ...sleb(16)];
 /**
@@ -79,12 +154,31 @@ const ENDS_AS_A_BAD_MARK = [
   I32_CONST, 4, I32_CONST, 2, ...I32_STORE,
   UNREACHABLE,
 ];
+/** A behavior writing a record of a reason no runtime gives, 99, and trapping. */
+const ENDS_FOR_NO_REASON = [
+  I32_CONST, 0, I32_CONST, 1, ...I32_STORE,
+  I32_CONST, 4, I32_CONST, ...sleb(99), ...I32_STORE,
+  UNREACHABLE,
+];
+/**
+ * A behavior writing a record of a position the model said gets no value, 9, whose words it says
+ * are at 2^32, which the low half of `aux0` cut to 32 bits would read as nought, and trapping.
+ */
+const ENDS_POINTING_PAST_WASM32 = [
+  I32_CONST, 0, I32_CONST, 1, ...I32_STORE,
+  I32_CONST, 4, I32_CONST, 9, ...I32_STORE,
+  I32_CONST, 16, I32_CONST, 1, ...I32_STORE,
+  I32_CONST, 20, I32_CONST, 4, ...I32_STORE,
+  UNREACHABLE,
+];
 
 /**
  * A module exporting what the glue calls and one behavior, `m.b`, answering an `Int`: the
- * behavior's body and the reset's as given, and the failure record at `failure`.
+ * behavior's body and the reset's as given, the failure record at `failure`, and `answer` where a
+ * behavior answering it finds it.
  */
-function module(given: { behavior: number[]; reset?: number[]; failure?: number }): Uint8Array<ArrayBuffer> {
+function module(given: { behavior: number[]; reset?: number[]; failure?: number; answer?: string | readonly number[] }):
+  Uint8Array<ArrayBuffer> {
   const surface = {
     version: READS.surface,
     modules: [{
@@ -118,7 +212,7 @@ function module(given: { behavior: number[]; reset?: number[]; failure?: number 
     [...name("memory"), 0x02, 0],
     ...functions.map(([called], index) => [...name(called), 0x00, index]),
   ];
-  const answer = [...new TextEncoder().encode("{\"value\":1}")];
+  const answer = bytesOf(given.answer ?? "{\"value\":1}");
   return new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     ...section(1, vector(types)),
@@ -128,6 +222,7 @@ function module(given: { behavior: number[]; reset?: number[]; failure?: number 
     ...section(10, vector(functions.map(([, , body]) => sized([0, ...body, 0x0b])))),
     ...section(11, vector([[0x00, I32_CONST, ...sleb(2048), 0x0b, ...uleb(answer.length), ...answer]])),
     ...section(0, [...name("souther:surface"), ...new TextEncoder().encode(JSON.stringify(surface))]),
+    ...section(0, [...name("souther:abi"), ...new Uint8Array(new Uint32Array([READS.abi]).buffer)]),
   ]);
 }
 

@@ -45,19 +45,25 @@ class EveryBackendSaysWhatTheBoundarySaysTest {
     }
 
     private interface Reader {
-        JsonNode read(String model, String type, JsonNode input);
+        JsonNode read(String model, String type, String input);
     }
 
     private static Stream<DynamicNode> over(String backend, Reader reader) {
         List<DynamicNode> files = new ArrayList<>();
         for (Path file : fixtures()) {
-            JsonNode fixture = Boundaries.document(read(file));
+            String text = read(file);
+            JsonNode fixture = Boundaries.document(text);
+            List<String> inputs = Boundaries.inputs(text);
             String model = fixture.get("model").asString();
             List<DynamicNode> cases = new ArrayList<>();
-            for (JsonNode each : fixture.get("cases")) {
+            for (int at = 0; at < fixture.get("cases").size(); at++) {
+                JsonNode each = fixture.get("cases").get(at);
+                String input = inputs.get(at);
                 cases.add(DynamicTest.dynamicTest(each.get("about").asString(), () -> {
+                    // The text handed over is the fixture's own, and is the input the case says.
+                    assertThat(Boundaries.document(input)).isEqualTo(each.get("input"));
                     JsonNode answered = Boundaries.document(reader.read(
-                            model, each.get("type").asString(), each.get("input")).toString());
+                            model, each.get("type").asString(), input).toString());
                     // A case written without what it expects says what was answered, so the
                     // fixture is finished by deciding whether that is right rather than by
                     // working it out by hand.
@@ -72,20 +78,22 @@ class EveryBackendSaysWhatTheBoundarySaysTest {
                                 .isEqualTo(each.get("messages"));
                         ((ObjectNode) answered).remove("messages");
                     }
-                    assertThat(answered).describedAs(backend + " reading " + each.get("input"))
-                            .isEqualTo(expected(each.get("expect")));
+                    assertThat(Boundaries.compared(answered)).describedAs(backend + " reading " + input)
+                            .isEqualTo(Boundaries.compared(expected(each.get("expect"))));
                 }));
             }
+            assertThat(inputs).describedAs("an input for each case of " + file).hasSize(fixture.get("cases").size());
             files.add(DynamicContainer.dynamicContainer(file.getFileName().toString(), cases));
         }
         return files.stream();
     }
 
-    /** What a case expects, written as a backend's answer is. */
+    /**
+     * What a case expects, written as a backend's answer is: the value read, as the backend writes
+     * it back, or the issues.
+     */
     private static JsonNode expected(JsonNode expect) {
-        return Boundaries.document(expect.isString()
-                ? "{\"value\":\"decoded\"}"
-                : "{\"issues\":" + expect + "}");
+        return expect.isObject() ? expect : Boundaries.document("{\"issues\":" + expect + "}");
     }
 
     private static List<Path> fixtures() {

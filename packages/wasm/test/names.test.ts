@@ -8,7 +8,10 @@ import ts from "typescript";
 import { bindingFor } from "../src/generate.ts";
 import { identifier, parameterNames, RESERVED, typeName } from "../src/names.ts";
 import { keyOf, type Surface } from "../src/surface.ts";
-import { Values } from "../src/values.ts";
+import { REPRESENTATION, Values } from "../src/values.ts";
+
+/** What a binding written here says it was generated from, which none of these tests loads. */
+const CONTRACT = { surface: "0".repeat(64), representation: REPRESENTATION } as const;
 
 const TARGET = ts.ScriptTarget.ES2020;
 
@@ -142,7 +145,7 @@ describe("what a type is called", () => {
       assert.ok(reads(name), name);
       assert.ok(name.includes("$"), name);
     }
-    for (const reserved of [...RESERVED, "souther", "FINGERPRINT", "Supplied", "Bound", "load", "string", "never"]) {
+    for (const reserved of [...RESERVED, "souther", "CONTRACT", "Supplied", "Bound", "load", "string", "never"]) {
       assert.ok(!reserved.includes("$"), reserved);
     }
   });
@@ -208,7 +211,7 @@ describe("the names made with $", () => {
         { module: "m", name: "X", by: "module", published: true, is: "unit" },
       ],
     } satisfies Surface;
-    assert.throws(() => bindingFor(twice, "fingerprint"), /declares m\.X twice/);
+    assert.throws(() => bindingFor(twice, CONTRACT), /declares m\.X twice/);
     assert.throws(() => new Values(twice), /declares m\.X twice/);
   });
 });
@@ -221,9 +224,9 @@ describe("a binding", () => {
       modules: [],
       declarations: [{ module: "m", name: "X */ export const injected = 1; /*", by: "module", published: true, is: "unit" }],
     } satisfies Surface;
-    const source = ts.createSourceFile("binding.ts", bindingFor(surface, "fingerprint"), TARGET, true);
+    const source = ts.createSourceFile("binding.ts", bindingFor(surface, CONTRACT), TARGET, true);
     const declared = source.statements.flatMap((each) => ts.isVariableStatement(each)
       ? each.declarationList.declarations.map((it) => it.name.getText(source)) : []);
-    assert.deepEqual(declared, ["FINGERPRINT"]);
+    assert.deepEqual(declared, ["CONTRACT"]);
   });
 });

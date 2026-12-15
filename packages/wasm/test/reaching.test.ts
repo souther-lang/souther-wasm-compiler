@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ended, fingerprintOf, InvalidSuppliedAnswer, load, surfaceOf } from "../src/index.ts";
+import { contractOf, Ended, InvalidSuppliedAnswer, load, surfaceOf } from "../src/index.ts";
 import { compiled } from "./compiled.ts";
 
 const PROBE = `module example.probe exposing (Id, Title, Row, storeRow, readRows, rowCount, titleOf)
@@ -105,7 +105,7 @@ describe("reaching out", () => {
       "example.probe.storeRow": (title: string) => new Stored(title),
       "example.probe.readRows": () => [],
     };
-    const typed = await load(bytes, supplied, await fingerprintOf(held));
+    const typed = await load(bytes, supplied, await contractOf(held));
     assert.deepEqual(typed.call("example.probe.storeRow", ["milk"]).value, { id: 1n, title: "milk" });
     const untyped = await load(bytes, supplied);
     assert.throws(() => untyped.call("example.probe.storeRow", ["milk"]), InvalidSuppliedAnswer);
