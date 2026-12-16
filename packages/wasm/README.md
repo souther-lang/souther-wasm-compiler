@@ -210,7 +210,7 @@ That takes the page and this package to use one `@raoh/core`: a `Path` the page'
 the model's decoder, and the `Issues` it hands back, are values of one copy of it. So this package
 asks for `@raoh/core` as a peer dependency, which the project depends on itself:
 
-    npm install @souther-lang/wasm @raoh/core@^0.9.0
+    npm install @souther-lang/wasm @raoh/core@^0.9.2
 
 Where a program comes to hold two copies anyway, a value of one met by the other is refused with an
 error saying so, rather than read as something else.
@@ -250,6 +250,7 @@ also hands what it built there, the archives, the module and the compiled page, 
 the oldest Node `engines` names, which installs and runs them with nothing of the repository's tools.
 
 Raoh's catalogue is raoh-ts's, which ships the text of raoh-specification's. `@raoh/core` is asked
-for as a peer in the range of its 0.9 releases, and developed and tested against 0.9.0 exactly;
+for as a peer in the range of its 0.9 releases from 0.9.2, which is the first to give `asArray` and
+`asObject`, the readers a form's value is read by, and developed and tested against 0.9.2 exactly;
 `test/installed.test.ts` installs it from what this directory installed, so the install reaches
 nothing outside the machine.
