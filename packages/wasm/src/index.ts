@@ -8,18 +8,24 @@
 // what a binding generated from a module knows is its own, and calls through this.
 
 import { Decoder, type Issues, type Path, type Result, failed, parse, stringify } from "@raoh/core";
-import { issuesIn, type Reading } from "./issues.ts";
-import { type Behavior, type Shape, type Surface } from "./surface.ts";
-import { AS_TYPED, type FormPolicy, Values } from "./values.ts";
+import { issuesIn, issuesOf, type Reading } from "./issues.ts";
+import { ProtocolViolation } from "./protocol.ts";
+import {
+  type Behavior, behaviorKeyOf, keyOf, readSurface, type Shape, type Surface, SURFACE_VERSION,
+} from "./surface.ts";
+import { REPRESENTATION, Values } from "./values.ts";
 
 export { messageOf, messagesFor } from "./issues.ts";
 export type { Reading } from "./issues.ts";
+export { ProtocolViolation } from "./protocol.ts";
 export { Decimal } from "@raoh/core";
 export type { Decoder, Issue, Issues } from "@raoh/core";
 export type { Surface } from "./surface.ts";
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// Fatal, so that bytes a module wrote that are not UTF-8 are refused rather than read as other
+// text with replacement characters in it.
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * Which version of the surface this reads, and which ABI of the runtime it calls.
@@ -29,10 +35,27 @@ const decoder = new TextDecoder();
  * misread without a word. Held to what the compiler writes by
  * `TheGlueReadsWhatThisBuildWritesTest`.
  */
-export const READS = { surface: 4, abi: 17 } as const;
+export const READS = { surface: SURFACE_VERSION, abi: 18 } as const;
 
 /** Where the module says what it offers a caller, and what it reaches out for under which numbers. */
 const SURFACE = "souther:surface";
+
+/**
+ * Where the module says which ABI its runtime is, as four bytes, little-endian: read before the
+ * module is instantiated, which runs it.
+ */
+const ABI = "souther:abi";
+
+/**
+ * What a binding was generated from, which the module it loads must be: the surface, as the
+ * SHA-256 of the bytes it is carried as ({@link surfaceFingerprintOf}), and how this package
+ * represents the values a binding's types describe ({@link REPRESENTATION}). Held apart, so that a
+ * module of another model and a package of another representation are each told for what they are.
+ */
+export interface BindingContract {
+  readonly surface: string;
+  readonly representation: number;
+}
 
 /** Where an abort writes why the call ended, and how wide each field is. */
 const FAILURE = { generation: 0, reason: 4, descriptor: 8, aux0: 12, aux1: 20 };
@@ -57,19 +80,52 @@ const REASONS: Readonly<Record<number, string>> = {
 /** The reason a call ends with where a supplied function answered outside its behavior's type. */
 const INVALID_HOST_ANSWER = 13;
 
+/** The reason a call ends with where a position the program said gets no value was reached. */
+const UNREACHABLE_REACHED = 9;
+
 /** Where a module is: its bytes, or where to fetch them from. */
 export type Source = string | URL | Response | ArrayBuffer | ArrayBufferView;
 
 /** What answers each behavior a program reaches out for, by the name the model declares it under. */
 export type Supplied = Readonly<Record<string, (...args: never[]) => unknown>>;
 
-/** Why a call ended without a value, where the model said so. */
+/**
+ * What the runtime wrote about a call it ended: every field of the record, as a JVM host reads it
+ * (`souther.wasm.abi.FailureRecord`). What `descriptor` and the two words mean is the reason's to
+ * say, and `RuntimeAbi` says it for each.
+ */
+export interface FailureRecord {
+  /** The reason, by the number `REASONS` names. */
+  readonly reason: number;
+  /** The descriptor of the type the reason is about, or zero for none. */
+  readonly descriptor: number;
+  /** The first word the reason carries. */
+  readonly aux0: bigint;
+  /** The second. */
+  readonly aux1: bigint;
+}
+
+/**
+ * Why a call ended without a value, where the model said so: the whole record the runtime wrote,
+ * and, where the reason points at words, the words. For a position the program said gets no value,
+ * `said` is what the model wrote there.
+ */
 export class Ended extends Error {
   readonly reason: number;
+  readonly descriptor: number;
+  readonly aux0: bigint;
+  readonly aux1: bigint;
+  /** What the model wrote where the reason is one it wrote words for, and nothing otherwise. */
+  readonly said: string | undefined;
 
-  constructor(reason: number, cause: unknown) {
-    super(`the call ended: ${REASONS[reason] ?? `reason ${reason}`}`, { cause });
-    this.reason = reason;
+  constructor(record: FailureRecord, cause: unknown, said?: string) {
+    const named = REASONS[record.reason] ?? `reason ${record.reason}`;
+    super(`the call ended: ${named}${said === undefined ? "" : `: ${said}`}`, { cause });
+    this.reason = record.reason;
+    this.descriptor = record.descriptor;
+    this.aux0 = record.aux0;
+    this.aux1 = record.aux1;
+    this.said = said;
   }
 }
 
@@ -86,8 +142,8 @@ export class InvalidSuppliedAnswer extends Ended {
   /** What is wrong with the answer, at paths from its root. */
   readonly issues: Issues;
 
-  constructor(behavior: string, issues: Issues, cause: unknown) {
-    super(INVALID_HOST_ANSWER, cause);
+  constructor(record: FailureRecord, behavior: string, issues: Issues, cause: unknown) {
+    super(record, cause);
     this.name = "InvalidSuppliedAnswer";
     this.message = `${behavior} answered something other than the type it declares: `
       + issues.list.map((issue) => `${issue.path.isRoot ? "(root)" : issue.path.toString()} ${issue.code}`).join(", ");
@@ -100,38 +156,36 @@ export class InvalidSuppliedAnswer extends Ended {
  * Loads a compiled Souther program.
  *
  * Everything a call needs is made sure of here, so that a program, once loaded, is one each of its
- * behaviors can be called on: refused where its surface or its runtime is of a version this does
- * not read, where `fingerprint` is given and its surface is not the one a binding was generated
- * from, where it imports anything but the one function this glue hands it, where a behavior it
- * reaches out for has no function supplied for it, and where it lacks something this glue calls.
- * What is supplied is checked before the module is instantiated, since instantiating it runs it.
+ * behaviors can be called on. Everything that can be told without running the module is told
+ * before it is instantiated, since instantiating it runs it: that its runtime is of the ABI this
+ * glue calls, that its surface is one of the version this reads, that it is the module a binding
+ * was generated from where `contract` is given, that it imports nothing but the one function this
+ * glue hands it and exports everything this glue calls, and that every behavior it reaches out for
+ * has a function supplied for it. Its runtime is then asked which ABI it is, and refused where that
+ * is not what the module said.
  *
  * @param source where the module is
  * @param supplied what answers each behavior the program reaches out for, taken as it is now: a
  *   function put under a name afterwards is not the one the program calls
- * @param fingerprint what a binding was generated from, which the module's surface must be
+ * @param contract what a binding was generated from, which the module must be. Only a binding has
+ *   one, so where it is given, what is supplied is the binding's, typed by it: each function's
+ *   answer is written by its type, as a typed call's argument is. Where it is not, an answer is
+ *   handed over as Raoh reads it, for the model to judge. A binding generated before there were
+ *   contracts says its fingerprint as one string, which is taken where it is the one a binding of
+ *   this package's representation would say.
  */
 export async function load(
   source: Source,
   supplied: Supplied = {},
-  fingerprint?: string,
+  contract?: BindingContract | string,
 ): Promise<Program> {
   const module = await WebAssembly.compile(await asBytes(source));
+  abiOf(module);
   const [surface, held] = surfaceOf(module);
-  if (fingerprint !== undefined) {
-    const of = await fingerprintOf(held);
-    if (of !== fingerprint) {
-      throw new Error(`this module's surface is not the one the binding was generated from: `
-        + `${of}, where the binding says ${fingerprint}`);
-    }
+  if (contract !== undefined) {
+    await bindingHolds(held, contract);
   }
-  const imported = WebAssembly.Module.imports(module)
-    .filter((each) => !(each.module === HOST_CALL.module && each.name === HOST_CALL.name && each.kind === "function"))
-    .map((each) => `${each.module}.${each.name} (${each.kind})`);
-  if (imported.length > 0) {
-    throw new Error(`this module imports what this glue, which calls ABI ${READS.abi}, does not hand it: `
-      + imported.join(", "));
-  }
+  linkable(module, surface);
   const crossings = answering(surface, supplied);
   const values = new Values(surface);
   // The module is handed what it reaches out through before there is a memory to read what it asks
@@ -147,13 +201,96 @@ export async function load(
       },
     },
   });
-  const abi = (instance.exports.__souther_abi_version as (() => number) | undefined)?.();
+  // What `linkable` found the module exports, the instance exports.
+  const exports = instance.exports as unknown as Exports;
+  const abi = exports.__souther_abi_version();
+  if (abi !== READS.abi) {
+    throw new Error(`this module says its runtime is ABI ${READS.abi}, and its runtime answers that it is ABI ${abi}`);
+  }
+  const typed = contract !== undefined;
+  reach = (ordinal, at, length) => reachOut(crossings, values, typed, exports, ordinal, at, length);
+  return new Program(exports, surface, values);
+}
+
+/**
+ * Refuses a module whose runtime is of an ABI other than the one this glue calls, by what its
+ * {@link ABI} section says, without running it. A module compiled before modules carried one is
+ * refused with it, whatever its runtime is: what it is cannot be told without running it.
+ */
+function abiOf(module: WebAssembly.Module): void {
+  const held = WebAssembly.Module.customSections(module, ABI);
+  if (held.length === 0) {
+    throw new Error(`this module carries no ${ABI} section, which says which ABI its runtime is before it is `
+      + `run: it was compiled by a compiler older than this glue, which calls ABI ${READS.abi}. Compile it again`);
+  }
+  if (held.length !== 1 || held[0]!.byteLength !== 4) {
+    throw new Error(`this module carries ${held.length} ${ABI} sections${held.length === 1 ? ` of ${held[0]!.byteLength} bytes` : ""}, `
+      + "and the glue reads one of four bytes");
+  }
+  const abi = new DataView(held[0]!).getUint32(0, true);
   if (abi !== READS.abi) {
     throw new Error(`this module's runtime is ABI ${abi}, and this glue calls ABI ${READS.abi}`);
   }
-  const exports = exported(instance, surface);
-  reach = (ordinal, at, length) => reachOut(crossings, values, exports, ordinal, at, length);
-  return new Program(exports, surface, values);
+}
+
+/**
+ * Refuses a module that is not the one a binding was generated from, saying which of the two a
+ * binding is generated from differs: the model's surface, or how this package represents values.
+ */
+async function bindingHolds(held: Uint8Array<ArrayBuffer>, contract: BindingContract | string): Promise<void> {
+  if (typeof contract === "string") {
+    if (contract !== await legacyFingerprintOf(held)) {
+      throw new Error("the binding was generated by an @souther-lang/wasm that said what it was generated from as one "
+        + "fingerprint, and this module's surface, represented as this package represents values, is not what it "
+        + "says: generate the binding again");
+    }
+    return;
+  }
+  if (typeof contract !== "object" || contract === null || typeof contract.surface !== "string"
+    || !Number.isSafeInteger(contract.representation)) {
+    throw new TypeError("a binding's contract is its surface's fingerprint, as text, and the representation it was "
+      + "generated for, as a whole number");
+  }
+  if (contract.representation !== REPRESENTATION) {
+    throw new Error(contract.representation < REPRESENTATION
+      ? `the binding was generated for values represented as an earlier @souther-lang/wasm represented them `
+        + `(representation ${contract.representation}), and this package represents them as representation `
+        + `${REPRESENTATION}: generate the binding again`
+      : `the binding was generated for values represented as a later @souther-lang/wasm represents them `
+        + `(representation ${contract.representation}), and this package represents them as representation `
+        + `${REPRESENTATION}: install the @souther-lang/wasm the binding was generated with`);
+  }
+  const of = await surfaceFingerprintOf(held);
+  if (of !== contract.surface) {
+    throw new Error(`this module's surface is not the one the binding was generated from: ${of}, where the binding `
+      + `says ${contract.surface}`);
+  }
+}
+
+/**
+ * Refuses a module that imports anything but the one function this glue hands it, or does not
+ * export, as what it is, everything this glue calls: what the runtime gives every module, and each
+ * behavior the surface says is exported. Each is named, so a module missing one is refused when it
+ * is loaded and not on the call that first reaches for it.
+ */
+function linkable(module: WebAssembly.Module, surface: Surface): void {
+  const imported = WebAssembly.Module.imports(module)
+    .filter((each) => !(each.module === HOST_CALL.module && each.name === HOST_CALL.name && each.kind === "function"))
+    .map((each) => `${each.module}.${each.name} (${each.kind})`);
+  if (imported.length > 0) {
+    throw new Error(`this module imports what this glue, which calls ABI ${READS.abi}, does not hand it: `
+      + imported.join(", "));
+  }
+  const held = new Map(WebAssembly.Module.exports(module).map((each) => [each.name, each.kind]));
+  const behaviors = surface.modules.flatMap((each) => each.behaviors)
+    .filter((behavior) => behavior.export !== undefined)
+    .map((behavior) => [behavior.export as string, "function"] as const);
+  const lacking = [...Object.entries(RUNTIME), ...behaviors]
+    .filter(([name, kind]) => held.get(name) !== kind)
+    .map(([name, kind]) => `${name} (${kind})`);
+  if (lacking.length > 0) {
+    throw new Error(`this module does not export what this glue calls: ${lacking.join(", ")}`);
+  }
 }
 
 /** What the module imports: the one function it reaches out through, under the name it imports it by. */
@@ -188,46 +325,46 @@ function answering(surface: Surface, supplied: Supplied): ReadonlyMap<number, Cr
 function reachedFor(surface: Surface): { readonly named: string; readonly behavior: Behavior }[] {
   return surface.modules.flatMap((module) => module.behaviors
     .filter((behavior) => behavior.reachOut !== undefined)
-    .map((behavior) => ({ named: `${module.name}.${behavior.name}`, behavior })));
-}
-
-/**
- * What the instance exports, refused where it lacks something this glue calls: what the runtime
- * gives every module, and each behavior the surface says is exported. Each is named, as what it
- * should have been, so a module missing one is refused when it is loaded and not on the call that
- * first reaches for it.
- */
-function exported(instance: WebAssembly.Instance, surface: Surface): Exports {
-  const held = instance.exports;
-  const behaviors = surface.modules.flatMap((module) => module.behaviors)
-    .filter((behavior) => behavior.export !== undefined)
-    .map((behavior) => [behavior.export as string, "function"] as const);
-  const lacking = [...Object.entries(RUNTIME), ...behaviors]
-    .filter(([name, kind]) => !isA(held[name], kind))
-    .map(([name, kind]) => `${name} (${kind})`);
-  if (lacking.length > 0) {
-    throw new Error(`this module does not export what this glue calls: ${lacking.join(", ")}`);
-  }
-  return held as unknown as Exports;
+    .map((behavior) => ({ named: behaviorKeyOf(module, behavior), behavior })));
 }
 
 /** What an export of the module is, as far as this glue calls it: a function, or the memory. */
 type Kind = "function" | "memory";
 
-function isA(value: WebAssembly.ExportValue | undefined, kind: Kind): boolean {
-  return kind === "function" ? typeof value === "function" : value instanceof WebAssembly.Memory;
+/**
+ * What identifies the surface a binding is generated from: the SHA-256, as hex, of the bytes the
+ * module carries it as. Two modules whose surfaces differ by anything a binding was written from
+ * have different ones, so a binding generated from one refuses the other rather than calling it
+ * with the numbers and the shapes of the first.
+ */
+export async function surfaceFingerprintOf(surface: Uint8Array<ArrayBuffer>): Promise<string> {
+  return sha256(surface);
 }
 
 /**
- * What identifies a surface: the SHA-256 of what the module carries, as hex.
- *
- * Two modules whose surfaces differ by anything a binding was written from have different ones,
- * and a binding generated from one refuses the other rather than calling it with the numbers and
- * the shapes of the first.
+ * The one fingerprint a binding of this package's representation said it was generated from,
+ * before a binding said the surface and the representation apart: the SHA-256 of the
+ * representation's line and the surface's bytes.
  */
-export async function fingerprintOf(surface: Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", surface));
+async function legacyFingerprintOf(surface: Uint8Array<ArrayBuffer>): Promise<string> {
+  const said = encoder.encode(`representation ${REPRESENTATION}\n`);
+  const written = new Uint8Array(said.length + surface.length);
+  written.set(said);
+  written.set(surface, said.length);
+  return sha256(written);
+}
+
+async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * What a binding generated from the module carrying `surface` says it was generated from: the
+ * surface's fingerprint, and this package's representation.
+ */
+export async function contractOf(surface: Uint8Array<ArrayBuffer>): Promise<BindingContract> {
+  return { surface: await surfaceFingerprintOf(surface), representation: REPRESENTATION };
 }
 
 async function asBytes(source: Source): Promise<BufferSource> {
@@ -239,7 +376,8 @@ async function asBytes(source: Source): Promise<BufferSource> {
 }
 
 /**
- * What the module offers a caller, and the bytes it was carried as.
+ * What the module offers a caller, read as {@link readSurface} reads it, and the bytes it was
+ * carried as.
  *
  * In the module and not beside it: a caller holding the module holds this, and there is no second
  * file to be handed the wrong one of.
@@ -249,13 +387,8 @@ export function surfaceOf(module: WebAssembly.Module): [Surface, Uint8Array<Arra
   if (held.length !== 1) {
     throw new Error(`this module carries ${held.length} ${SURFACE} sections, and the glue reads one`);
   }
-  const bytes = new Uint8Array(held[0]);
-  const surface = JSON.parse(decoder.decode(bytes)) as Surface;
-  if (surface.version !== READS.surface) {
-    throw new Error(`this module's surface is version ${surface.version}, and this glue reads `
-      + `version ${READS.surface}`);
-  }
-  return [surface, bytes];
+  const bytes = new Uint8Array(held[0]!);
+  return [readSurface(bytes), bytes];
 }
 
 /** What the runtime exports in every module, which this glue calls. */
@@ -302,8 +435,8 @@ class Program {
   readonly #surface: Surface;
   readonly #decodable: ReadonlyMap<string, number>;
   readonly #values: Values;
-  /** What each behavior a caller calls answers, by what it is exported as. */
-  readonly #answers: ReadonlyMap<string, Shape>;
+  /** Each behavior a caller calls, by what it is exported as. */
+  readonly #offered: ReadonlyMap<string, Behavior>;
   /**
    * The generation of the last failure record a call was told it ended with.
    *
@@ -318,17 +451,17 @@ class Program {
   constructor(exports: Exports, surface: Surface, values: Values) {
     this.#exports = exports;
     this.#told = exports.__souther_failure_generation();
-    this.#answers = new Map(surface.modules
+    this.#offered = new Map(surface.modules
       .flatMap((module) => module.behaviors)
       .filter((behavior) => behavior.export !== undefined)
-      .map((behavior) => [behavior.export as string, behavior.answers]));
+      .map((behavior) => [behavior.export as string, behavior]));
     this.#values = values;
     this.#surface = surface;
     // Resolved once, by name: the numbers are this module's, and only its own surface says which
     // type each one is.
     this.#decodable = new Map(surface.declarations
       .filter((declared) => declared.decode !== undefined)
-      .map((declared) => [`${declared.module}.${declared.name}`, declared.decode as number]));
+      .map((declared) => [keyOf(declared), declared.decode as number]));
   }
 
   /** What this program offers a caller, as the module says it. */
@@ -355,19 +488,40 @@ class Program {
   }
 
   /**
-   * Calls a behavior.
+   * Calls a behavior with arguments nothing typed, which the model judges: each is handed over as
+   * Raoh reads it, every member it holds included, and the model says what is wrong with it.
    *
    * @param behavior the name the model declares it under, module and all
    * @param args the call's arguments, in the order the behavior declares them
    */
   call<T = unknown>(behavior: string, args: readonly unknown[]): Reading<T> {
+    return this.#called<T>(behavior, () => args);
+  }
+
+  /**
+   * Calls a behavior with values of the types a binding declares for its parameters, which is how
+   * a binding calls it: each is written by its type, as TypeScript reads a value of it, a record as
+   * the fields its type declares, a getter's included, and a map as what iterating it gives,
+   * whatever class implements `ReadonlyMap`.
+   *
+   * @param behavior the name the model declares it under, module and all
+   * @param args the call's arguments, in the order the behavior declares them
+   */
+  callTyped<T = unknown>(behavior: string, args: readonly unknown[]): Reading<T> {
+    return this.#called<T>(behavior, (parameters) => args.map((each, at) => {
+      const parameter = parameters[at];
+      return parameter === undefined ? each : this.#values.written(parameter.type, each);
+    }));
+  }
+
+  #called<T>(behavior: string, handed: (parameters: Behavior["parameters"]) => readonly unknown[]): Reading<T> {
     const reach = this.#exports[behavior] as ((at: number, length: number) => [number, number])
       | undefined;
-    const answers = this.#answers.get(behavior);
-    if (reach === undefined || answers === undefined) {
+    const offered = this.#offered.get(behavior);
+    if (reach === undefined || offered === undefined) {
       throw new Error(`${behavior} is not a behavior this program offers`);
     }
-    return this.#crossed(args, reach, answers) as Reading<T>;
+    return this.#crossed(handed(offered.parameters), reach, offered.answers) as Reading<T>;
   }
 
   /**
@@ -405,12 +559,12 @@ class Program {
    * @param type the type, module and all: `cart.Cart`
    */
   formDecoder<T = unknown>(type: string): FormDecoder<T> {
-    return this.#form<T>(type, AS_TYPED);
+    return this.#form<T>(type, false);
   }
 
-  #form<T>(type: string, policy: FormPolicy): FormDecoder<T> {
+  #form<T>(type: string, emptyAsNothing: boolean): FormDecoder<T> {
     const shape = this.#shapeOf(type);
-    return new FormDecoder<T>(this.#read<T>(type, (input) => this.#values.typed(shape, input, policy)),
+    return new FormDecoder<T>(this.#read<T>(type, (input) => this.#values.formed(shape, input, emptyAsNothing)),
       (chosen) => this.#form<T>(type, chosen));
   }
 
@@ -448,22 +602,40 @@ class Program {
     Result<unknown> {
     const exports = this.#exports;
     const mark = exports.__ronto_alloc_mark();
+    let reached: [number, number];
     try {
       const written = encoder.encode(stringify(document));
-      const at = exports.__ronto_alloc(written.length);
+      const at = exports.__ronto_alloc(written.length) >>> 0;
       // After the allocation and not before: growing the memory replaces the buffer, and a view
       // made over the old one writes where nothing will read.
       this.#bytes().set(written, at);
-      const [pointer, length] = reach(at, written.length);
-      const answer = parse(decoder.decode(this.#bytes().subarray(pointer, pointer + length)));
-      if (!(answer instanceof Map)) {
-        throw new Error("the module answered something other than an object");
-      }
-      return answer.has("issues") ? failed(issuesIn(answer)) : { value: this.#values.read(answers, answer.get("value")) };
+      reached = reach(at, written.length);
     } catch (trapped) {
-      throw this.#whyItEnded(trapped);
+      const why = this.#whyItEnded(trapped);
+      this.#reset(mark);
+      throw why;
+    }
+    // The call has returned, so nothing read from here on is why it ended: what the module wrote
+    // is read, and is its answer or a protocol violation, before the arena it is in is given back.
+    try {
+      return answerOf(documentIn(exports.memory, ...reached), (value) => this.#values.read(answers, value));
     } finally {
-      exports.__ronto_alloc_reset(mark);
+      this.#reset(mark);
+    }
+  }
+
+  /**
+   * Gives the arena back to `mark`, once what the call answered has been read out of it.
+   *
+   * What the call came to stands whatever the reset does: an answer already read is the call's
+   * answer, and why a call ended is why it ended. A reset that ends is told nowhere else, so its own
+   * record is marked told here, and is never taken for the ending of a later call.
+   */
+  #reset(mark: number): void {
+    try {
+      this.#exports.__ronto_alloc_reset(mark);
+    } catch (trapped) {
+      this.#whyItEnded(trapped);
     }
   }
 
@@ -476,31 +648,146 @@ class Program {
    * and the record carries a generation, so a trap with one already told (see {@link #told}) is not
    * a Souther abort of this call's: wasm's own, or what a supplied function threw, which goes on as
    * it was thrown.
+   *
+   * Describing never replaces what is described. A record that cannot be read leaves the trap as it
+   * was thrown, and words a reason points at that cannot be read leave the reason with the record's
+   * fields as they are.
    */
   #whyItEnded(trapped: unknown): unknown {
-    const exports = this.#exports;
-    const at = exports.__souther_failure_addr();
-    const words = new DataView(exports.memory.buffer);
-    const generation = words.getUint32(at + FAILURE.generation, true);
-    if (generation === this.#told) {
-      return trapped;
+    let record: FailureRecord;
+    try {
+      const exports = this.#exports;
+      const at = exports.__souther_failure_addr() >>> 0;
+      const words = new DataView(exports.memory.buffer);
+      const generation = words.getUint32(at + FAILURE.generation, true);
+      if (generation === this.#told) {
+        return trapped;
+      }
+      this.#told = generation;
+      record = {
+        reason: words.getUint32(at + FAILURE.reason, true),
+        descriptor: words.getUint32(at + FAILURE.descriptor, true),
+        aux0: words.getBigUint64(at + FAILURE.aux0, true),
+        aux1: words.getBigUint64(at + FAILURE.aux1, true),
+      };
+    } catch (unread) {
+      return new ProtocolViolation("the module's failure record is not in its memory, so why the call ended "
+        + `cannot be read: ${(unread as Error).message}`, { cause: trapped });
     }
-    this.#told = generation;
-    const reason = words.getUint32(at + FAILURE.reason, true);
-    if (reason !== INVALID_HOST_ANSWER) {
-      return new Ended(reason, trapped);
+    try {
+      return this.#endingOf(record, trapped);
+    } catch (unread) {
+      return new UnreadableEnding(record, unread, trapped);
     }
-    // The behavior's name is in static memory and the issues in the arena of the call that ended,
-    // which the caller has not reset yet: each where its word says.
-    const behavior = this.#textAt(words.getBigUint64(at + FAILURE.aux0, true));
-    const issues = issuesIn(parse(this.#textAt(words.getBigUint64(at + FAILURE.aux1, true))));
-    return new InvalidSuppliedAnswer(behavior, issues, trapped);
   }
 
-  /** The text a word of the failure record points at: where it is in the low half, how long in the high. */
-  #textAt(packed: bigint): string {
-    const pointer = Number(packed & 0xffff_ffffn);
-    return decoder.decode(this.#bytes().subarray(pointer, pointer + Number(packed >> 32n)));
+  /**
+   * The ending a record says, with the words its reason points at: the reason a model wrote where
+   * it said a position gets no value, in static memory at `aux0` for `aux1` bytes; and a supplied
+   * function's name and what is wrong with its answer, each packed as where it is in the low half
+   * and how long in the high, the name in static memory and the issues in the arena of the call
+   * that ended, which the caller has not reset yet.
+   *
+   * @throws ProtocolViolation where the reason is none the runtime gives, or the words it points at
+   *   are not what it says they are
+   */
+  #endingOf(record: FailureRecord, trapped: unknown): Ended {
+    if (REASONS[record.reason] === undefined) {
+      throw new ProtocolViolation(`the reason ${record.reason} is none the runtime ends a call with`);
+    }
+    const memory = this.#exports.memory;
+    if (record.reason === UNREACHABLE_REACHED) {
+      return new Ended(record, trapped,
+        textIn(memory, addressOf(record.aux0, "where its words are"), addressOf(record.aux1, "how long they are")));
+    }
+    if (record.reason === INVALID_HOST_ANSWER) {
+      const behavior = textAt(memory, record.aux0);
+      const issues = issuesIn(parse(textAt(memory, record.aux1)));
+      return new InvalidSuppliedAnswer(record, behavior, issues, trapped);
+    }
+    return new Ended(record, trapped);
+  }
+}
+
+/**
+ * A call that ended with a failure record this glue cannot read: a reason the runtime never gives,
+ * or words it points at that are not in the memory or not what the reason says they are. The
+ * record and the trap are kept, as what was found; why the call ended is not told, since what
+ * would tell it is the module's fault.
+ */
+export class UnreadableEnding extends ProtocolViolation {
+  readonly record: FailureRecord;
+
+  constructor(record: FailureRecord, unread: unknown, trapped: unknown) {
+    super(`the module ended the call with a failure record this glue cannot read: ${(unread as Error).message}`,
+      { cause: trapped });
+    this.name = "UnreadableEnding";
+    this.record = record;
+  }
+}
+
+/**
+ * A word of a failure record that holds one place in the memory or one length on its own, as the
+ * wasm32 number it is: refused where it is more than one, since what it was cut to would point at
+ * other bytes than the ones the module meant.
+ */
+function addressOf(word: bigint, what: string): number {
+  if (word < 0n || word > 0xffff_ffffn) {
+    throw new ProtocolViolation(`the failure record says ${what} as ${word}, which no wasm32 memory holds`);
+  }
+  return Number(word);
+}
+
+/** The text a packed word points at: where it is in the low half, how long in the high. */
+function textAt(memory: WebAssembly.Memory, packed: bigint): string {
+  return textIn(memory, Number(packed & 0xffff_ffffn), Number(packed >> 32n));
+}
+
+/**
+ * What a call answered: the value, read by `read`, or the issues. The module answers an object
+ * holding one of the two and nothing else, and anything other than that is refused, as no answer.
+ */
+function answerOf(answer: unknown, read: (value: unknown) => unknown): Result<unknown> {
+  if (!(answer instanceof Map) || answer.size !== 1) {
+    throw new ProtocolViolation("the module answered something other than an object holding either its value or "
+      + "its issues");
+  }
+  if (answer.has("issues")) {
+    return failed(issuesOf(answer.get("issues")));
+  }
+  if (answer.has("value")) {
+    return { value: read(answer.get("value")) };
+  }
+  throw new ProtocolViolation(`the module answered an object holding ${JSON.stringify([...answer.keys()][0])}, `
+    + "where it holds either its value or its issues");
+}
+
+/**
+ * The text the module says is `length` bytes from `pointer`, refused where that is not in its
+ * memory: a view past the end is cut short without a word, and what was read from it would be
+ * another text than the one the module meant. Both are read as the unsigned words wasm has them.
+ */
+function textIn(memory: WebAssembly.Memory, pointer: number, length: number): string {
+  const from = pointer >>> 0;
+  const to = from + (length >>> 0);
+  if (to > memory.buffer.byteLength) {
+    throw new ProtocolViolation(`the module pointed at ${length >>> 0} bytes from ${from}, past the end of its `
+      + `memory at ${memory.buffer.byteLength}`);
+  }
+  try {
+    return decoder.decode(new Uint8Array(memory.buffer, from, to - from));
+  } catch (cause) {
+    throw new ProtocolViolation(`the module pointed at ${to - from} bytes from ${from}, which are not UTF-8`, { cause });
+  }
+}
+
+/** The JSON document a module wrote at `pointer`, read as Raoh reads JSON. */
+function documentIn(memory: WebAssembly.Memory, pointer: number, length: number): unknown {
+  const text = textIn(memory, pointer, length);
+  try {
+    return parse(text);
+  } catch (cause) {
+    throw new ProtocolViolation(`the module wrote what is not JSON: ${(cause as Error).message}`, { cause });
   }
 }
 
@@ -516,20 +803,23 @@ export type { Program };
  * What answers is called once, and its answer put in the module's arena, where the call that reached
  * out reads it: answered with where it is in the low half and how long in the high half.
  */
-function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, exports: Runtime,
+function reachOut(crossings: ReadonlyMap<number, Crossing>, values: Values, typed: boolean, exports: Runtime,
   ordinal: number, at: number, length: number): bigint {
   const crossing = crossings.get(ordinal);
   if (crossing === undefined) {
-    throw new Error(`this program reached out under a number it does not name: ${ordinal}`);
+    throw new ProtocolViolation(`this program reached out under a number it does not name: ${ordinal}`);
   }
   // What is asked is read as the behavior's parameters are, as a value the module answers is.
-  const written = parse(decoder.decode(new Uint8Array(exports.memory.buffer).subarray(at, at + length)));
+  const written = documentIn(exports.memory, at, length);
   const parameters = crossing.behavior.parameters;
   if (!Array.isArray(written) || written.length !== parameters.length) {
-    throw new Error(`${crossing.named} was asked something other than its ${parameters.length} arguments`);
+    throw new ProtocolViolation(`${crossing.named} was asked something other than its ${parameters.length} arguments`);
   }
   const asked = written.map((each, place) => values.read(parameters[place]!.type, each)) as never[];
-  const answer = encoder.encode(stringify(Reflect.apply(crossing.answer, undefined, asked)));
+  // A binding's supplied function answers a value of the binding's types, written by its type as a
+  // typed call's argument is; any other's is handed over as Raoh reads it, for the model to judge.
+  const answered = Reflect.apply(crossing.answer, undefined, asked);
+  const answer = encoder.encode(stringify(typed ? values.written(crossing.behavior.answers, answered) : answered));
   const into = exports.__ronto_alloc(answer.length) >>> 0;
   // Read after allocating: growing the memory leaves the buffer read before it detached.
   new Uint8Array(exports.memory.buffer).set(answer, into);
@@ -556,9 +846,9 @@ class ModuleDecoder<T> extends Decoder<T> {
  * read beyond what the text spells.
  */
 export class FormDecoder<T> extends ModuleDecoder<T> {
-  readonly #chosen: (policy: FormPolicy) => FormDecoder<T>;
+  readonly #chosen: (emptyAsNothing: boolean) => FormDecoder<T>;
 
-  constructor(read: (input: unknown) => Reading<T>, chosen: (policy: FormPolicy) => FormDecoder<T>) {
+  constructor(read: (input: unknown) => Reading<T>, chosen: (emptyAsNothing: boolean) => FormDecoder<T>) {
     super(read);
     this.#chosen = chosen;
   }
@@ -569,6 +859,6 @@ export class FormDecoder<T> extends ModuleDecoder<T> {
    * empty string. An empty box where a value is required is still handed over as it is.
    */
   emptyAsNothing(): FormDecoder<T> {
-    return this.#chosen({ emptyAsNothing: true });
+    return this.#chosen(true);
   }
 }

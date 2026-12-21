@@ -2,7 +2,8 @@ package souther.wasm.link;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.function.UnaryOperator;
+import java.util.function.BinaryOperator;
+import java.util.function.Consumer;
 import souther.compiler.abort.AbortKind;
 import souther.wasm.abi.WasmAbortMapping;
 import souther.wasm.abi.WasmFault;
@@ -36,57 +37,64 @@ public final class WitText {
         }
 
         StringBuilder out = new StringBuilder("package root:component;\n\nworld program {\n");
-        for (String module : asked.keySet()) {
-            out.append("  import ").append(path(Component.askedUnder(module))).append(";\n");
-        }
-        for (String module : offering.behaviors().keySet()) {
-            out.append("  export ").append(path(Component.offeredAs(module))).append(";\n");
-        }
-        for (String module : offering.readable().keySet()) {
-            out.append("  export ").append(path(Component.readAs(module))).append(";\n");
-        }
+        each(asked, Component::askedUnder, path -> out.append("  import ").append(path).append(";\n"));
+        each(offering.behaviors(), Component::offeredAs,
+                path -> out.append("  export ").append(path).append(";\n"));
+        each(offering.readable(), Component::readAs,
+                path -> out.append("  export ").append(path).append(";\n"));
         out.append("}\n");
-        packageOf(out, ASKED, asked, Component::askedUnder, TAKES, false);
-        packageOf(out, UNDER, offering.behaviors(), Component::offeredAs, TAKES, true);
-        packageOf(out, READ_UNDER, offering.readable(), Component::readAs, GIVEN, true);
+        packages(out, asked, Component::askedUnder, Component.CALL, TAKES, false);
+        packages(out, offering.behaviors(), Component::offeredAs, Component.CALL, TAKES, true);
+        packages(out, offering.readable(), Component::readAs, Component.READ, GIVEN, true);
         return out.toString();
     }
 
+    /** Hands on the path of each function's interface, its name escaped, in the order given. */
+    private static void each(Map<String, Map<String, String>> modules,
+            BinaryOperator<String> interfaceOf, Consumer<String> written) {
+        modules.forEach((module, declared) -> declared.keySet().forEach(
+                each -> written.accept(path(interfaceOf.apply(module, each)))));
+    }
+
     /**
-     * The interfaces of one package, which is one per Souther module with anything in it.
+     * The packages of one kind of function, one per Souther module with any, each holding an
+     * interface per function: the function under the one name its kind calls it, and what it
+     * answers when it ends.
      *
      * @param ends whether a call of one of these functions can end, which the component's own
      *     functions answer as their {@code err}; what a program reaches out for answers a string
      */
-    private static void packageOf(StringBuilder out, String held,
-            Map<String, Map<String, String>> modules, UnaryOperator<String> exportedAs,
-            String takes, boolean ends) {
-        if (modules.isEmpty()) {
-            return;
-        }
+    private static void packages(StringBuilder out, Map<String, Map<String, String>> modules,
+            BinaryOperator<String> interfaceOf, String called, String takes, boolean ends) {
         String answers = ends ? "result<string, " + Component.ENDED + ">" : "string";
-        out.append("\npackage ").append(held).append(" {\n");
         for (Map.Entry<String, Map<String, String>> module : modules.entrySet()) {
-            String exported = exportedAs.apply(module.getKey());
-            out.append("  interface ").append(named(exported.substring(exported.indexOf('/') + 1)))
-                    .append(" {\n");
-            if (ends) {
-                for (Component.Declared record : Component.RECORDS) {
-                    out.append("    record ").append(record.name()).append(" { ")
-                            .append(record.fields().stream()
-                                    .map(field -> field.name() + ": " + written(field.held()))
-                                    .collect(java.util.stream.Collectors.joining(", ")))
-                            .append(" }\n");
+            String held = null;
+            for (String declared : module.getValue().keySet()) {
+                String path = path(interfaceOf.apply(module.getKey(), declared));
+                if (held == null) {
+                    held = path.substring(0, path.indexOf('/'));
+                    out.append("\npackage ").append(held).append(path, path.indexOf('@'),
+                            path.length()).append(" {\n");
                 }
-            }
-            for (String crossing : Component.namesIn(
-                    module.getKey(), module.getValue(), ends).values()) {
-                out.append("    ").append(named(crossing)).append(": func(").append(takes)
+                out.append("  interface ").append(path, path.indexOf('/') + 1, path.indexOf('@'))
+                        .append(" {\n");
+                if (ends) {
+                    for (Component.Declared record : Component.RECORDS) {
+                        out.append("    record ").append(record.name()).append(" { ")
+                                .append(record.fields().stream()
+                                        .map(field -> field.name() + ": " + written(field.held()))
+                                        .collect(java.util.stream.Collectors.joining(", ")))
+                                .append(" }\n");
+                    }
+                }
+                out.append("    ").append(called).append(": func(").append(takes)
                         .append(": string) -> ").append(answers).append(";\n");
+                out.append("  }\n");
             }
-            out.append("  }\n");
+            if (held != null) {
+                out.append("}\n");
+            }
         }
-        out.append("}\n");
     }
 
     /**
@@ -110,18 +118,11 @@ public final class WitText {
         return switch (held) {
             case Component.Held.Text text -> "string";
             case Component.Held.Number number -> "u32";
+            case Component.Held.Word word -> "u64";
+            case Component.Held.OptionalText said -> "option<string>";
             case Component.Held.Optional optional -> "option<" + optional.record() + ">";
         };
     }
-
-    /** The package a module's own behaviors are offered in. */
-    private static final String UNDER = "souther:program";
-
-    /** The package what a program reaches out for is asked for in. */
-    private static final String ASKED = "souther:reached";
-
-    /** The package the types a caller may read a value of are read in. */
-    private static final String READ_UNDER = "souther:decode";
 
     /** What a behavior takes. */
     private static final String TAKES = "arguments";
@@ -134,16 +135,20 @@ public final class WitText {
      * are the runtime's numbers, put in from where they are numbered rather than written again.
      */
     public static final String PREAMBLE = """
-            // What a Souther program offers. A behavior takes the arguments of one call as a JSON
+            // What a Souther program offers. A behavior is an interface of its own, in a package of
+            // its module, and call is its function: it takes the arguments of one call as a JSON
             // array and answers a JSON object: either {"value": ...} or {"issues": [...]}, where an
-            // issue names where in the arguments it is about. A function of souther:decode takes
-            // one value of its type as JSON and answers the same way, an issue naming where in the
-            // value it is about. Nothing else crosses — the shape of what goes in and comes back
-            // is the model's, and it is written in Souther, not here.
+            // issue names where in the arguments it is about. The decode of an interface under
+            // souther:decode takes one value of the type the interface is called after as JSON and
+            // answers the same way, an issue naming where in the value it is about. Nothing else
+            // crosses — the shape of what goes in and comes back is the model's, and it is written
+            // in Souther, not here.
             //
-            // Either answer is the ok of a result. Its err is a call the runtime ended, with the
-            // reason a core module's abort record holds: %d for arguments that are not JSON, %d for
-            // a division by zero, and the rest as the runtime's ABI lists them. %d is a function
+            // Either answer is the ok of a result. Its err is a call the runtime ended, with what a
+            // core module's abort record holds: the reason — %s for arguments that are not JSON, %s
+            // for a division by zero, and the rest as the runtime's ABI lists them — the descriptor
+            // of the type it is about, and the two words the reason carries. %s is a position the
+            // model said gets no value; then said is what the model wrote there. %s is a function
             // this component imports answering something other than its behavior's type; then
             // invalid-answer names the behavior and says what is wrong with the answer, as issues
             // naming where in it each is. The instance can be called again after one. A trap is a
@@ -151,6 +156,7 @@ public final class WitText {
             // memory, which fail before the call begins.
             """.formatted(WasmFault.MALFORMED_JSON.code(),
                     WasmAbortMapping.representationOf(AbortKind.DIVISION_BY_ZERO),
+                    WasmAbortMapping.representationOf(AbortKind.UNREACHABLE_REACHED),
                     WasmFault.INVALID_HOST_ANSWER.code());
 
     /**

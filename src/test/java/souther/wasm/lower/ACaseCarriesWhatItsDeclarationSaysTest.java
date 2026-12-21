@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -92,11 +91,11 @@ class ACaseCarriesWhatItsDeclarationSaysTest {
     void aNewtypeCaseIsReadAndWrittenWithWhatItWrapsUnderItsOwnKey() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "carried.echo", "[{\"type\":\"Code\",\"value\":2}]"))
+        assertThat(module.answerOf("carried.echo", "[{\"type\":\"Code\",\"value\":2}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Code\",\"value\":2}}");
-        assertThat(answerOf(module, "carried.echo", "[{\"type\":\"Missing\"}]"))
+        assertThat(module.answerOf("carried.echo", "[{\"type\":\"Missing\"}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Missing\"}}");
-        assertThat(answerOf(module, "carried.opened", "[{\"type\":\"Code\",\"value\":5}]"))
+        assertThat(module.answerOf("carried.opened", "[{\"type\":\"Code\",\"value\":5}]"))
                 .isEqualTo("{\"value\":5}");
     }
 
@@ -104,21 +103,21 @@ class ACaseCarriesWhatItsDeclarationSaysTest {
     void twoValuesOfANewtypeCaseAreAsEqualAsWhatTheyWrap() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "carried.distinct",
+        assertThat(module.answerOf("carried.distinct",
                 "[[{\"type\":\"Code\",\"value\":1},{\"type\":\"Code\",\"value\":2},"
                         + "{\"type\":\"Code\",\"value\":1},{\"type\":\"Missing\"}]]"))
                 .isEqualTo("{\"value\":3}");
         // A Code beside a Key is the Key it is, compared as one and not opened to its number.
-        assertThat(answerOf(module, "carried.made", "[1]")).isEqualTo("{\"value\":[2,2,0,1,1]}");
+        assertThat(module.answerOf("carried.made", "[1]")).isEqualTo("{\"value\":[2,2,0,1,1]}");
     }
 
     @Test
     void aPrimitiveABehaviorAnswersAmongCasesKeepsItsOwnFormUnderItsOwnKey() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "carried.answered", "[3]"))
+        assertThat(module.answerOf("carried.answered", "[3]"))
                 .isEqualTo("{\"value\":{\"type\":\"Int\",\"value\":3}}");
-        assertThat(answerOf(module, "carried.answered", "[0]"))
+        assertThat(module.answerOf("carried.answered", "[0]"))
                 .isEqualTo("{\"value\":{\"type\":\"Missing\"}}");
     }
 
@@ -133,23 +132,16 @@ class ACaseCarriesWhatItsDeclarationSaysTest {
         Running module = compiled();
 
         // 1 and nothing: x is 1, y is Missing.
-        assertThat(answerOf(module, "carried.primitives", "[1]"))
+        assertThat(module.answerOf("carried.primitives", "[1]"))
                 .isEqualTo("{\"value\":[2,1,2,0,0]}");
         // 7 and 7: both are 7.
-        assertThat(answerOf(module, "carried.primitives", "[7]"))
+        assertThat(module.answerOf("carried.primitives", "[7]"))
                 .isEqualTo("{\"value\":[2,1,1,1,1]}");
-        assertThat(answerOf(module, "carried.amounts", "[2]")).isEqualTo("{\"value\":[1,1]}");
-        assertThat(answerOf(module, "carried.amounts", "[3]")).isEqualTo("{\"value\":[1,2]}");
+        assertThat(module.answerOf("carried.amounts", "[2]")).isEqualTo("{\"value\":[1,1]}");
+        assertThat(module.answerOf("carried.amounts", "[3]")).isEqualTo("{\"value\":[1,2]}");
     }
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(SOURCE))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

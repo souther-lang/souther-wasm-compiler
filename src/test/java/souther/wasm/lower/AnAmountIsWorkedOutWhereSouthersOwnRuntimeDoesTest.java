@@ -3,7 +3,6 @@ package souther.wasm.lower;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.runtime.DecimalMath;
@@ -11,7 +10,6 @@ import souther.runtime.HALF_UP;
 import souther.runtime.Representations;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * Working an amount out, against Souther's own account of what that comes to.
@@ -35,13 +33,13 @@ class AnAmountIsWorkedOutWhereSouthersOwnRuntimeDoesTest {
             for (String right : AMOUNTS) {
                 BigDecimal a = new BigDecimal(left);
                 BigDecimal b = new BigDecimal(right);
-                assertThat(answerOf(module, "pricing.sum", "[" + left + "," + right + "]"))
+                assertThat(module.answerOf("pricing.sum", "[" + left + "," + right + "]"))
                         .describedAs(left + " + " + right)
                         .isEqualTo(written(DecimalMath.add(a, b)));
-                assertThat(answerOf(module, "pricing.difference", "[" + left + "," + right + "]"))
+                assertThat(module.answerOf("pricing.difference", "[" + left + "," + right + "]"))
                         .describedAs(left + " - " + right)
                         .isEqualTo(written(DecimalMath.subtract(a, b)));
-                assertThat(answerOf(module, "pricing.product", "[" + left + "," + right + "]"))
+                assertThat(module.answerOf("pricing.product", "[" + left + "," + right + "]"))
                         .describedAs(left + " * " + right)
                         .isEqualTo(written(DecimalMath.multiply(a, b)));
             }
@@ -56,7 +54,7 @@ class AnAmountIsWorkedOutWhereSouthersOwnRuntimeDoesTest {
             for (long places : new long[] {0, 1, 2, 5}) {
                 BigDecimal rounded = new BigDecimal(held)
                         .setScale((int) places, java.math.RoundingMode.HALF_UP);
-                assertThat(answerOf(module, "pricing.rounded",
+                assertThat(module.answerOf("pricing.rounded",
                         "[" + held + "," + places + "]"))
                         .describedAs(held + " at " + places)
                         .isEqualTo(written(rounded));
@@ -68,20 +66,20 @@ class AnAmountIsWorkedOutWhereSouthersOwnRuntimeDoesTest {
     void dividesAtAScaleOrAnswersTheCaseAZeroDivisorIs() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "pricing.shared", "[10,3,4]"))
+        assertThat(module.answerOf("pricing.shared", "[10,3,4]"))
                 .isEqualTo(written((BigDecimal) DecimalMath.divide(
                         new BigDecimal("10"), new BigDecimal("3"), 4, HALF_UP.INSTANCE)));
-        assertThat(answerOf(module, "pricing.shared", "[10,0,4]")).isEqualTo("{\"value\":-1}");
+        assertThat(module.answerOf("pricing.shared", "[10,0,4]")).isEqualTo("{\"value\":-1}");
     }
 
     @Test
     void goesBetweenAWholeNumberAndAnAmount() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "pricing.asAmount", "[7]")).isEqualTo("{\"value\":7}");
-        assertThat(answerOf(module, "pricing.asWhole", "[2.5]")).isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "pricing.asWhole", "[2.4]")).isEqualTo("{\"value\":2}");
-        assertThat(answerOf(module, "pricing.asWhole", "[-2.5]")).isEqualTo("{\"value\":-3}");
+        assertThat(module.answerOf("pricing.asAmount", "[7]")).isEqualTo("{\"value\":7}");
+        assertThat(module.answerOf("pricing.asWhole", "[2.5]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("pricing.asWhole", "[2.4]")).isEqualTo("{\"value\":2}");
+        assertThat(module.answerOf("pricing.asWhole", "[-2.5]")).isEqualTo("{\"value\":-3}");
     }
 
     /** The one form the language writes an amount in, inside the envelope an answer is. */
@@ -123,16 +121,5 @@ class AnAmountIsWorkedOutWhereSouthersOwnRuntimeDoesTest {
 
                 let asWhole (d) = Decimal.toInt(HALF_UP, d)
                 """))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
     }
 }

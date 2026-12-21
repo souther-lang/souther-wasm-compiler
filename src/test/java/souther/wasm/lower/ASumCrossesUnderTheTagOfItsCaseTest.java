@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -39,9 +38,9 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
     void readsACaseByTheTagTheDocumentNamesItWith() {
         Running module = compiled(SHIPPING);
 
-        assertThat(answerOf(module, "shipping.chosen", "[{\"type\": \"Standard\", \"days\": 3}]"))
+        assertThat(module.answerOf("shipping.chosen", "[{\"type\": \"Standard\", \"days\": 3}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Standard\",\"days\":3}}");
-        assertThat(answerOf(module, "shipping.chosen", "[{\"type\": \"Express\", \"fee\": 500}]"))
+        assertThat(module.answerOf("shipping.chosen", "[{\"type\": \"Express\", \"fee\": 500}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Express\",\"fee\":500}}");
     }
 
@@ -49,7 +48,7 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
     void writesNoTagWhereThePlaceIsTheCaseAndNotTheSum() {
         Running module = compiled(SHIPPING);
 
-        assertThat(answerOf(module, "shipping.asStandard", "[{\"days\": 3}]"))
+        assertThat(module.answerOf("shipping.asStandard", "[{\"days\": 3}]"))
                 .isEqualTo("{\"value\":{\"days\":3}}");
     }
 
@@ -59,7 +58,7 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
 
         // The names in code point order, as Raoh's `discriminate` lists them, and not in the order
         // the cases are declared in.
-        assertThat(answerOf(module, "shipping.chosen", "[{\"type\": \"Overnight\"}]")).isEqualTo(
+        assertThat(module.answerOf("shipping.chosen", "[{\"type\": \"Overnight\"}]")).isEqualTo(
                 "{\"issues\":[{\"path\":\"/0/type\",\"code\":\"not_allowed\","
                         + "\"messageKey\":\"not_allowed\","
                         + "\"meta\":{\"allowed\":[\"Express\",\"Standard\"]}}]}");
@@ -69,7 +68,7 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
     void saysSoWhereNothingNamesTheCaseAtAll() {
         Running module = compiled(SHIPPING);
 
-        assertThat(answerOf(module, "shipping.chosen", "[{\"days\": 3}]"))
+        assertThat(module.answerOf("shipping.chosen", "[{\"days\": 3}]"))
                 .contains("\"path\":\"/0/type\"", "\"code\":\"required\"");
     }
 
@@ -77,7 +76,7 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
     void readsTheCasesFieldsAfterTheTagHasChosenIt() {
         Running module = compiled(SHIPPING);
 
-        assertThat(answerOf(module, "shipping.chosen", "[{\"type\": \"Standard\", \"days\": \"three\"}]"))
+        assertThat(module.answerOf("shipping.chosen", "[{\"type\": \"Standard\", \"days\": \"three\"}]"))
                 .contains("\"path\":\"/0/days\"", "\"code\":\"type_mismatch\"", "\"expected\":\"long\"");
     }
 
@@ -98,7 +97,7 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
                 """);
 
         // Nothing to stand beside, so nothing stands beside it.
-        assertThat(answerOf(module, "lighting.shown", "[\"Green\"]"))
+        assertThat(module.answerOf("lighting.shown", "[\"Green\"]"))
                 .isEqualTo("{\"value\":\"Green\"}");
     }
 
@@ -122,7 +121,7 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
                 let chosen (r) = r
                 """);
 
-        assertThat(answerOf(module, "routing.chosen", "[{\"type\": \"Second\", \"n\": 1}]"))
+        assertThat(module.answerOf("routing.chosen", "[{\"type\": \"Second\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":{\"type\":\"Second\",\"n\":1}}");
     }
 
@@ -162,12 +161,5 @@ class ASumCrossesUnderTheTagOfItsCaseTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

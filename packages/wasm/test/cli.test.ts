@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, it } from "node:test";
+import { asked, USAGE } from "../src/command.ts";
 import { compiled } from "./compiled.ts";
 
 const CLI = join(import.meta.dirname, "..", "src", "cli.ts");
@@ -44,8 +45,9 @@ describe("the bindings command", { concurrency: true }, () => {
     assert.match(readFileSync(join(at, "b.ts"), "utf-8"), /import \* as souther from "\.\/glue\.ts";/);
   });
 
-  it("says each part of the line that is wrong, and writes nothing", async () => {
-    const at = mkdtempSync(join(tmpdir(), "souther-bindings-"));
+  // What is wrong with a line is read by a function, asked here of every line; the command is run
+  // once, for what it does with what the function says.
+  it("says each part of the line that is wrong", () => {
     for (const [args, said] of [
       [["m.wasm"], ["-o is required"]],
       [["-o", "b.ts"], ["no module named"]],
@@ -57,14 +59,21 @@ describe("the bindings command", { concurrency: true }, () => {
       [["m.wasm", "-o", "--runtime", "x"], ["-o names no file"]],
       [["m.wasm", "-o", "b.ts", "--runtime", "-x"], ["--runtime names no specifier", "no such option: -x"]],
     ] as const) {
-      const ran = await bindings(at, ...args);
-      assert.equal(ran.status, 2, args.join(" "));
+      const line = asked(args);
+      assert.equal(line.is, "wrong", args.join(" "));
+      const complaints = line.is === "wrong" ? line.complaints.join("\n") : "";
       for (const each of said) {
-        assert.ok(ran.complained.includes(each), `${args.join(" ")}: ${ran.complained}`);
+        assert.ok(complaints.includes(each), `${args.join(" ")}: ${complaints}`);
       }
-      assert.ok(ran.complained.endsWith("[--runtime <specifier>]\n"), "the usage, after what was wrong");
     }
-    for (const written of ["b.ts", "c.ts", "--runtime"]) {
+  });
+
+  it("writes nothing where the line is wrong, and says what is, then the usage", async () => {
+    const at = mkdtempSync(join(tmpdir(), "souther-bindings-"));
+    const ran = await bindings(at, "m.wasm", "-o", "b.ts", "-o", "c.ts");
+    assert.equal(ran.status, 2);
+    assert.equal(ran.complained, `-o is given more than once, and names one file\n${USAGE}`);
+    for (const written of ["b.ts", "c.ts"]) {
       assert.equal(existsSync(join(at, written)), false, written);
     }
   });

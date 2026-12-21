@@ -40,6 +40,7 @@ mod json;
 mod notation;
 mod order;
 mod rational;
+mod run;
 mod temporal;
 mod text;
 mod tree;
@@ -121,7 +122,11 @@ const PAGE: usize = 65536;
 /// before a descriptor came to be twenty-four, two more saying where the index of its names and the
 /// index of its cases are, so a key's field, a tag's case and a value's case are found by one
 /// lookup, and an index is carried only by a type the program asks that of.
-const ABI_VERSION: u32 = 17;
+///
+/// At 18 a component's `ended`, the JSON one and the typed one, carries the whole record — the
+/// reason, the descriptor, both words, and the words the model wrote where it wrote some — so a
+/// component's host is told what a core module's host reads, and the lifted result's words moved.
+const ABI_VERSION: u32 = 18;
 
 /// The address the failure record lives at, filled in by `__souther_runtime_init` — it sits
 /// between the appended static data and the arena, so it is not known until link time.
@@ -168,18 +173,20 @@ pub unsafe extern "C" fn __souther_runtime_init(static_end: u32, primitives: u32
 #[no_mangle]
 pub unsafe extern "C" fn __ronto_alloc(size: u32) -> u32 {
     let start = ARENA_TOP;
-    // Past the last address there is, the end wraps round to a small one and would read as room
-    // already mapped: an arena that ran out has to say so rather than hand out what it already has.
-    let Some(end) = start.checked_add(size as usize) else {
+    // What is handed out spans what a slice may (`run::spans`): an end past the last address there
+    // is wraps round to a small one and would read as room already mapped, and a run longer than an
+    // `isize` counts is no slice however it is reached. An arena asked for either has run out, and
+    // has to say so rather than hand out what it already has.
+    let Some(end) = run::spans(start, size as usize) else {
         __souther_abort(REASON_OUT_OF_MEMORY, 0, size as u64, 0);
     };
-    if end > memory_bytes() {
+    if end as u64 > memory_bytes() {
         // At least as much again as there is, and not only what this allocation is short of. An
         // engine may move all of memory to grow it, so growing by what each allocation lacks makes
         // an arena that climbs a page at a time cost the square of how far it climbs: a call
         // reading a list of sixteen thousand elements took twenty seconds the first time and a
         // fifth of a second after, once memory was wide enough.
-        let short = (end - memory_bytes()).div_ceil(PAGE);
+        let short = (end as u64 - memory_bytes()).div_ceil(PAGE as u64) as usize;
         let wanted = short.max(core::arch::wasm32::memory_size(0));
         if core::arch::wasm32::memory_grow(0, wanted) == usize::MAX
             && core::arch::wasm32::memory_grow(0, short) == usize::MAX
@@ -196,6 +203,15 @@ pub unsafe extern "C" fn __ronto_alloc(size: u32) -> u32 {
 /// know where it began or how far it has got.
 pub(crate) unsafe fn next_free() -> u32 {
     ARENA_TOP as u32
+}
+
+/// Gives back what the arena handed out past `top`, where the last allocation ended past it and
+/// nothing after it is still wanted: text grown in place by doubling ends with room it never wrote.
+pub(crate) unsafe fn give_back_past(top: u32) {
+    let top = top as usize;
+    if top >= ARENA_BASE && top <= ARENA_TOP {
+        ARENA_TOP = top;
+    }
 }
 
 /// The arena's current top, for a caller that means to pop back to it.
@@ -220,37 +236,59 @@ pub unsafe extern "C" fn __ronto_alloc_reset(mark: u32) {
 /// component reads a call's outcome as.
 ///
 /// The canonical ABI reads that result out of an area in this memory rather than off the stack: a
-/// byte saying which case it is, and from the fourth byte on what the case holds.
+/// byte saying which case it is, and from the eighth byte on what the case holds, the `err`'s
+/// words being eight bytes wide.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_lift_area(at: u32, length: u32) -> u32 {
     let area = lifted(LIFTED_ANSWERED);
-    core::ptr::write_unaligned((area + 4) as *mut u32, at);
-    core::ptr::write_unaligned((area + 8) as *mut u32, length);
+    core::ptr::write_unaligned((area + LIFTED_OK_AT) as *mut u32, at);
+    core::ptr::write_unaligned((area + LIFTED_OK_LENGTH) as *mut u32, length);
     area
 }
 
 /// Why the call just ended, as the `err` of the result [`__souther_lift_area`] answers the `ok`
-/// of: `record ended { reason: u32, invalid-answer: option<invalid-answer> }`, where
-/// `record invalid-answer { behavior: string, issues: string }` is there only for
-/// `INVALID_HOST_ANSWER`.
+/// of: `record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>,
+/// invalid-answer: option<invalid-answer> }` — the whole record — where `said` is there only for
+/// `UNREACHABLE_REACHED`, the words the model wrote, and `record invalid-answer { behavior:
+/// string, issues: string }` only for `INVALID_HOST_ANSWER`.
 ///
 /// Read from the record, which is the one place a call's reason is kept: what left the call says
-/// only that it was left. The two strings of an invalid answer are where the record's `aux0` and
-/// `aux1` say, written before the call was left, so nothing is handed out here.
+/// only that it was left. The strings are where the record's `aux0` and `aux1` say, written
+/// before the call was left, so nothing is handed out here.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_lift_ended() -> u32 {
     let area = lifted(LIFTED_ENDED);
+    core::ptr::write_bytes((area + 1) as *mut u8, 0, LIFTED_BYTES - 1);
     let reason = core::ptr::read((FAILURE + OFF_REASON) as *const u32);
-    core::ptr::write_unaligned((area + 4) as *mut u32, reason);
+    let aux0 = core::ptr::read_unaligned((FAILURE + OFF_AUX0) as *const u64);
+    let aux1 = core::ptr::read_unaligned((FAILURE + OFF_AUX1) as *const u64);
+    core::ptr::write_unaligned((area + LIFTED_REASON) as *mut u32, reason);
+    core::ptr::write_unaligned(
+        (area + LIFTED_DESCRIPTOR) as *mut u32,
+        core::ptr::read((FAILURE + OFF_DESCRIPTOR) as *const u32),
+    );
+    core::ptr::write_unaligned((area + LIFTED_AUX0) as *mut u64, aux0);
+    core::ptr::write_unaligned((area + LIFTED_AUX1) as *mut u64, aux1);
+    if reason == REASON_UNREACHABLE_REACHED {
+        core::ptr::write((area + LIFTED_SAID) as *mut u8, 1);
+        core::ptr::write_unaligned((area + LIFTED_SAID_AT) as *mut u32, aux0 as u32);
+        core::ptr::write_unaligned((area + LIFTED_SAID_LENGTH) as *mut u32, aux1 as u32);
+    }
     let invalid = reason == REASON_INVALID_HOST_ANSWER;
-    core::ptr::write((area + 8) as *mut u8, invalid as u8);
+    core::ptr::write((area + LIFTED_INVALID_ANSWER) as *mut u8, invalid as u8);
     if invalid {
-        let behavior = core::ptr::read_unaligned((FAILURE + OFF_AUX0) as *const u64);
-        let issues = core::ptr::read_unaligned((FAILURE + OFF_AUX1) as *const u64);
-        core::ptr::write_unaligned((area + 12) as *mut u32, behavior as u32);
-        core::ptr::write_unaligned((area + 16) as *mut u32, (behavior >> 32) as u32);
-        core::ptr::write_unaligned((area + 20) as *mut u32, issues as u32);
-        core::ptr::write_unaligned((area + 24) as *mut u32, (issues >> 32) as u32);
+        let behavior = aux0;
+        let issues = aux1;
+        core::ptr::write_unaligned((area + LIFTED_BEHAVIOR_AT) as *mut u32, behavior as u32);
+        core::ptr::write_unaligned(
+            (area + LIFTED_BEHAVIOR_LENGTH) as *mut u32,
+            (behavior >> 32) as u32,
+        );
+        core::ptr::write_unaligned((area + LIFTED_ISSUES_AT) as *mut u32, issues as u32);
+        core::ptr::write_unaligned(
+            (area + LIFTED_ISSUES_LENGTH) as *mut u32,
+            (issues >> 32) as u32,
+        );
     }
     area
 }
@@ -260,15 +298,47 @@ const LIFTED_ANSWERED: u8 = 0;
 /// The case of a lifted result that holds why the call ended.
 const LIFTED_ENDED: u8 = 1;
 
-/// Where a lifted result is written: twenty-eight bytes, the larger case's. After the case byte and
-/// its padding, the `ok` is a string's two words; the `err` is the reason, the byte saying whether
-/// there is an invalid answer and its padding, and that answer's two strings.
+// Where each word of a lifted result lies, from the case byte at the start of the area: the
+// canonical ABI's layout of `result<string, ended>`, which a component's host reads, and which
+// `TheLiftedResultLiesWhereTheCanonicalAbiLaysItTest` holds these to.
+/// The `ok`'s string: where it is.
+const LIFTED_OK_AT: u32 = 8;
+/// The `ok`'s string: how long it is.
+const LIFTED_OK_LENGTH: u32 = 12;
+/// The `err`'s reason.
+const LIFTED_REASON: u32 = 8;
+/// The `err`'s descriptor.
+const LIFTED_DESCRIPTOR: u32 = 12;
+/// The `err`'s first word.
+const LIFTED_AUX0: u32 = 16;
+/// The `err`'s second word.
+const LIFTED_AUX1: u32 = 24;
+/// The byte saying whether the `err` carries the words the model wrote.
+const LIFTED_SAID: u32 = 32;
+/// Those words: where they are.
+const LIFTED_SAID_AT: u32 = 36;
+/// Those words: how long they are.
+const LIFTED_SAID_LENGTH: u32 = 40;
+/// The byte saying whether the `err` carries an invalid answer.
+const LIFTED_INVALID_ANSWER: u32 = 44;
+/// The invalid answer's behavior: where its name is.
+const LIFTED_BEHAVIOR_AT: u32 = 48;
+/// The invalid answer's behavior: how long its name is.
+const LIFTED_BEHAVIOR_LENGTH: u32 = 52;
+/// The invalid answer's issues: where they are.
+const LIFTED_ISSUES_AT: u32 = 56;
+/// The invalid answer's issues: how long they are.
+const LIFTED_ISSUES_LENGTH: u32 = 60;
+/// How long a lifted result is: the larger case's, the `err`.
+const LIFTED_BYTES: usize = 64;
+
+/// Where a lifted result is written: [`LIFTED_BYTES`], aligned to eight as the `err`'s words are.
 ///
 /// Static and not the arena's, because writing an outcome must not be able to fail. The call may
 /// have ended because nothing more could be handed out, and answering why by handing something out
 /// would end it a second time, outside anything that would catch it. One area is enough: a
 /// component's caller reads the result before the post-return, and no call begins before that.
-static mut LIFTED: [u32; 7] = [0; 7];
+static mut LIFTED: [u64; LIFTED_BYTES / 8] = [0; LIFTED_BYTES / 8];
 
 /// The result area, saying which case it holds.
 unsafe fn lifted(case: u8) -> u32 {
@@ -468,7 +538,9 @@ pub const REASON_OUT_OF_MEMORY: u32 = 1;
 /// A reset was handed a mark the arena never issued. `aux0` is the mark, `aux1` the top. An ABI
 /// failure by whoever calls this module, not a Souther program's own: `WasmFault::BAD_MARK`.
 pub const REASON_BAD_MARK: u32 = 2;
-/// What was handed in is not one JSON document. `aux0` is where the reading stopped. A boundary
+/// What was handed in is not one JSON document: text that is not JSON, a string that is not UTF-8,
+/// an object naming a member twice, or a run that does not lie in memory. `aux0` is where the
+/// reading stopped. A boundary
 /// failure carrying an argument in, not a Souther program's own: `WasmFault::MALFORMED_JSON`.
 pub const REASON_MALFORMED_JSON: u32 = 3;
 /// A value whose tag nothing here knows. What a decoder was handed never reaches this: a value is
@@ -492,7 +564,8 @@ pub const REASON_DIVISION_BY_ZERO: u32 = 6;
 /// reached a state the checker settled it never would: a match or an attempted construction fell
 /// through every arm it lowered, or an ordinal this module was handed names no case the compiler
 /// and this crate agreed on — a compiler bug or an ABI mismatch, never a Souther program's own
-/// abort. `WasmFault::BACKEND_INVARIANT_BROKEN`.
+/// abort. A panic in this crate ends a call so too, with nothing in `descriptor`, `aux0` or `aux1`.
+/// `WasmFault::BACKEND_INVARIANT_BROKEN`.
 pub const REASON_BACKEND_INVARIANT_BROKEN: u32 = 7;
 /// A value was made inside a behavior that its type says nothing may be. `aux0` is which of the
 /// type's invariants it breaks. Represents `AbortKind::INVARIANT_NOT_HELD`.
@@ -507,9 +580,10 @@ pub const REASON_UNREACHABLE_REACHED: u32 = 9;
 /// `toExclusive` before `fromInclusive`. `aux0`/`aux1` are what was asked for.
 /// Represents `AbortKind::INVALID_BOUNDS`.
 pub const REASON_INVALID_BOUNDS: u32 = 10;
-/// A behavior's `ensures` did not hold of what it answered. Not yet raised by this crate — nothing
-/// lowered here emits an `ensures` check (see the Java `WasmCompiler`) — reserved here so the
-/// number is fixed before anything does. Represents `AbortKind::ENSURES_NOT_HELD`.
+/// A behavior's `ensures` did not hold of what it answered, whether the answer came from its body
+/// or from a host. Raised by generated code, at the entry every call of the behavior goes through
+/// (the Java `WasmCompiler`), with nothing in `descriptor`, `aux0` or `aux1`. Represents
+/// `AbortKind::ENSURES_NOT_HELD`.
 pub const REASON_ENSURES_NOT_HELD: u32 = 11;
 /// A caller asked to read a value as a type under a number the module gives no type. `aux0` is
 /// the number, `aux1` how many the module gives. Raised by generated code, and an ABI failure by
@@ -608,7 +682,7 @@ pub(crate) unsafe fn alloc_aligned(size: u32, align: u32) -> u32 {
 /// `count` words from the arena, as a slice: a slice of `u32` has to begin at a multiple of four,
 /// which [`alloc`] does not.
 pub(crate) unsafe fn alloc_words(count: usize) -> &'static mut [u32] {
-    core::slice::from_raw_parts_mut(alloc_aligned(room(0, count as u32, 4), 4) as usize as *mut u32, count)
+    run::words(count)
 }
 
 /// Ending the call, for this crate's own modules.
@@ -620,13 +694,23 @@ fn align_up(n: usize) -> usize {
     (n + ALIGN - 1) & !(ALIGN - 1)
 }
 
-fn memory_bytes() -> usize {
-    core::arch::wasm32::memory_size(0) * PAGE
+/// How many bytes of memory there are, counted past the thirty-two bits an address is: memory may
+/// grow to the 65,536 pages wasm32 has, which is 2^32 bytes, and counted as an address that is 0.
+pub(crate) fn memory_bytes() -> u64 {
+    core::arch::wasm32::memory_size(0) as u64 * PAGE as u64
 }
 
-/// `panic = "abort"` leaves this unreachable in a release build; it is here because a `no_std`
-/// crate does not link without it.
+/// A panic in this crate ends the call as `BACKEND_INVARIANT_BROKEN`, with the record written, as
+/// every other state this crate's code holds cannot happen does: `panic = "abort"` makes a panic
+/// end the call rather than unwind, and does not make one impossible — an index past the end of a
+/// slice, or an `unwrap` of nothing. Before the record has a place there is nowhere to write it,
+/// and the module traps as it is being instantiated.
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {
-    core::arch::wasm32::unreachable()
+    unsafe {
+        if FAILURE == 0 {
+            core::arch::wasm32::unreachable()
+        }
+        __souther_abort(REASON_BACKEND_INVARIANT_BROKEN, 0, 0, 0)
+    }
 }

@@ -2,23 +2,14 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.dylibso.chicory.runtime.HostFunction;
-import com.dylibso.chicory.runtime.ImportValues;
-import com.dylibso.chicory.runtime.Instance;
-import com.dylibso.chicory.wasm.ChicoryException;
-import com.dylibso.chicory.wasm.Parser;
-import com.dylibso.chicory.wasm.types.ValType;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
+import souther.wasm.Running;
 import souther.wasm.abi.FailureCause;
 import souther.wasm.abi.FailureRecord;
-import souther.wasm.abi.RuntimeAbi;
 import souther.wasm.abi.WasmFault;
 
 /**
@@ -227,76 +218,31 @@ class AnInjectedBehaviorIsTheHostsToImplementTest {
     /** A module with something outside standing behind the behaviors the model did not write. */
     private static final class Host {
 
-        private final Instance instance;
+        private Running running;
         private int tries;
 
-        private Host(Instance instance) {
-            this.instance = instance;
-        }
-
         static Host answering(String source, Function<String, String> implementation) {
-            byte[] module = Compiled.module(Compiled.program(List.of(source)));
-            Host[] holder = new Host[1];
-            HostFunction crossing = new HostFunction(
-                    RuntimeAbi.IMPORT_MODULE,
-                    RuntimeAbi.IMPORT_HOST_CALL,
-                    List.of(ValType.I32, ValType.I32, ValType.I32),
-                    List.of(ValType.I64),
-                    (instance, arguments) -> {
-                        holder[0].tries++;
-                        String written = new String(
-                                instance.memory().readBytes((int) arguments[1], (int) arguments[2]),
-                                StandardCharsets.UTF_8);
-                        byte[] answer = implementation.apply(written)
-                                .getBytes(StandardCharsets.UTF_8);
-                        long into = instance.export(RuntimeAbi.ALLOC).apply(answer.length)[0];
-                        instance.memory().write((int) into, answer);
-                        return new long[] {(into & 0xffff_ffffL) | ((long) answer.length << 32)};
+            Host host = new Host();
+            host.running = Running.answeredBy(Compiled.module(Compiled.program(List.of(source))),
+                    (reachOut, arguments) -> {
+                        host.tries++;
+                        return implementation.apply(arguments);
                     });
-            holder[0] = new Host(Instance.builder(Parser.parse(module))
-                    .withImportValues(ImportValues.builder().addFunction(crossing).build())
-                    .build());
-            return holder[0];
+            return host;
         }
 
         int tries() {
             return tries;
         }
 
-        /** The text a record's word points at: where it is in the low half, how long in the high. */
-        private String textAt(long packed) {
-            return new String(instance.memory().readBytes((int) packed, (int) (packed >>> 32)),
-                    StandardCharsets.UTF_8);
-        }
-
         /** A call that ended rather than answer, and the arena it took handed back. */
         Ending endingOf(String export, String arguments) {
-            int snapshot = (int) instance.export(RuntimeAbi.FAILURE_GENERATION).apply()[0];
-            int mark = (int) instance.export(RuntimeAbi.ALLOC_MARK).apply()[0];
-            try {
-                String answered = answerOf(export, arguments);
-                throw new AssertionError(export + " answered " + answered + " rather than ending");
-            } catch (ChicoryException trapped) {
-                int at = (int) instance.export(RuntimeAbi.FAILURE_ADDR).apply()[0];
-                FailureRecord record = FailureRecord.read(ByteBuffer
-                        .wrap(instance.memory().readBytes(at, RuntimeAbi.FAILURE_BYTES))
-                        .order(ByteOrder.LITTLE_ENDIAN), 0);
-                assertThat(record.describesTrapAfter(snapshot)).isTrue();
-                String behavior = textAt(record.aux0());
-                String issues = textAt(record.aux1());
-                instance.export(RuntimeAbi.ALLOC_RESET).apply(mark);
-                return new Ending(record, behavior, issues);
-            }
+            return running.endingOf(export, arguments, record -> new Ending(record,
+                    running.textOf(record.aux0()), running.textOf(record.aux1())));
         }
 
         String answerOf(String export, String arguments) {
-            byte[] utf8 = arguments.getBytes(StandardCharsets.UTF_8);
-            int address = (int) instance.export(RuntimeAbi.ALLOC).apply(utf8.length)[0];
-            instance.memory().write(address, utf8);
-            long[] answer = instance.export(export).apply(address, utf8.length);
-            return new String(
-                    instance.memory().readBytes((int) answer[0], (int) answer[1]),
-                    StandardCharsets.UTF_8);
+            return running.answerOf(export, arguments);
         }
     }
 }

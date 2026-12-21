@@ -2,14 +2,12 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.temporal.TemporalForms;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * A moment on the timeline, against what an outside timestamp says one is.
@@ -153,14 +151,6 @@ class AMomentIsWhatATimestampSaysTest {
     }
 
     private static String answerOf(Running module, String export, String arguments) {
-        String written = "[" + arguments + "]";
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(written);
-        long[] answer = module.callWithString(
-                export, address, written.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
+        return module.answerOf(export, "[" + arguments + "]");
     }
 }

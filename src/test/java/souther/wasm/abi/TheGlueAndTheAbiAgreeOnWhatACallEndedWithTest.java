@@ -64,6 +64,16 @@ class TheGlueAndTheAbiAgreeOnWhatACallEndedWithTest {
                 .containsEntry("aux1", RuntimeAbi.FAILURE_OFF_AUX1);
     }
 
+    @Test
+    void everyReasonTheGlueReadsWordsForIsTheOneThatPointsAtThem() {
+        Map<String, Integer> named = numbersIn("const ([A-Z_]+) = (\\d+);");
+
+        assertThat(named)
+                .containsEntry("UNREACHABLE_REACHED",
+                        WasmAbortMapping.representationOf(AbortKind.UNREACHABLE_REACHED))
+                .containsEntry("INVALID_HOST_ANSWER", WasmFault.INVALID_HOST_ANSWER.code());
+    }
+
     /** What the glue writes down, as a name against a number, however it spells the pair. */
     private static Map<String, Integer> numbersIn(String written) {
         Map<String, Integer> found = new LinkedHashMap<>();

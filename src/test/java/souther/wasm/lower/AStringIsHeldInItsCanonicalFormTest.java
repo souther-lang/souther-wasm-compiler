@@ -2,13 +2,11 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.runtime.Strings;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * A {@code String} is held in NFC, however it arrived and however it was made.
@@ -62,9 +60,12 @@ class AStringIsHeldInItsCanonicalFormTest {
     void keysAMapByTheCanonicalForm() {
         Running module = compiled();
 
-        // Two member names that spell one String once it is let in are one key, and the document's
-        // last one stands, as two member names spelled the same way would.
+        // Two member names that spell one String once it is let in are one key, which the map
+        // refuses at the later name rather than keep one of the two values, as the JVM refuses it.
         assertThat(answerOf(module, "holding.keys", "{\"é\":1,\"é\":2}"))
+                .startsWith("{\"issues\":[{\"path\":\"/0/é\",\"code\":\"duplicate_key\"");
+        // Either alone is the canonical key.
+        assertThat(answerOf(module, "holding.keys", "{\"é\":2}"))
                 .isEqualTo(value("{" + quoted("é") + ":2}"));
     }
 
@@ -99,14 +100,6 @@ class AStringIsHeldInItsCanonicalFormTest {
     }
 
     private static String answerOf(Running module, String export, String arguments) {
-        String written = "[" + arguments + "]";
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(written);
-        long[] answer = module.callWithString(
-                export, address, written.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
+        return module.answerOf(export, "[" + arguments + "]");
     }
 }

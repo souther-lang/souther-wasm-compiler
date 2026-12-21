@@ -34,8 +34,8 @@ class AnAttemptedConstructionBranchesOnWhatMustHoldTest {
                 let doubled (x) = if Positive { n = x } as p then p.n + p.n else -1
                 """);
 
-        assertThat(answerOf(module, "counting.doubled", "[3]")).isEqualTo("{\"value\":6}");
-        assertThat(answerOf(module, "counting.doubled", "[0]")).isEqualTo("{\"value\":-1}");
+        assertThat(module.answerOf("counting.doubled", "[3]")).isEqualTo("{\"value\":6}");
+        assertThat(module.answerOf("counting.doubled", "[0]")).isEqualTo("{\"value\":-1}");
     }
 
     @Test
@@ -54,9 +54,9 @@ class AnAttemptedConstructionBranchesOnWhatMustHoldTest {
                          | high -> -2
                 """);
 
-        assertThat(answerOf(module, "ranging.placed", "[5]")).isEqualTo("{\"value\":5}");
-        assertThat(answerOf(module, "ranging.placed", "[0]")).isEqualTo("{\"value\":-1}");
-        assertThat(answerOf(module, "ranging.placed", "[20]")).isEqualTo("{\"value\":-2}");
+        assertThat(module.answerOf("ranging.placed", "[5]")).isEqualTo("{\"value\":5}");
+        assertThat(module.answerOf("ranging.placed", "[0]")).isEqualTo("{\"value\":-1}");
+        assertThat(module.answerOf("ranging.placed", "[20]")).isEqualTo("{\"value\":-2}");
     }
 
     @Test
@@ -69,7 +69,7 @@ class AnAttemptedConstructionBranchesOnWhatMustHoldTest {
                 let only (x) = if x > 0 then x else unreachable "a count is never under one"
                 """);
 
-        assertThat(answerOf(module, "counting.only", "[3]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("counting.only", "[3]")).isEqualTo("{\"value\":3}");
 
         FailureRecord record = endOf(module, "counting.only", "[0]");
         assertThat(record.cause()).contains(new FailureCause.Language(AbortKind.UNREACHABLE_REACHED));
@@ -86,7 +86,7 @@ class AnAttemptedConstructionBranchesOnWhatMustHoldTest {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             FailureRecord record = module.failureRecord();
@@ -98,12 +98,5 @@ class AnAttemptedConstructionBranchesOnWhatMustHoldTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

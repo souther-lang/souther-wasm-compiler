@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ended, InvalidSuppliedAnswer, load } from "../src/index.ts";
+import { contractOf, Ended, InvalidSuppliedAnswer, load, surfaceOf } from "../src/index.ts";
 import { compiled } from "./compiled.ts";
 
 const PROBE = `module example.probe exposing (Id, Title, Row, storeRow, readRows, rowCount, titleOf)
@@ -85,6 +85,32 @@ describe("reaching out", () => {
     assert.equal(rows.length, 1);
   });
 
+  // A binding's supplied function answers a value of its types, written by its type as a typed
+  // call's argument is, so a field a getter answers is part of the answer. Anything else supplied
+  // is typed by no one and handed over as Raoh reads it, an object's own properties.
+  it("hands the module a field a getter answers where a binding supplied the function", async () => {
+    const { bytes } = await compiled(PROBE);
+    const [, held] = surfaceOf(await WebAssembly.compile(bytes));
+    class Stored {
+      readonly id = 1n;
+      readonly named: string;
+      constructor(named: string) {
+        this.named = named;
+      }
+      get title() {
+        return this.named;
+      }
+    }
+    const supplied = {
+      "example.probe.storeRow": (title: string) => new Stored(title),
+      "example.probe.readRows": () => [],
+    };
+    const typed = await load(bytes, supplied, await contractOf(held));
+    assert.deepEqual(typed.call("example.probe.storeRow", ["milk"]).value, { id: 1n, title: "milk" });
+    const untyped = await load(bytes, supplied);
+    assert.throws(() => untyped.call("example.probe.storeRow", ["milk"]), InvalidSuppliedAnswer);
+  });
+
   it("reads a list longer than one row once", async () => {
     const { bytes } = await compiled(PROBE);
     const { supplied } = store();
@@ -137,6 +163,35 @@ describe("reaching out", () => {
     assert.equal(program.arenaTop(), top);
     assert.deepEqual(program.call("example.probe.storeRow", ["milk"]).value, { id: 1n, title: "milk" });
     assert.equal(rows.length, 1);
+  });
+
+  // An answer of its type is then held to what its behavior ensures, as a body's is: one that
+  // does not keep it ends the call for the reason the language gives, and it is not the supplied
+  // function's answer being outside its type.
+  it("ends the call where an answer does not keep what its behavior ensures, and answers the next", async () => {
+    const { bytes } = await compiled(`module example.kept
+
+behavior next : (n: Int) -> Int
+    ensures larger = value > n
+
+behavior asked : (n: Int) -> Int depends on next
+
+let asked (n, next) = next(n) + 0
+`);
+    let answer = 3n;
+    const program = await load(bytes, { "example.kept.next": () => answer });
+    let ended: unknown;
+    try {
+      program.call("example.kept.asked", [3n]);
+    } catch (thrown) {
+      ended = thrown;
+    }
+    assert.ok(ended instanceof Ended, `ended with ${String(ended)}`);
+    assert.ok(!(ended instanceof InvalidSuppliedAnswer));
+    assert.equal(ended.reason, 11);
+    assert.equal(ended.descriptor, 0);
+    answer = 4n;
+    assert.deepEqual(program.call("example.kept.asked", [3n]), { value: 4n });
   });
 
   describe("an answer that is not of its behavior's type", () => {

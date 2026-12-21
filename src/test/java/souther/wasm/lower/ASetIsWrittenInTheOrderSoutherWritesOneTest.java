@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -105,7 +104,7 @@ class ASetIsWrittenInTheOrderSoutherWritesOneTest {
     /** What the module answers for a set written with those members, as its array alone. */
     private static String arrayOf(Running module, String export, List<String> members) {
         String written = "[{\"all\": [" + String.join(",", members) + "]}]";
-        String answer = answerOf(module, export, written);
+        String answer = module.answerOf(export, written);
         return answer.substring(answer.indexOf('['), answer.lastIndexOf(']') + 1);
     }
 
@@ -216,10 +215,10 @@ class ASetIsWrittenInTheOrderSoutherWritesOneTest {
                 .toString();
         String twice = Representations.canonicalNumber(new java.math.BigDecimal("2E+2147483648"))
                 .toString();
-        assertThat(answerOf(module, "own.edge", "[1E+1073741824, 1E+1073741824]"))
+        assertThat(module.answerOf("own.edge", "[1E+1073741824, 1E+1073741824]"))
                 .isEqualTo("{\"value\":{\"all\":[" + least + "," + twice + "]}}");
 
-        String tall = answerOf(module, "own.deep", "[300]");
+        String tall = module.answerOf("own.deep", "[300]");
         assertThat(tall).startsWith("{\"value\":{\"all\":[{\"below\":[]},{\"below\":[{");
 
         assertWrittenInTheJvmsOrder(module, "own.echoWords",
@@ -228,7 +227,7 @@ class ASetIsWrittenInTheOrderSoutherWritesOneTest {
 
     /** That the members come back in the order the JVM's own comparison puts what was written. */
     private static void assertWrittenInTheJvmsOrder(Running module, String export, String members) {
-        String answer = answerOf(module, export, "[{\"all\":" + members + "}]");
+        String answer = module.answerOf(export, "[{\"all\":" + members + "}]");
         JsonNode written = JSON.readTree(answer).get("value").get("all");
         List<Object> asWritten = new ArrayList<>();
         for (JsonNode each : written) {
@@ -279,20 +278,13 @@ class ASetIsWrittenInTheOrderSoutherWritesOneTest {
         // is, so a set given three ways of writing one holds it once and writes it once. Holding
         // them apart would put the same thing in a document twice, since a boundary writes the one
         // form either way.
-        assertThat(answerOf(module, "paying.same", "[{\"all\":[1.5,1.50,1.500]}]"))
+        assertThat(module.answerOf("paying.same", "[{\"all\":[1.5,1.50,1.500]}]"))
                 .isEqualTo("{\"value\":{\"all\":[1.5]}}");
-        assertThat(answerOf(module, "paying.same", "[{\"all\":[0.10,0.1,0.2]}]"))
+        assertThat(module.answerOf("paying.same", "[{\"all\":[0.10,0.1,0.2]}]"))
                 .isEqualTo("{\"value\":{\"all\":[0.1,0.2]}}");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

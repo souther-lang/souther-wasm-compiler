@@ -34,8 +34,8 @@ class EveryTestCompilesThroughCompiledTest {
     private static final Map<String, String> ON_THEIR_OWN = Map.of(
             "souther/wasm/Compiled.java",
             "it is the one way, and asks the compiler for everyone else",
-            "souther/wasm/lower/WhatACallCostsGrowsWithWhatItWasGivenTest.java",
-            "what a call costs is measured on a module that nothing else has been run against",
+            "souther/wasm/lower/AnAnswerKeepsWhatItsBehaviorEnsuresTest.java",
+            "its program calls into a module off a path, which is an input Compiled does not key on",
             "souther/wasm/lower/TheSurfaceChangesOnlyWithItsVersionTest.java",
             "its program reads a module off a path, which is an input Compiled does not key on",
             "souther/wasm/link/ALinkRefusesARuntimeOfAnotherAbiTest.java",

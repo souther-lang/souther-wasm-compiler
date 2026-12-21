@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.dylibso.chicory.wasm.ChicoryException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -45,7 +44,7 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
     void answersWithWhatItRefusedWhereTheValueCameFromOutside() {
         Running module = compiled(COUNTING);
 
-        assertThat(answerOf(module, "counting.same", "[{\"n\": 0}]")).isEqualTo(
+        assertThat(module.answerOf("counting.same", "[{\"n\": 0}]")).isEqualTo(
                 "{\"issues\":[{\"path\":\"/0\",\"code\":\"invariant_violation\","
                         + "\"messageKey\":\"invariant_violation\","
                         + "\"meta\":{\"module\":\"counting\",\"type\":\"Positive\","
@@ -56,7 +55,7 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
     void letsThroughAValueThatKeepsWhatItsTypeSays() {
         Running module = compiled(COUNTING);
 
-        assertThat(answerOf(module, "counting.same", "[{\"n\": 1}]"))
+        assertThat(module.answerOf("counting.same", "[{\"n\": 1}]"))
                 .isEqualTo("{\"value\":{\"n\":1}}");
     }
 
@@ -64,7 +63,7 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
     void endsTheCallWhereTheValueIsTheBodysOwn() {
         Running module = compiled(COUNTING);
 
-        assertThat(answerOf(module, "counting.lowered", "[{\"n\": 5}, 2]"))
+        assertThat(module.answerOf("counting.lowered", "[{\"n\": 5}, 2]"))
                 .isEqualTo("{\"value\":{\"n\":3}}");
         assertThat(abortOf(module, "counting.lowered", "[{\"n\": 5}, 5]"))
                 .contains(new FailureCause.Language(AbortKind.INVARIANT_NOT_HELD));
@@ -84,8 +83,8 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
                 let same (b) = b
                 """);
 
-        assertThat(answerOf(module, "ranging.same", "[{\"n\": 0}]")).contains("\"clause\":\"low\"");
-        assertThat(answerOf(module, "ranging.same", "[{\"n\": 20}]")).contains("\"clause\":\"high\"");
+        assertThat(module.answerOf("ranging.same", "[{\"n\": 0}]")).contains("\"clause\":\"low\"");
+        assertThat(module.answerOf("ranging.same", "[{\"n\": 20}]")).contains("\"clause\":\"high\"");
     }
 
     @Test
@@ -103,7 +102,7 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
                 let same (p) = p
                 """);
 
-        assertThat(answerOf(module, "ranging.same", "[{\"left\": {\"n\": 1}, \"right\": {\"n\": 0}}]"))
+        assertThat(module.answerOf("ranging.same", "[{\"left\": {\"n\": 1}, \"right\": {\"n\": 0}}]"))
                 .contains("\"path\":\"/0/right\"", "\"code\":\"invariant_violation\"");
     }
 
@@ -111,7 +110,7 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
         int snapshot = module.call(RuntimeAbi.FAILURE_GENERATION);
         int mark = module.call(RuntimeAbi.ALLOC_MARK);
         try {
-            answerOf(module, export, arguments);
+            module.answerOf(export, arguments);
             throw new AssertionError(export + " answered " + arguments + " rather than ending");
         } catch (ChicoryException trapped) {
             var record = module.failureRecord();
@@ -122,12 +121,5 @@ class WhatMustHoldOfAValueIsCheckedWhereItIsMadeTest {
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

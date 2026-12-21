@@ -57,7 +57,8 @@ use crate::value::{
     __souther_map_key, __souther_map_length, __souther_map_value, __souther_record_get,
     __souther_string_bytes, __souther_string_length, TAG_NONE,
 };
-use crate::{abort, alloc_aligned, decimal, temporal, REASON_BACKEND_INVARIANT_BROKEN};
+use crate::run::NoSlice;
+use crate::{abort, alloc_aligned, decimal, temporal, REASON_BACKEND_INVARIANT_BROKEN, REASON_OUT_OF_MEMORY};
 
 const L_SIZE: u32 = 0;
 const L_ALIGN: u32 = 4;
@@ -104,41 +105,47 @@ const R_ENDED_LENGTH: u32 = 20;
 ///
 /// ```text
 /// +0  where a refusal's case lies
-/// +4  where an ended's reason lies          +8  where its option of an invalid answer lies
-/// +12 where that option's answer lies
-/// +16 where an invalid answer's behavior lies +20 where its issues lie
-/// +24 an issue's size  +28 its alignment
-/// +32 where its path, code, message key, meta and message lie, five words
-/// +52 where the message option's text lies
-/// +56 a result: how many bytes say its case, the case that answers, the case that refuses
-/// +68 a refusal: how many bytes say its case, the case of issues, the case of a call that ended
-/// +80 an option: how many bytes say its case, the case that holds something
+/// +4  where an ended's reason, descriptor, aux0, aux1, said and option of an invalid answer lie,
+///     six words
+/// +28 where that option's answer lies
+/// +32 where an invalid answer's behavior lies +36 where its issues lie
+/// +40 an issue's size  +44 its alignment
+/// +48 where its path, code, message key, meta and message lie, five words
+/// +68 where an option of text holds its text: an issue's message, an ended's said
+/// +72 a result: how many bytes say its case, the case that answers, the case that refuses
+/// +84 a refusal: how many bytes say its case, the case of issues, the case of a call that ended
+/// +96 an option: how many bytes say its case, the case that holds something
 /// ```
 ///
 /// Which case is which number, and in how many bytes, is the layout's as much as where a field
-/// lies, so it is here with the rest and not written down a second time below.
+/// lies, so it is here with the rest and not written down a second time below. The compiler
+/// writes the words in this order under these names (`WasmCompiler.protocolWords`).
 const P_REFUSAL_PAYLOAD: u32 = 0;
 const P_ENDED_REASON: u32 = 4;
-const P_ENDED_INVALID: u32 = 8;
-const P_OPTION_PAYLOAD: u32 = 12;
-const P_INVALID_BEHAVIOR: u32 = 16;
-const P_INVALID_ISSUES: u32 = 20;
-const P_ISSUE_SIZE: u32 = 24;
-const P_ISSUE_ALIGN: u32 = 28;
-const P_ISSUE_PATH: u32 = 32;
-const P_ISSUE_CODE: u32 = 36;
-const P_ISSUE_KEY: u32 = 40;
-const P_ISSUE_META: u32 = 44;
-const P_ISSUE_MESSAGE: u32 = 48;
-const P_MESSAGE_PAYLOAD: u32 = 52;
-const P_RESULT_WIDTH: u32 = 56;
-const P_OK: u32 = 60;
-const P_ERR: u32 = 64;
-const P_REFUSAL_WIDTH: u32 = 68;
-const P_ISSUES: u32 = 72;
-const P_ENDED: u32 = 76;
-const P_OPTION_WIDTH: u32 = 80;
-const P_SOME: u32 = 84;
+const P_ENDED_DESCRIPTOR: u32 = 8;
+const P_ENDED_AUX0: u32 = 12;
+const P_ENDED_AUX1: u32 = 16;
+const P_ENDED_SAID: u32 = 20;
+const P_ENDED_INVALID: u32 = 24;
+const P_OPTION_PAYLOAD: u32 = 28;
+const P_INVALID_BEHAVIOR: u32 = 32;
+const P_INVALID_ISSUES: u32 = 36;
+const P_ISSUE_SIZE: u32 = 40;
+const P_ISSUE_ALIGN: u32 = 44;
+const P_ISSUE_PATH: u32 = 48;
+const P_ISSUE_CODE: u32 = 52;
+const P_ISSUE_KEY: u32 = 56;
+const P_ISSUE_META: u32 = 60;
+const P_ISSUE_MESSAGE: u32 = 64;
+const P_MESSAGE_PAYLOAD: u32 = 68;
+const P_RESULT_WIDTH: u32 = 72;
+const P_OK: u32 = 76;
+const P_ERR: u32 = 80;
+const P_REFUSAL_WIDTH: u32 = 84;
+const P_ISSUES: u32 = 88;
+const P_ENDED: u32 = 92;
+const P_OPTION_WIDTH: u32 = 96;
+const P_SOME: u32 = 100;
 
 /// Writes which case a variant laid out at `at` is, as the protocol layout says of that variant:
 /// in `width` bytes, the case at `case`.
@@ -263,7 +270,26 @@ unsafe fn within(case: u32, descriptor: u32) -> u32 {
 }
 
 unsafe fn text_cell(tag: u32, at: u32, length: u32) -> u32 {
-    json::made_of_bytes(tag, at, length)
+    json::made_of_bytes(tag, lowered(at, length, 1))
+}
+
+/// The `count` items `width` bytes wide from `at` that the Canonical ABI lowered: a string's
+/// bytes, a list's elements, a map's entries. Asked whether they are a run Rust may read before any
+/// of them is read, since where they are and how many are the caller's to say. The Canonical ABI
+/// lowers nothing that is not one, so a caller that hands one over called the core function
+/// itself: more than memory holds ends the call as one that ran out of room, as anything else that
+/// would take more room than there is does, and a run at address 0 as this runtime and its caller
+/// disagreeing.
+unsafe fn lowered(at: u32, count: u32, width: u32) -> &'static [u8] {
+    let run = match count.checked_mul(width) {
+        Some(bytes) => crate::run::handed(at, bytes),
+        None => Err(NoSlice::PastRoom),
+    };
+    match run {
+        Ok(run) => run,
+        Err(NoSlice::PastRoom) => abort(REASON_OUT_OF_MEMORY, 0, count as u64, width as u64),
+        Err(NoSlice::AtZero) => abort(REASON_BACKEND_INVARIANT_BROKEN, 0, at as u64, count as u64),
+    }
 }
 
 /// An amount, which a typed caller hands over as the text the JSON boundary writes one as. Whether
@@ -341,6 +367,16 @@ unsafe fn fields(descriptor: u32, mut field: impl FnMut(u32, u32) -> u32) -> u32
     object
 }
 
+/// The document a value the Canonical ABI laid out at `at` would have been written as, where the
+/// caller said it is: asked first whether all the value takes is a run that may be read. What the
+/// value holds within that is laid out as the compiler said; what it points to elsewhere — a
+/// string's bytes, a list's elements, a map's entries — is asked of as it is reached
+/// ([`lowered`]).
+unsafe fn stored_value(at: u32, descriptor: u32) -> u32 {
+    let _ = lowered(at, 1, size(descriptor));
+    loaded(at, descriptor)
+}
+
 /// The document a value laid out in memory at `at` would have been written as.
 unsafe fn loaded(at: u32, descriptor: u32) -> u32 {
     match descriptor::kind(descriptor) {
@@ -386,6 +422,7 @@ unsafe fn loaded(at: u32, descriptor: u32) -> u32 {
 unsafe fn elements(at: u32, count: u32, descriptor: u32) -> u32 {
     let element = descriptor::member(descriptor, 0);
     let stride = size(element);
+    let _ = lowered(at, count, stride);
     let array = json::made_holding(TAG_ARRAY, count);
     for i in 0..count {
         json::put_element(array, i, loaded(at + i * stride, element));
@@ -401,6 +438,7 @@ unsafe fn entries(at: u32, count: u32, descriptor: u32) -> u32 {
     let keys = descriptor::member(descriptor, 0);
     let values = descriptor::member(descriptor, 1);
     let stride = entry_size(descriptor);
+    let _ = lowered(at, count, stride);
     let object = json::made_holding(TAG_OBJECT, count);
     for i in 0..count {
         let entry = at + i * stride;
@@ -491,10 +529,18 @@ pub unsafe extern "C" fn __souther_typed_slots(count: u32) -> u32 {
 /// A function's arguments, as the array of them the JSON boundary reads a call's arguments from:
 /// read from the slots they were spilled into, or from the record of them in memory where they
 /// were too many to flatten.
+///
+/// Where the record lies is the caller's to say, so all of it is asked whether it may be read
+/// before where any argument lies in it is worked out, as a list's elements are: an argument's
+/// place is the record's start and how far into it the argument lies, which only stays in the
+/// record, and in memory, once the record is known to.
 #[no_mangle]
 pub unsafe extern "C" fn __souther_typed_arguments(at: u32, arguments: u32) -> u32 {
     let arity = word(arguments + A_ARITY);
     let in_memory = word(arguments + A_IN_MEMORY) != 0;
+    if in_memory {
+        let _ = lowered(at, 1, record_size(arguments, arity));
+    }
     let array = json::made_holding(TAG_ARRAY, arity);
     let mut index = 0;
     for i in 0..arity {
@@ -507,6 +553,20 @@ pub unsafe extern "C" fn __souther_typed_arguments(at: u32, arguments: u32) -> u
         json::put_element(array, i, read);
     }
     array
+}
+
+/// How far the record of a function's arguments reaches: past the argument that ends furthest into
+/// it, as the compiler wrote where each lies.
+unsafe fn record_size(arguments: u32, arity: u32) -> u32 {
+    let mut reaches = 0;
+    for i in 0..arity {
+        let ends = crate::together(
+            word(arguments + A_ARGUMENTS + 8 * i + 4),
+            size(word(arguments + A_ARGUMENTS + 8 * i)),
+        );
+        reaches = reaches.max(ends);
+    }
+    reaches
 }
 
 /// Writes a value as the Canonical ABI lays it out, at `at`.
@@ -691,7 +751,7 @@ pub unsafe extern "C" fn __souther_typed_answer(at: u32, answer: u32, behavior: 
     issues::forget();
     let descriptor = word(answer + H_DESCRIPTOR);
     let document = if word(answer + H_IN_MEMORY) != 0 {
-        loaded(at, descriptor)
+        stored_value(at, descriptor)
     } else {
         lifted(at, &mut 0, descriptor)
     };
@@ -757,9 +817,10 @@ unsafe fn laid_out_issues(protocol: u32) -> (u32, u32) {
     (room, count)
 }
 
-/// The `err` of a call's result that the runtime ended: its reason, as the record holds it, and
-/// for an answer a function given to the program answered outside its type, which behavior and
-/// what is wrong with it.
+/// The `err` of a call's result that the runtime ended: the whole record, its reason, descriptor
+/// and both words; for a position the model said gets no value, the words it wrote there; and for
+/// an answer a function given to the program answered outside its type, which behavior and what
+/// is wrong with it.
 ///
 /// Nothing is handed out for any reason but that one, which is not a call that ran out of room:
 /// its issues were found reading an answer, and are laid out as a refused call's are.
@@ -777,12 +838,32 @@ pub unsafe extern "C" fn __souther_typed_ended(result: u32) -> u32 {
     put_protocol_case(refusal, protocol, P_REFUSAL_WIDTH, P_ENDED);
     let ended = refusal + word(protocol + P_REFUSAL_PAYLOAD);
     let reason = core::ptr::read((crate::FAILURE + crate::OFF_REASON) as *const u32);
+    let descriptor = core::ptr::read((crate::FAILURE + crate::OFF_DESCRIPTOR) as *const u32);
+    let aux0 = core::ptr::read_unaligned((crate::FAILURE + crate::OFF_AUX0) as *const u64);
+    let aux1 = core::ptr::read_unaligned((crate::FAILURE + crate::OFF_AUX1) as *const u64);
     put_word(ended + word(protocol + P_ENDED_REASON), reason);
+    put_word(ended + word(protocol + P_ENDED_DESCRIPTOR), descriptor);
+    core::ptr::write_unaligned(
+        (ended + word(protocol + P_ENDED_AUX0)) as usize as *mut u64,
+        aux0,
+    );
+    core::ptr::write_unaligned(
+        (ended + word(protocol + P_ENDED_AUX1)) as usize as *mut u64,
+        aux1,
+    );
+    // The words a model wrote where it said a position gets no value, in static memory, so they
+    // are there after the post-return.
+    if reason == crate::REASON_UNREACHABLE_REACHED {
+        let said = ended + word(protocol + P_ENDED_SAID);
+        put_protocol_case(said, protocol, P_OPTION_WIDTH, P_SOME);
+        put_word(said + word(protocol + P_MESSAGE_PAYLOAD), aux0 as u32);
+        put_word(said + word(protocol + P_MESSAGE_PAYLOAD) + 4, aux1 as u32);
+    }
     if reason == crate::REASON_INVALID_HOST_ANSWER {
         let option = ended + word(protocol + P_ENDED_INVALID);
         put_protocol_case(option, protocol, P_OPTION_WIDTH, P_SOME);
         let invalid = option + word(protocol + P_OPTION_PAYLOAD);
-        let behavior = core::ptr::read_unaligned((crate::FAILURE + crate::OFF_AUX0) as *const u64);
+        let behavior = aux0;
         put_word(invalid + word(protocol + P_INVALID_BEHAVIOR), behavior as u32);
         put_word(invalid + word(protocol + P_INVALID_BEHAVIOR) + 4, (behavior >> 32) as u32);
         let (issues, count) = laid_out_issues(protocol);

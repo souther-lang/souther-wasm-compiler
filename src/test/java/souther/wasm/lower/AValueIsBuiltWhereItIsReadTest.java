@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -29,8 +28,8 @@ class AValueIsBuiltWhereItIsReadTest {
                 let first (n) = n + List.length(ks)
                 """);
 
-        assertThat(answerOf(module, "counting.first", "[10]")).isEqualTo("{\"value\":13}");
-        assertThat(answerOf(module, "counting.first", "[20]")).isEqualTo("{\"value\":23}");
+        assertThat(module.answerOf("counting.first", "[10]")).isEqualTo("{\"value\":13}");
+        assertThat(module.answerOf("counting.first", "[20]")).isEqualTo("{\"value\":23}");
     }
 
     @Test
@@ -47,7 +46,7 @@ class AValueIsBuiltWhereItIsReadTest {
                 let firstOf (n) = List.take(n, ys)
                 """);
 
-        assertThat(answerOf(module, "counting.firstOf", "[2]")).isEqualTo("{\"value\":[3,2]}");
+        assertThat(module.answerOf("counting.firstOf", "[2]")).isEqualTo("{\"value\":[3,2]}");
     }
 
     /**
@@ -72,7 +71,7 @@ class AValueIsBuiltWhereItIsReadTest {
                 let total (n) = n + List.length(levels)
                 """);
 
-        assertThat(answerOf(module, "counting.total", "[1]")).isEqualTo("{\"value\":4}");
+        assertThat(module.answerOf("counting.total", "[1]")).isEqualTo("{\"value\":4}");
     }
 
     /**
@@ -96,17 +95,10 @@ class AValueIsBuiltWhereItIsReadTest {
                     | (few) -> 2
                 """);
 
-        assertThat(answerOf(module, "counting.counted", "[[7, 8, 9]]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("counting.counted", "[[7, 8, 9]]")).isEqualTo("{\"value\":3}");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -50,7 +49,7 @@ class TwoOrdersAreAskedForTwoThingsTest {
     void sortsBySomethingsPlaceInWhatDeclaredIt() {
         Running module = compiled(SIGNALS);
 
-        assertThat(answerOf(module, "lighting.ordered", "[{\"all\":[\"Green\",\"Red\",\"Amber\"]}]"))
+        assertThat(module.answerOf("lighting.ordered", "[{\"all\":[\"Green\",\"Red\",\"Amber\"]}]"))
                 .isEqualTo("{\"value\":{\"all\":[\"Red\",\"Amber\",\"Green\"]}}");
     }
 
@@ -59,7 +58,7 @@ class TwoOrdersAreAskedForTwoThingsTest {
         Running module = compiled(SIGNALS);
 
         // Not the declaration's order: what a set is written in is what its members are written as.
-        assertThat(answerOf(module, "lighting.gathered", "[{\"all\":[\"Green\",\"Red\",\"Amber\"]}]"))
+        assertThat(module.answerOf("lighting.gathered", "[{\"all\":[\"Green\",\"Red\",\"Amber\"]}]"))
                 .isEqualTo("{\"value\":{\"all\":[\"Amber\",\"Green\",\"Red\"]}}");
     }
 
@@ -85,11 +84,11 @@ class TwoOrdersAreAskedForTwoThingsTest {
                     | None -> 0
                 """);
 
-        assertThat(answerOf(module, "counting.ordered", "[[3,-1,2]]"))
+        assertThat(module.answerOf("counting.ordered", "[[3,-1,2]]"))
                 .isEqualTo("{\"value\":[-1,2,3]}");
-        assertThat(answerOf(module, "counting.largest", "[[3,-1,2]]")).isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "counting.smallest", "[[3,-1,2]]")).isEqualTo("{\"value\":-1}");
-        assertThat(answerOf(module, "counting.largest", "[[]]")).isEqualTo("{\"value\":0}");
+        assertThat(module.answerOf("counting.largest", "[[3,-1,2]]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("counting.smallest", "[[3,-1,2]]")).isEqualTo("{\"value\":-1}");
+        assertThat(module.answerOf("counting.largest", "[[]]")).isEqualTo("{\"value\":0}");
     }
 
     @Test
@@ -104,7 +103,7 @@ class TwoOrdersAreAskedForTwoThingsTest {
                 let byY (ps) = List.sortBy(p -> p.y, ps)
                 """);
 
-        assertThat(answerOf(module, "drawing.byY",
+        assertThat(module.answerOf("drawing.byY",
                 "[[{\"x\":1,\"y\":3},{\"x\":2,\"y\":1},{\"x\":3,\"y\":2}]]"))
                 .isEqualTo("{\"value\":[{\"x\":2,\"y\":1},{\"x\":3,\"y\":2},{\"x\":1,\"y\":3}]}");
     }
@@ -127,7 +126,7 @@ class TwoOrdersAreAskedForTwoThingsTest {
 
         // Every point has the same y, so nothing the comparison sees separates any of them and
         // what comes back is what went in.
-        assertThat(answerOf(module, "drawing.byY", """
+        assertThat(module.answerOf("drawing.byY", """
                 [[{"x":5,"y":1},{"x":3,"y":1},{"x":9,"y":1},{"x":1,"y":1},{"x":7,"y":1}]]"""))
                 .isEqualTo("""
                         {"value":[{"x":5,"y":1},{"x":3,"y":1},{"x":9,"y":1},\
@@ -135,7 +134,7 @@ class TwoOrdersAreAskedForTwoThingsTest {
 
         // And that is what sorting twice by two things rests on: the second sort keeps what the
         // first settled wherever it has nothing of its own to say.
-        assertThat(answerOf(module, "drawing.byYThenX", """
+        assertThat(module.answerOf("drawing.byYThenX", """
                 [[{"x":2,"y":1},{"x":1,"y":2},{"x":3,"y":1},{"x":2,"y":2},{"x":1,"y":1}]]"""))
                 .isEqualTo("""
                         {"value":[{"x":1,"y":1},{"x":2,"y":1},{"x":3,"y":1},\
@@ -167,19 +166,12 @@ class TwoOrdersAreAskedForTwoThingsTest {
             String written = "[[" + held.stream().map(String::valueOf)
                     .collect(Collectors.joining(",")) + "]]";
 
-            assertThat(answerOf(module, "counting.ordered", written))
+            assertThat(module.answerOf("counting.ordered", written))
                     .describedAs("from " + seed).isEqualTo(expected);
         }
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

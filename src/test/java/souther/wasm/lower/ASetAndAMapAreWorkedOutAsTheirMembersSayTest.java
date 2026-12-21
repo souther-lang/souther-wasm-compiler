@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -12,7 +11,6 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * What a set and a map come to through every operation that makes one, over many of them.
@@ -154,14 +152,6 @@ class ASetAndAMapAreWorkedOutAsTheirMembersSayTest {
     }
 
     private static String answerOf(Running module, String export, String arguments) {
-        String written = "[" + arguments + "]";
-        int mark = module.call(RuntimeAbi.ALLOC_MARK);
-        int address = module.staged(written);
-        long[] answer = module.callWithString(
-                export, address, written.getBytes(StandardCharsets.UTF_8).length);
-        String held = new String(
-                module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        module.call(RuntimeAbi.ALLOC_RESET, mark);
-        return held;
+        return module.answerOf(export, "[" + arguments + "]");
     }
 }

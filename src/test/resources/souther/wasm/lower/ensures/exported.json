@@ -1,0 +1,40 @@
+{
+  "model": "module exported\n\ndata Order   = { total: Int }\ndata Priced  = { total: Int }\ndata Refused = { total: Int }\n\nbehavior next : (n: Int) -> Int\n    ensures larger = value > n\n    ensures near = value < n + 10\n\nbehavior priceIt : (o: Order) -> Priced | Refused\n    ensures Priced -> value.total > o.total\n    ensures Refused -> value.total == o.total\n",
+  "cases": [
+    {
+      "about": "a host's answer that keeps every rule, called through its own export",
+      "call": "exported.next",
+      "arguments": [3],
+      "host": { "exported.next": 4 },
+      "expect": { "value": 4 }
+    },
+    {
+      "about": "a host's answer that breaks the first rule, called through its own export",
+      "call": "exported.next",
+      "arguments": [3],
+      "host": { "exported.next": 3 },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a host's answer that keeps the first rule and breaks the second",
+      "call": "exported.next",
+      "arguments": [3],
+      "host": { "exported.next": 13 },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a host's answer of a case, held to the rule of that case only",
+      "call": "exported.priceIt",
+      "arguments": [{ "total": 10 }],
+      "host": { "exported.priceIt": { "type": "Priced", "total": 11 } },
+      "expect": { "value": { "type": "Priced", "total": 11 } }
+    },
+    {
+      "about": "a host's answer of a case that breaks the rule of that case",
+      "call": "exported.priceIt",
+      "arguments": [{ "total": 10 }],
+      "host": { "exported.priceIt": { "type": "Refused", "total": 20 } },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    }
+  ]
+}

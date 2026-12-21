@@ -140,7 +140,12 @@
         "label": "a",
         "note": null
       },
-      "expect": "value"
+      "expect": {
+        "value": {
+          "x": 1,
+          "label": "a"
+        }
+      }
     },
     {
       "about": "a whole number with a fraction",
@@ -632,6 +637,113 @@
       }
     },
     {
+      "about": "no array is a map, an empty one included",
+      "type": "forms.Counts",
+      "input": [],
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "array",
+            "expected": "object"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected object"
+        ],
+        "ja": [
+          "object型が必要です"
+        ]
+      }
+    },
+    {
+      "about": "no array of pairs is a map, one naming a key twice included",
+      "type": "forms.Counts",
+      "input": [
+        [
+          "a",
+          1
+        ],
+        [
+          "a",
+          2
+        ]
+      ],
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "array",
+            "expected": "object"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected object"
+        ],
+        "ja": [
+          "object型が必要です"
+        ]
+      }
+    },
+    {
+      "about": "no array of numbers is a map",
+      "type": "forms.Counts",
+      "input": [
+        1
+      ],
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "array",
+            "expected": "object"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected object"
+        ],
+        "ja": [
+          "object型が必要です"
+        ]
+      }
+    },
+    {
+      "about": "no object is a list",
+      "type": "forms.Points",
+      "input": {},
+      "expect": [
+        {
+          "path": "",
+          "code": "type_mismatch",
+          "messageKey": "type_mismatch",
+          "meta": {
+            "actual": "object",
+            "expected": "array"
+          }
+        }
+      ],
+      "messages": {
+        "en": [
+          "expected array"
+        ],
+        "ja": [
+          "array型が必要です"
+        ]
+      }
+    },
+    {
       "about": "a set given a member twice",
       "type": "forms.Unique",
       "input": [
@@ -639,7 +751,12 @@
         2,
         1
       ],
-      "expect": "value"
+      "expect": {
+        "value": [
+          1,
+          2
+        ]
+      }
     },
     {
       "about": "a member name that is no date, where a map is keyed by days",
@@ -782,7 +899,12 @@
         "type": "Tracking",
         "value": 7
       },
-      "expect": "value"
+      "expect": {
+        "value": {
+          "type": "Tracking",
+          "value": 7
+        }
+      }
     },
     {
       "about": "a newtype case with nothing under its own key",

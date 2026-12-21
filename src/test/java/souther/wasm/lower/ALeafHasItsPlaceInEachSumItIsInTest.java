@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -68,14 +67,14 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
     void aLeafSharedByTwoSumsStandsWhereEachDeclaresIt() {
         Running module = Running.linked(Compiled.module(Compiled.program(List.of(SHARED))));
 
-        assertThat(answerOf(module, "shared.beforeAB", "[\"A\",\"B\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "shared.beforeAB", "[\"B\",\"A\"]")).isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "shared.beforeBA", "[\"A\",\"B\"]")).isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "shared.beforeBA", "[\"B\",\"A\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("shared.beforeAB", "[\"A\",\"B\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("shared.beforeAB", "[\"B\",\"A\"]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("shared.beforeBA", "[\"A\",\"B\"]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("shared.beforeBA", "[\"B\",\"A\"]")).isEqualTo("{\"value\":true}");
         // C, A, B: a third sum with the two of them in another place again.
-        assertThat(answerOf(module, "shared.beforeABC", "[\"C\",\"A\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "shared.beforeABC", "[\"A\",\"B\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "shared.beforeABC", "[\"B\",\"C\"]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("shared.beforeABC", "[\"C\",\"A\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("shared.beforeABC", "[\"A\",\"B\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("shared.beforeABC", "[\"B\",\"C\"]")).isEqualTo("{\"value\":false}");
     }
 
     /**
@@ -86,9 +85,9 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
     void sortingPutsTheSameLeavesInEachSumsOwnOrder() {
         Running module = Running.linked(Compiled.module(Compiled.program(List.of(SHARED))));
 
-        assertThat(answerOf(module, "shared.sortedAB", "[[\"B\",\"A\"]]")).isEqualTo("{\"value\":[\"A\",\"B\"]}");
-        assertThat(answerOf(module, "shared.sortedBA", "[[\"A\",\"B\"]]")).isEqualTo("{\"value\":[\"B\",\"A\"]}");
-        assertThat(answerOf(module, "shared.sortedABC", "[[\"B\",\"A\",\"C\"]]"))
+        assertThat(module.answerOf("shared.sortedAB", "[[\"B\",\"A\"]]")).isEqualTo("{\"value\":[\"A\",\"B\"]}");
+        assertThat(module.answerOf("shared.sortedBA", "[[\"A\",\"B\"]]")).isEqualTo("{\"value\":[\"B\",\"A\"]}");
+        assertThat(module.answerOf("shared.sortedABC", "[[\"B\",\"A\",\"C\"]]"))
                 .isEqualTo("{\"value\":[\"C\",\"A\",\"B\"]}");
     }
 
@@ -96,18 +95,18 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
     void aSumWritesTheLeafItHolds() {
         Running module = Running.linked(Compiled.module(Compiled.program(List.of(SHARED))));
 
-        assertThat(answerOf(module, "shared.echoABC", "[\"A\"]")).isEqualTo("{\"value\":\"A\"}");
-        assertThat(answerOf(module, "shared.echoABC", "[\"C\"]")).isEqualTo("{\"value\":\"C\"}");
+        assertThat(module.answerOf("shared.echoABC", "[\"A\"]")).isEqualTo("{\"value\":\"A\"}");
+        assertThat(module.answerOf("shared.echoABC", "[\"C\"]")).isEqualTo("{\"value\":\"C\"}");
     }
 
     @Test
     void aMatchTakesTheArmOfEachLeafWhateverItsPlace() {
         Running module = Running.linked(Compiled.module(Compiled.program(List.of(SHARED))));
 
-        assertThat(answerOf(module, "shared.rank", "[\"A\"]")).isEqualTo("{\"value\":1}");
-        assertThat(answerOf(module, "shared.rank", "[\"B\"]")).isEqualTo("{\"value\":2}");
-        assertThat(answerOf(module, "shared.rank", "[\"C\"]")).isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "shared.merged", "[\"B\"]")).isEqualTo("{\"value\":7}");
+        assertThat(module.answerOf("shared.rank", "[\"A\"]")).isEqualTo("{\"value\":1}");
+        assertThat(module.answerOf("shared.rank", "[\"B\"]")).isEqualTo("{\"value\":2}");
+        assertThat(module.answerOf("shared.rank", "[\"C\"]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("shared.merged", "[\"B\"]")).isEqualTo("{\"value\":7}");
     }
 
     /** A sum of ninety-six leaves tells the first, a middle one and the last by one lookup. */
@@ -123,9 +122,9 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
                 + "behavior place : (x: Wide) -> Int\nlet place (x) = match x with\n" + arms + "\n";
         for (Running module : everyWay(source)) {
             for (int leaf : new int[] {0, 1, 47, 94, 95}) {
-                assertThat(answerOf(module, "wide.place", "[\"L" + leaf + "\"]"))
+                assertThat(module.answerOf("wide.place", "[\"L" + leaf + "\"]"))
                         .isEqualTo("{\"value\":" + leaf + "}");
-                assertThat(answerOf(module, "wide.echo", "[[\"L" + leaf + "\"]]"))
+                assertThat(module.answerOf("wide.echo", "[[\"L" + leaf + "\"]]"))
                         .isEqualTo("{\"value\":[\"L" + leaf + "\"]}");
             }
         }
@@ -146,9 +145,10 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
         String source = "module many\n\n" + declared + "\n\ndata W = " + names + "\n\n"
                 + "behavior arm : (x: W) -> Int\nlet arm (x) = match x with\n    | " + first + " -> 1\n    | "
                 + rest + " -> 2\n";
+        // Each side of where the arms part, and the middle and ends of each arm.
         for (Running module : everyWay(source)) {
-            for (int leaf = 0; leaf < leaves; leaf++) {
-                assertThat(answerOf(module, "many.arm", "[\"L" + leaf + "\"]"))
+            for (int leaf : new int[] {0, covered / 2, covered - 1, covered, leaves - 1}) {
+                assertThat(module.answerOf("many.arm", "[\"L" + leaf + "\"]"))
                         .isEqualTo("{\"value\":" + (leaf < covered ? 1 : 2) + "}");
             }
         }
@@ -171,35 +171,36 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
                         | Bool -> 2
                 """;
         for (Running module : everyWay(source)) {
-            assertThat(answerOf(module, "scalars.kind", "[0]")).isEqualTo("{\"value\":1}");
-            assertThat(answerOf(module, "scalars.kind", "[1]")).isEqualTo("{\"value\":1}");
-            assertThat(answerOf(module, "scalars.kind", "[2]")).isEqualTo("{\"value\":2}");
+            assertThat(module.answerOf("scalars.kind", "[0]")).isEqualTo("{\"value\":1}");
+            assertThat(module.answerOf("scalars.kind", "[1]")).isEqualTo("{\"value\":1}");
+            assertThat(module.answerOf("scalars.kind", "[2]")).isEqualTo("{\"value\":2}");
         }
     }
 
     /**
      * Scalars as well as declared leaves in one arm, told every way a leaf is told: by comparing, and
      * by a table, which the rule chooses only for more than a few dozen leaves and so is asked for.
+     * The arm covers two scalars and thirty-seven declared leaves, more than the rule compares one by
+     * one (CALL_COST and a probe), so that by cost too it is told by a table of scalars and leaves.
+     * The declared leaf is handed in as one of a sum, which is the leaf it is.
      */
     @Test
     void anArmOverScalarsAndDeclaredLeavesTakesEachOfThemAndNoOther() {
         int covered = 38;
         String declared = IntStream.range(0, covered).mapToObj(i -> "data L" + i).collect(Collectors.joining("\n"));
-        String union = "Int | String | " + IntStream.range(0, covered).mapToObj(i -> "L" + i).collect(Collectors.joining(" | "));
+        String sum = IntStream.range(0, covered).mapToObj(i -> "L" + i).collect(Collectors.joining(" | "));
         String arm = "Int | String | " + IntStream.range(0, covered - 1).mapToObj(i -> "L" + i).collect(Collectors.joining(" | "));
-        String pick = IntStream.range(0, covered).mapToObj(i -> "if n == " + (i + 2) + " then L" + i + " else ")
-                .collect(Collectors.joining());
-        String source = "module mixed\n\n" + declared + "\n\n"
-                + "let pick (n: Int): " + union + " =\n    if n == 0 then 5 else if n == 1 then \"s\" else " + pick + "L0\n\n"
-                + "behavior kind : (n: Int) -> Int\n\nlet kind (n) =\n    match pick(n) with\n        | " + arm
+        String source = "module mixed\n\n" + declared + "\n\ndata M = " + sum + "\n\n"
+                + "let pick (n: Int, m: M): Int | String | M =\n    if n == 0 then 5 else if n == 1 then \"s\" else m\n\n"
+                + "behavior kind : (n: Int, m: M) -> Int\n\nlet kind (n, m) =\n    match pick(n, m) with\n        | " + arm
                 + " -> 1\n        | L" + (covered - 1) + " -> 2\n";
         for (Running module : everyWay(source)) {
-            assertThat(answerOf(module, "mixed.kind", "[0]")).isEqualTo("{\"value\":1}");
-            assertThat(answerOf(module, "mixed.kind", "[1]")).isEqualTo("{\"value\":1}");
+            assertThat(module.answerOf("mixed.kind", "[0,\"L0\"]")).isEqualTo("{\"value\":1}");
+            assertThat(module.answerOf("mixed.kind", "[1,\"L0\"]")).isEqualTo("{\"value\":1}");
             for (int i : new int[] {0, 1, 17, covered - 2}) {
-                assertThat(answerOf(module, "mixed.kind", "[" + (i + 2) + "]")).isEqualTo("{\"value\":1}");
+                assertThat(module.answerOf("mixed.kind", "[2,\"L" + i + "\"]")).isEqualTo("{\"value\":1}");
             }
-            assertThat(answerOf(module, "mixed.kind", "[" + (covered + 1) + "]")).isEqualTo("{\"value\":2}");
+            assertThat(module.answerOf("mixed.kind", "[2,\"L" + (covered - 1) + "\"]")).isEqualTo("{\"value\":2}");
         }
     }
 
@@ -208,12 +209,5 @@ class ALeafHasItsPlaceInEachSumItIsInTest {
         return java.util.Arrays.stream(LeafTelling.values())
                 .map(telling -> Running.linked(Compiled.module(Compiled.program(List.of(source)), telling)))
                 .toList();
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

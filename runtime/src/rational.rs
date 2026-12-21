@@ -112,9 +112,7 @@ pub(crate) unsafe fn ratio(cell: u32) -> Ratio {
     let signed = read_u32(cell + OFF_NUMERATOR) as i32;
     let above = signed.unsigned_abs();
     let below = read_u32(cell + OFF_DENOMINATOR);
-    let bytes = |from: u32, length: u32| {
-        core::slice::from_raw_parts((cell + HEADER + from) as usize as *const u8, length as usize)
-    };
+    let bytes = |from: u32, length: u32| crate::run::held(cell + HEADER + from, length);
     // Trusted because every cell of one was written by `cell_of` from the parts of a value.
     Ratio::from_trusted_parts(
         signed < 0,

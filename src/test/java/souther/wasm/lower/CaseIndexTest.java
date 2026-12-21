@@ -3,7 +3,9 @@ package souther.wasm.lower;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -88,15 +90,27 @@ class CaseIndexTest {
      * a program are laid one after another, so what a table holds is keys at a stride — any stride
      * a descriptor's size can make — and every one of them must be spread: a multiplicative hash is
      * not, at a stride near a Fibonacci number, where every key of a table went to one slot.
+     *
+     * <p>The strides asked are the ones a weak hash fails at, not every one there is. A power of two
+     * leaves the low bits of every key alike, which is what a hash masked to the low bits sees; a
+     * multiple of a Fibonacci number is near a multiple of the golden ratio's reciprocal, which a
+     * multiplication by the golden constant piles up (144 and 2584 did); and a descriptor's own size,
+     * a header and one 12-byte member after another, is the stride a program's descriptors lie at.
+     * Each is asked of a table of 256, 2048 and 8192 slots.
      */
     @Test
-    void spreadsKeysAtEveryStrideWhateverTheTableSize() {
+    void spreadsKeysAtTheStridesAWeakHashPilesUpWhateverTheTableSize() {
+        int[] strides = {
+            4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096,
+            144, 2584, 4 * 89, 4 * 233, 4 * 377, 4 * 610, 4 * 987,
+            24, 36, 48, 60, 72,
+        };
         for (int count : new int[] {96, 1000, 4000}) {
             int furthest = 0;
             int widest = 0;
             int mean = 0;
             int meanAt = 0;
-            for (int stride = 4; stride <= 4096; stride += 4) {
+            for (int stride : strides) {
                 Map<Integer, Integer> leaves = new LinkedHashMap<>();
                 for (int i = 0; i < count; i++) {
                     leaves.put(1_000_000 + stride * i, i);
@@ -119,17 +133,27 @@ class CaseIndexTest {
         }
     }
 
-    /** Nothing here limits how many leaves a table holds: past what sixteen bits number, and beyond. */
+    /**
+     * Nothing here limits how many leaves a table holds: one more than sixteen bits number is the
+     * first count a sixteen-bit field could not hold, and its table has more slots than one could too.
+     */
     @Test
     void holdsMoreLeavesThanSixteenBitsNumber() {
+        int count = (1 << 16) + 1;
         Map<Integer, Integer> leaves = new LinkedHashMap<>();
-        for (int i = 0; i < 100_000; i++) {
+        for (int i = 0; i < count; i++) {
             leaves.put(4096 + 16 * i, i);
         }
         byte[] index = CaseIndex.of(leaves);
 
-        leaves.forEach((leaf, number) -> assertThat(find(index, leaf)).isEqualTo(number));
-        assertThat(find(index, 4096 + 16 * 100_000)).isEqualTo(-1);
+        List<Integer> misplaced = new ArrayList<>();
+        leaves.forEach((leaf, number) -> {
+            if (find(index, leaf) != number) {
+                misplaced.add(leaf);
+            }
+        });
+        assertThat(misplaced).as("leaves not mapped to their number").isEmpty();
+        assertThat(find(index, 4096 + 16 * count)).isEqualTo(-1);
     }
 
     /** The furthest a leaf is from its slot, and the mean in hundredths. */

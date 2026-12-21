@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -31,7 +30,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
     void readsAShapeOutOfTheObjectItsFieldsWereWrittenIn() {
         Running module = compiled(POINT);
 
-        assertThat(answerOf(module, "geometry.flip", "[{\"x\": 1, \"y\": 2}]"))
+        assertThat(module.answerOf("geometry.flip", "[{\"x\": 1, \"y\": 2}]"))
                 .isEqualTo("{\"value\":{\"x\":2,\"y\":1}}");
     }
 
@@ -39,7 +38,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
     void writesTheFieldsInTheOrderTheShapeDeclaresThem() {
         Running module = compiled(POINT);
 
-        assertThat(answerOf(module, "geometry.flip", "[{\"y\": 2, \"x\": 1}]"))
+        assertThat(module.answerOf("geometry.flip", "[{\"y\": 2, \"x\": 1}]"))
                 .isEqualTo("{\"value\":{\"x\":2,\"y\":1}}");
     }
 
@@ -55,7 +54,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
                 let make (a, b) = Point { y = b, x = a }
                 """);
 
-        assertThat(answerOf(module, "geometry.make", "[1, 2]"))
+        assertThat(module.answerOf("geometry.make", "[1, 2]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2}}");
     }
 
@@ -73,7 +72,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
                 let start (l) = l.from
                 """);
 
-        assertThat(answerOf(module, "drawing.start",
+        assertThat(module.answerOf("drawing.start",
                 "[{\"from\": {\"x\": 1, \"y\": 2}, \"to\": {\"x\": 3, \"y\": 4}}]"))
                 .isEqualTo("{\"value\":{\"x\":1,\"y\":2}}");
     }
@@ -82,7 +81,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
     void saysWhichFieldWasMissingRatherThanThatSomethingWas() {
         Running module = compiled(POINT);
 
-        assertThat(answerOf(module, "geometry.flip", "[{\"x\": 1}]")).isEqualTo(
+        assertThat(module.answerOf("geometry.flip", "[{\"x\": 1}]")).isEqualTo(
                 "{\"issues\":[{\"path\":\"/0/y\",\"code\":\"required\","
                         + "\"messageKey\":\"required\",\"meta\":{}}]}");
     }
@@ -101,7 +100,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
                 let start (l) = l.from
                 """);
 
-        String answer = answerOf(module, "drawing.start",
+        String answer = module.answerOf("drawing.start",
                 "[{\"from\": {\"x\": \"one\", \"y\": 2}, \"to\": {\"x\": 3, \"y\": 4}}]");
 
         assertThat(answer).contains("\"path\":\"/0/from/x\"", "\"code\":\"type_mismatch\"");
@@ -111,7 +110,7 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
     void reportsEveryFieldItRefusedRatherThanTheFirst() {
         Running module = compiled(POINT);
 
-        String answer = answerOf(module, "geometry.flip", "[{\"x\": \"one\", \"y\": true}]");
+        String answer = module.answerOf("geometry.flip", "[{\"x\": \"one\", \"y\": true}]");
 
         assertThat(answer).contains("\"path\":\"/0/x\"", "\"path\":\"/0/y\"");
     }
@@ -120,18 +119,11 @@ class AShapeCrossesTheBoundaryAsAnObjectTest {
     void saysSoWhereWhatWasWrittenIsNotAnObjectAtAll() {
         Running module = compiled(POINT);
 
-        assertThat(answerOf(module, "geometry.flip", "[7]"))
+        assertThat(module.answerOf("geometry.flip", "[7]"))
                 .contains("\"path\":\"/0\"", "\"expected\":\"object\"", "\"actual\":\"number\"");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

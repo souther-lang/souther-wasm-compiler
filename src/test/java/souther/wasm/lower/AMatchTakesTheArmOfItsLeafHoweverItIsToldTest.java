@@ -25,26 +25,38 @@ import souther.wasm.Running;
  */
 class AMatchTakesTheArmOfItsLeafHoweverItIsToldTest {
 
+    /**
+     * One cut for each kind of match the ways tell differently: two leaves, the fewest, in two
+     * arms; nine in four arms, several leaves to several arms; and ninety in two arms, where the one
+     * arm tested covers more leaves than the rule compares one by one (CALL_COST and a probe), so
+     * that by cost the match compares and that arm alone is told by a lookup. Each arm is asked
+     * of its first, middle and last leaf: which arm a leaf takes depends on the arm it is in and
+     * not on its place among the arm's leaves, so the leaves between say nothing those do not.
+     */
     @Test
     void everyWayOfTellingGivesEveryLeafOfRandomlyCutSumsTheArmItIsIn() {
         Random random = new Random(2024);
-        int[] sizes = {2, 3, 9, 35, 90};
-        for (int leaves : sizes) {
-            for (int round = 0; round < 2; round++) {
-                int arms = 2 + random.nextInt(Math.min(leaves, 40) - 1);
-                List<Integer> order = new ArrayList<>(IntStream.range(0, leaves).boxed().toList());
-                Collections.shuffle(order, random);
-                // Each leaf to an arm, every arm with at least one.
-                int[] armOf = new int[leaves];
-                for (int i = 0; i < leaves; i++) {
-                    armOf[order.get(i)] = i < arms ? i : random.nextInt(arms);
-                }
-                String source = cut(leaves, arms, armOf);
-                for (LeafTelling telling : LeafTelling.values()) {
-                    for (int leaf = 0; leaf < leaves; leaf++) {
-                        assertThat(answer(module(source, telling), "cut.which", "[\"L" + leaf + "\"]"))
+        int[][] cuts = {{2, 2}, {9, 4}, {90, 2}};
+        for (int[] cut : cuts) {
+            int leaves = cut[0];
+            int arms = cut[1];
+            List<Integer> order = new ArrayList<>(IntStream.range(0, leaves).boxed().toList());
+            Collections.shuffle(order, random);
+            // Each leaf to an arm, every arm with at least one.
+            int[] armOf = new int[leaves];
+            for (int i = 0; i < leaves; i++) {
+                armOf[order.get(i)] = i < arms ? i : random.nextInt(arms);
+            }
+            String source = cut(leaves, arms, armOf);
+            for (LeafTelling telling : LeafTelling.values()) {
+                Running module = module(source, telling);
+                for (int arm = 0; arm < arms; arm++) {
+                    int taken = arm;
+                    int[] in = IntStream.range(0, leaves).filter(i -> armOf[i] == taken).toArray();
+                    for (int leaf : new int[] {in[0], in[in.length / 2], in[in.length - 1]}) {
+                        assertThat(answer(module, "cut.which", "[\"L" + leaf + "\"]"))
                                 .as("%s, %d leaves in %d arms, leaf %d", telling, leaves, arms, leaf)
-                                .isEqualTo("{\"value\":" + (armOf[leaf] + 1) + "}");
+                                .isEqualTo("{\"value\":" + (arm + 1) + "}");
                     }
                 }
             }
@@ -52,41 +64,20 @@ class AMatchTakesTheArmOfItsLeafHoweverItIsToldTest {
     }
 
     /**
-     * More arms than the rule compares: every one of them, the first, the middle, the last but one,
-     * and the last, which is no arm tested but what no other takes. By a jump, that is where the
-     * lookup finds nothing and the jump goes to its default.
+     * More arms than the rule compares, and more than 127 tested, so that a jump's count of arms
+     * and its default take more than a byte to write: the first, the middle and the last arm
+     * tested, and the last arm, which is no arm tested but what no other takes, over two leaves.
+     * By a jump, that is where the lookup finds nothing and the jump goes to its default; by a
+     * lookup and the arms asked in turn, where none of them is the number it gave.
      */
     @Test
     void aMatchOverManyArmsTakesEachOfThem() {
-        int leaves = 130;
-        int[] armOf = IntStream.range(0, leaves).toArray();
-        String source = cut(leaves, leaves, armOf);
-
-        for (LeafTelling telling : List.of(LeafTelling.BY_COST, LeafTelling.JUMPING)) {
-            Running module = module(source, telling);
-            for (int leaf = 0; leaf < leaves; leaf++) {
-                assertThat(answer(module, "cut.which", "[\"L" + leaf + "\"]"))
-                        .as("%s, leaf %d", telling, leaf).isEqualTo("{\"value\":" + (leaf + 1) + "}");
-            }
-        }
-    }
-
-    /** The last arm over several leaves: each is in no tested arm, so each is where the lookup says nothing. */
-    @Test
-    void theLastArmOfAManyArmedMatchTakesWhatNoOtherDoes() {
-        int leaves = 130;
-        int[] armOf = new int[leaves];
-        for (int i = 0; i < leaves; i++) {
-            armOf[i] = Math.min(i, 127);
-        }
-        String source = cut(leaves, 128, armOf);
-
         for (LeafTelling telling : LeafTelling.values()) {
-            Running module = module(source, telling);
-            for (int leaf : new int[] {0, 1, 63, 126, 127, 128, 129}) {
+            Running module = module(MANY, telling);
+            for (int leaf : new int[] {0, 64, 127, 128, 129}) {
                 assertThat(answer(module, "cut.which", "[\"L" + leaf + "\"]"))
                         .as("%s, leaf %d", telling, leaf)
-                        .isEqualTo("{\"value\":" + (armOf[leaf] + 1) + "}");
+                        .isEqualTo("{\"value\":" + (Math.min(leaf, 128) + 1) + "}");
             }
         }
     }
@@ -94,17 +85,19 @@ class AMatchTakesTheArmOfItsLeafHoweverItIsToldTest {
     /**
      * A match inside an arm of a match, each told every way: the labels a jump goes to are counted
      * from where it is, so what is opened around it, and what an arm opens within it, has to be.
+     * The inner match is in the first, a middle and the last arm tested, and a few leaves are
+     * enough: each way is asked for outright, so no size is needed to choose it.
      */
     @Test
     void aMatchInsideAnArmTakesItsOwnArm() {
-        int leaves = 130;
+        int leaves = 6;
         String declared = IntStream.range(0, leaves).mapToObj(i -> "data X" + i + "\ndata Y" + i)
                 .collect(Collectors.joining("\n"));
         String xs = IntStream.range(0, leaves).mapToObj(i -> "X" + i).collect(Collectors.joining(" | "));
         String ys = IntStream.range(0, leaves).mapToObj(i -> "Y" + i).collect(Collectors.joining(" | "));
         StringBuilder outer = new StringBuilder();
         for (int x = 0; x < leaves; x++) {
-            if (x == 0 || x == 64 || x == 128) {
+            if (x % 2 == 0) {
                 outer.append("    | X").append(x).append(" -> match y with\n");
                 for (int y = 0; y < leaves; y++) {
                     outer.append("        | Y").append(y).append(" -> ").append(1000 * (x + 1) + y).append('\n');
@@ -118,9 +111,9 @@ class AMatchTakesTheArmOfItsLeafHoweverItIsToldTest {
 
         for (LeafTelling telling : LeafTelling.values()) {
             Running module = module(source, telling);
-            for (int x : new int[] {0, 64, 128, 129, 5}) {
-                for (int y : new int[] {0, 64, 129}) {
-                    int expected = x == 0 || x == 64 || x == 128 ? 1000 * (x + 1) + y : x;
+            for (int x : new int[] {0, 2, 4, 5, 1}) {
+                for (int y : new int[] {0, 2, 5}) {
+                    int expected = x % 2 == 0 ? 1000 * (x + 1) + y : x;
                     assertThat(answer(module, "nest.which", "[\"X" + x + "\",\"Y" + y + "\"]"))
                             .as("%s, x %d, y %d", telling, x, y).isEqualTo("{\"value\":" + expected + "}");
                 }
@@ -137,7 +130,7 @@ class AMatchTakesTheArmOfItsLeafHoweverItIsToldTest {
     @Test
     void theRuleComparesAFewDozenArmsAndJumpsOverAHundredAndMore() {
         String few = cut(34, 34, IntStream.range(0, 34).toArray());
-        String many = cut(130, 130, IntStream.range(0, 130).toArray());
+        String many = MANY;
 
         assertThat(bytes(few, LeafTelling.BY_COST)).isEqualTo(bytes(few, LeafTelling.COMPARING));
         assertThat(bytes(few, LeafTelling.BY_COST)).isNotEqualTo(bytes(few, LeafTelling.JUMPING));
@@ -145,6 +138,9 @@ class AMatchTakesTheArmOfItsLeafHoweverItIsToldTest {
         assertThat(bytes(many, LeafTelling.BY_COST)).isNotEqualTo(bytes(many, LeafTelling.COMPARING));
         assertThat(bytes(many, LeafTelling.JUMPING)).isNotEqualTo(bytes(many, LeafTelling.LOOKING_UP));
     }
+
+    /** A hundred and thirty leaves in a hundred and twenty-nine arms, the last over the last two. */
+    private static final String MANY = cut(130, 129, IntStream.range(0, 130).map(i -> Math.min(i, 128)).toArray());
 
     private static byte[] bytes(String source, LeafTelling telling) {
         return Compiled.module(Compiled.program(List.of(source)), telling);

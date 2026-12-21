@@ -19,8 +19,8 @@ import tools.jackson.databind.ObjectMapper;
  * entries and members in the same order whichever way they crossed.
  *
  * <p>What a key is read as is the key's reader's to say: a typed key is made into the text the
- * JSON boundary would have keyed the object with, so a key handed twice is settled as one written
- * twice is, the last standing, and the entries are ordered by the key's own order. A set of sets
+ * JSON boundary would have keyed the object with, and the entries are ordered by the key's own
+ * order. A set of sets
  * is ordered by what each member is written as, and its members by theirs.
  */
 class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
@@ -63,22 +63,22 @@ class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
         // list<tuple<colour, s64>>: the case in a byte, the value at eight, sixteen an entry.
         int entries = module.call(RuntimeAbi.ALLOC, 48 + 8);
         entries = (entries + 7) & ~7;
-        int[][] written = {{1, 1}, {0, 2}, {1, 3}};
+        int[][] written = {{1, 1}, {0, 2}};
         for (int i = 0; i < written.length; i++) {
             module.write(entries + 16 * i, ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
                     .put((byte) written[i][0]).put(new byte[7]).putLong(written[i][1]).array());
         }
 
-        JsonNode json = json(module, "keyed.byColour", "[{\"Green\":1,\"Red\":2,\"Green\":3}]");
-        int area = (int) module.callWith(Component.Lifted.typed("keyed.byColour"), entries, 3)[0];
+        JsonNode json = json(module, "keyed.byColour", "[{\"Green\":1,\"Red\":2}]");
+        int area = (int) module.callWith(Component.Lifted.typed("keyed.byColour"), entries, 2)[0];
 
         List<String> laid = new ArrayList<>();
-        int at = wordAt(module, area + 4);
-        for (int i = 0; i < wordAt(module, area + 8); i++) {
+        int at = wordAt(module, area + 8);
+        for (int i = 0; i < wordAt(module, area + 12); i++) {
             laid.add((byteAt(module, at + 16 * i) == 0 ? "Red" : "Green") + "="
                     + longAt(module, at + 16 * i + 8));
         }
-        assertThat(laid).isEqualTo(entriesOf(json)).containsExactlyInAnyOrder("Red=2", "Green=3");
+        assertThat(laid).isEqualTo(entriesOf(json)).containsExactlyInAnyOrder("Red=2", "Green=1");
     }
 
     @Test
@@ -86,8 +86,8 @@ class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
         Running module = module();
         for (String behavior : List.of("keyed.byDay", "keyed.byCode")) {
             List<String> keys = behavior.endsWith("Day")
-                    ? List.of("2026-11-08", "2026-01-02", "2026-11-08")
-                    : List.of("b", "a", "b");
+                    ? List.of("2026-11-08", "2026-01-02", "2026-03-01")
+                    : List.of("b", "a", "c");
             // list<tuple<string, s64>>: the key's text, then at eight the value.
             int entries = module.call(RuntimeAbi.ALLOC, 48 + 8);
             entries = (entries + 7) & ~7;
@@ -105,11 +105,11 @@ class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
             int area = (int) module.callWith(Component.Lifted.typed(behavior), entries, 3)[0];
 
             List<String> laid = new ArrayList<>();
-            int at = wordAt(module, area + 4);
-            for (int i = 0; i < wordAt(module, area + 8); i++) {
+            int at = wordAt(module, area + 8);
+            for (int i = 0; i < wordAt(module, area + 12); i++) {
                 laid.add(textAt(module, at + 16 * i) + "=" + longAt(module, at + 16 * i + 8));
             }
-            assertThat(laid).describedAs(behavior).isEqualTo(entriesOf(json)).hasSize(2);
+            assertThat(laid).describedAs(behavior).isEqualTo(entriesOf(json)).hasSize(3);
         }
     }
 
@@ -141,8 +141,8 @@ class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
                 lists.size())[0];
 
         List<List<String>> laid = new ArrayList<>();
-        int sets = wordAt(module, area + 4);
-        for (int i = 0; i < wordAt(module, area + 8); i++) {
+        int sets = wordAt(module, area + 8);
+        for (int i = 0; i < wordAt(module, area + 12); i++) {
             List<String> members = new ArrayList<>();
             int strings = wordAt(module, sets + 8 * i);
             for (int j = 0; j < wordAt(module, sets + 8 * i + 4); j++) {
@@ -180,7 +180,7 @@ class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
             }
             int area = (int) module.callWith(Component.Lifted.typed("keyed.lengths"), strings, n)[0];
             assertThat(byteAt(module, area)).describedAs("ok").isZero();
-            assertThat(wordAt(module, area + 4) % 8).describedAs("entries of " + n).isZero();
+            assertThat(wordAt(module, area + 8) % 8).describedAs("entries of " + n).isZero();
         }
     }
 

@@ -23,13 +23,24 @@ class TheGlueReadsWhatThisBuildWritesTest {
 
     private static final Path GLUE = Path.of("packages/wasm/src/index.ts");
 
+    /** Where the glue reads a surface, which says the one version it reads. */
+    private static final Path SURFACE_READER = Path.of("packages/wasm/src/surface.ts");
+
     @Test
-    void readsTheSurfaceVersionAndTheAbiThisBuildWrites() throws IOException {
-        Matcher reads = Pattern.compile("const READS = \\{ surface: (\\d+), abi: (\\d+) \\} as const;")
+    void readsTheSurfaceVersionThisBuildWrites() throws IOException {
+        Matcher reads = Pattern.compile("export const SURFACE_VERSION = (\\d+);")
+                .matcher(Files.readString(SURFACE_READER, StandardCharsets.UTF_8));
+
+        assertThat(reads.find()).describedAs("the glue says which surface it reads").isTrue();
+        assertThat(Integer.parseInt(reads.group(1))).isEqualTo(Surface.VERSION);
+    }
+
+    @Test
+    void callsTheAbiThisBuildWrites() throws IOException {
+        Matcher reads = Pattern.compile("const READS = \\{ surface: SURFACE_VERSION, abi: (\\d+) \\} as const;")
                 .matcher(Files.readString(GLUE, StandardCharsets.UTF_8));
 
-        assertThat(reads.find()).describedAs("the glue says which versions it reads").isTrue();
-        assertThat(Integer.parseInt(reads.group(1))).isEqualTo(Surface.VERSION);
-        assertThat(Integer.parseInt(reads.group(2))).isEqualTo(RuntimeAbi.VERSION);
+        assertThat(reads.find()).describedAs("the glue says which ABI it calls").isTrue();
+        assertThat(Integer.parseInt(reads.group(1))).isEqualTo(RuntimeAbi.VERSION);
     }
 }

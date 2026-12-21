@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -34,9 +33,9 @@ class AUnionCrossesAsTheSetOfAlternativesItIsTest {
     void writesTheNameBesideWhatAnAlternativeCarries() {
         Running module = compiled(AMOUNTS);
 
-        assertThat(answerOf(module, "counting.amountOf", "[3]"))
+        assertThat(module.answerOf("counting.amountOf", "[3]"))
                 .isEqualTo("{\"value\":{\"type\":\"Amount\",\"n\":3}}");
-        assertThat(answerOf(module, "counting.amountOf", "[0]"))
+        assertThat(module.answerOf("counting.amountOf", "[0]"))
                 .isEqualTo("{\"value\":{\"type\":\"Missing\"}}");
     }
 
@@ -58,9 +57,9 @@ class AUnionCrossesAsTheSetOfAlternativesItIsTest {
                     | Green -> Red
                 """);
 
-        assertThat(answerOf(module, "lighting.nextAfter", "[\"Red\"]"))
+        assertThat(module.answerOf("lighting.nextAfter", "[\"Red\"]"))
                 .isEqualTo("{\"value\":\"Green\"}");
-        assertThat(answerOf(module, "lighting.nextAfter", "[\"Green\"]"))
+        assertThat(module.answerOf("lighting.nextAfter", "[\"Green\"]"))
                 .isEqualTo("{\"value\":\"Red\"}");
     }
 
@@ -94,13 +93,13 @@ class AUnionCrossesAsTheSetOfAlternativesItIsTest {
     void aSumAmongTheMembersIsItsCases() {
         Running module = compiled(WITH_A_SUM);
 
-        assertThat(answerOf(module, "signals.units", "[2]")).isEqualTo("{\"value\":\"Red\"}");
-        assertThat(answerOf(module, "signals.units", "[0]")).isEqualTo("{\"value\":\"Missing\"}");
-        assertThat(answerOf(module, "signals.mixed", "[2]"))
+        assertThat(module.answerOf("signals.units", "[2]")).isEqualTo("{\"value\":\"Red\"}");
+        assertThat(module.answerOf("signals.units", "[0]")).isEqualTo("{\"value\":\"Missing\"}");
+        assertThat(module.answerOf("signals.mixed", "[2]"))
                 .isEqualTo("{\"value\":{\"type\":\"Red\"}}");
-        assertThat(answerOf(module, "signals.mixed", "[0]"))
+        assertThat(module.answerOf("signals.mixed", "[0]"))
                 .isEqualTo("{\"value\":{\"type\":\"Amount\",\"n\":0}}");
-        assertThat(answerOf(module, "signals.named", "[1]")).isEqualTo("{\"value\":\"green\"}");
+        assertThat(module.answerOf("signals.named", "[1]")).isEqualTo("{\"value\":\"green\"}");
     }
 
     @Test
@@ -123,15 +122,15 @@ class AUnionCrossesAsTheSetOfAlternativesItIsTest {
                     | Missing -> 0
                 """);
 
-        assertThat(answerOf(module, "counting.orZero", "[3]")).isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "counting.orZero", "[0]")).isEqualTo("{\"value\":0}");
+        assertThat(module.answerOf("counting.orZero", "[3]")).isEqualTo("{\"value\":3}");
+        assertThat(module.answerOf("counting.orZero", "[0]")).isEqualTo("{\"value\":0}");
     }
 
     @Test
     void saysSoWhereTheNameIsNoAlternativeTheSetOffers() {
         Running module = compiled(AMOUNTS);
 
-        assertThat(answerOf(module, "counting.amountOf", "[1]")).contains("\"value\"");
+        assertThat(module.answerOf("counting.amountOf", "[1]")).contains("\"value\"");
         Running lights = compiled("""
                 module lighting
 
@@ -146,21 +145,14 @@ class AUnionCrossesAsTheSetOfAlternativesItIsTest {
                 let same (s) = s
                 """);
 
-        assertThat(answerOf(lights, "lighting.same", "[\"Amber\"]"))
+        assertThat(lights.answerOf("lighting.same", "[\"Amber\"]"))
                 .contains("\"code\":\"not_allowed\"",
                         "\"meta\":{\"allowed\":[\"Green\",\"Red\"],\"actual\":\"Amber\"}");
-        assertThat(answerOf(lights, "lighting.same", "[7]"))
+        assertThat(lights.answerOf("lighting.same", "[7]"))
                 .contains("\"code\":\"type_mismatch\"", "\"expected\":\"string\"");
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

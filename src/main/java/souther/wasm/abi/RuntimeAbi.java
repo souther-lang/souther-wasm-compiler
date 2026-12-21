@@ -90,9 +90,13 @@ public final class RuntimeAbi {
      * and {@link #CLASSIFY} came to answer the same of a table a body carries, and the bytes before a
      * descriptor came to be twenty-four, two more saying where the index of its names and the index
      * of its cases are, so that a key's field, a tag's case and a value's case are found by one
-     * lookup, each only for a type the program asks that of (issue #77).
+     * lookup, each only for a type the program asks that of (issue #77). At 18 a component's
+     * {@code ended}, the JSON one and the typed one, carries the whole failure record — the reason,
+     * the descriptor, both words, and the words the model wrote where it wrote some — where it
+     * carried the reason and an invalid answer, so a component's host is told what a core module's
+     * host reads.
      */
-    public static final int VERSION = 17;
+    public static final int VERSION = 18;
 
     /**
      * What reads, writes and orders a value of each kind, which a descriptor names by the slot of

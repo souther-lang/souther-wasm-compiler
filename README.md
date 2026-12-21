@@ -13,11 +13,13 @@ Compatibility is kept at the boundaries this compiler offers the ones who use wh
 - the command line: its arguments, its exit status, and the files it writes (below, under
   "Running it");
 - the JavaScript package `@souther-lang/wasm` (`packages/wasm`);
-- what a module it writes holds a host to: the host contract and its ABI version, the
+- what a module it writes holds a host to: the host contract and its ABI version, which the
+  module's `souther:abi` section says as four bytes, little-endian, the
   `souther:surface` section and its version, and the interfaces a component exports and imports
-  (`souther:program/*`, `souther:decode/*`, `souther:reached/*`), and those of a typed one
-  (`souther:typed-types/*`, `souther:typed-program/*`, `souther:typed-decode/*` and
-  `souther:typed-reached/*`, all at the one version `0.1.0`).
+  (a package for each module under `souther:program-*`, `souther:decode-*` and
+  `souther:reached-*`, all at the one version `0.1.0`), and those of a typed one
+  (`souther:typed-types/*`, and a package for each module under `souther:typed-program-*`,
+  `souther:typed-decode-*` and `souther:typed-reached-*`, all at the one version `0.3.0`).
 
 Each of these that has a version moves it when it changes, and its tests fail where it changes
 without moving.
@@ -27,7 +29,9 @@ carries, not of the JSON a behavior takes and answers. Raising it keeps what goe
 of a call as it was; what it changes is which glue reads the module. `@souther-lang/wasm` reads
 modules of the one ABI it was released with and refuses any other when it loads one, rather than
 reading it as this one: a module written by an earlier compiler is read by the glue released with
-that compiler. The ABI went from 15 to 16 when a descriptor came to say where a value lies when it
+that compiler. It reads which ABI a module is from its `souther:abi` section, before running
+anything of the module, and refuses one with no such section as written by a compiler older than
+the section. The ABI went from 15 to 16 when a descriptor came to say where a value lies when it
 crosses typed; a JSON call answers what it answered under 15.
 
 The Java classes here are how this compiler is written, and none of them is offered to a caller. A
@@ -77,6 +81,14 @@ of ten a `Decimal`'s scale names — are `souther-exact` in
 [souther-runtime-rs](https://github.com/souther-lang/souther-runtime-rs), which the native backend's
 runtime reads too. The runtime takes it pinned to a commit in `runtime/Cargo.toml`, and what is here is
 the cell each is kept in, how text is read into a `Decimal`, and what a failure ends the call as.
+
+What a `String` is and what JSON is are not written here either. `souther-text`, from the same
+repository and commit, is the one way text from outside becomes a string, the order and length of
+text, and what each operation of the `String` module answers, measured before it is built.
+`souther-json-syntax` is which bytes are one document and the events it is written as, how a number
+reads as an `Int`, and how a step of a JSON Pointer is written. Both are what the native backend's
+runtime answers with. What is here is the cell a string or a document is kept in, and what a
+refusal ends the call as.
 
 The crates allocate, and this runtime has no allocator of its own beyond the arena, so the arena is
 what they allocate from. Nothing is given back one allocation at a time; what a call made goes back
@@ -133,7 +145,11 @@ it. A product says its fields, a newtype the type it is written as, a sum its ca
 travel in (a bare tag, or the tag under one key and a wrapped case under another), and the first two
 the rules a value is held to, by name and in the order a failure is decided in. What a rule says is
 not there: a caller is told a value broke one, and checking it again in the caller's language would
-be the rule written twice. An `option` is where absence is written, and where it stands says how — a
+be the rule written twice. A behavior that declares what its answer keeps (`ensures`) says so the
+same way, under `ensures`: whether the module holds it where its body answers (`callee`) or where a
+host's answer crosses in (`crossing`), and each rule by its name and the case it is held of. Every
+answer goes through those rules before a caller sees it, and one that breaks a rule ends the call
+as `ENSURES_NOT_HELD`. An `option` is where absence is written, and where it stands says how — a
 field leaves its key out, and an element or a map's value writes `null`. The object carries a
 `version`, which moves when what it says is read differently, and a reader refuses a version it
 does not read rather than reading it as one it does: the JavaScript glue refuses a module whose
@@ -150,6 +166,13 @@ offered. The numbers are the module's own. A caller looks a type up by its modul
 loads the module and does not carry the number to another, so a module built later that numbers its
 types differently is never read under an old one. A number the module gives no type ends the call,
 as `NO_SUCH_TYPE`, because it is the caller misusing the module and not a document written wrong.
+
+What a host hands in is held to being a JSON text before anything reads it: the run lies in the
+module's memory, its strings are UTF-8, and no object names a member twice. Text that is not is no
+document, and ends the call as 3, as text that is not JSON does. Two member names that are one key
+of a map once read — a composed and a decomposed string, a moment written to three places and to
+six — are refused as `duplicate_key` at the name written later, as the JVM's boundary refuses them.
+A path is a JSON pointer as RFC 6901 writes one, so `/` and `~` in a key are written `~1` and `~0`.
 
 What the boundary will not read is answered with Raoh's issues, as the language says it is (spec
 §decoder-error): each a `path`, a `code`, the `messageKey` that says which of the code's
@@ -169,37 +192,56 @@ functions call the module again keeps the last generation it has told a caller o
 a call that ended inside the host's answer has moved the generation on before the waiting call
 traps; the innermost call that ended always reads the record first.
 
+A panic in the runtime ends the call as 7, with the record written, as every other state the
+runtime's code holds cannot happen does.
+
 `souther.wasm.abi.RuntimeAbi` writes all of this down, and the tests beside it run the module
-rather than trusting the writing.
+rather than trusting the writing. What the module is called by is held to
+`src/test/resources/souther/wasm/abi/surface-v<N>.txt`, and every number and word what crosses is
+laid out by — the record's fields, each cell's tag and words, a descriptor's, a typed call's, the
+answer's text — to `layout-v<N>.txt`, each named for the ABI version, so neither moves without it.
 
 ## As a component
 
 `--component` wraps the same core module as a WebAssembly component. A Souther
-module becomes an interface and a behavior a function of it:
+module becomes a package and a behavior an interface in it, whose one function is `call`:
 
     world root {
-      export souther:program/counting;
+      export souther:program-counting/doubled@0.1.0;
     }
-    package souther:program {
-      interface counting {
+    package souther:program-counting@0.1.0 {
+      interface doubled {
         record invalid-answer { behavior: string, issues: string }
-        record ended { reason: u32, invalid-answer: option<invalid-answer> }
-        doubled: func(arguments: string) -> result<string, ended>;
+        record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
+        call: func(arguments: string) -> result<string, ended>;
       }
     }
+
+Everything inside such an interface is the boundary's: the function's name and the records of a
+call that ended. The names a model gives are the package's and the interface's, so a behavior may
+be called `ended` or `call`, and `shop.order` declaring `admit`
+(`souther:program-shop-order/admit@0.1.0`) is not `shop` declaring `orderAdmit`
+(`souther:program-shop/order-admit@0.1.0`). The typed interfaces below are laid out the same way.
+
+The interfaces are at a version of their own, `0.1.0`: the version of how a call crosses as JSON
+and of where its interface is, and not of the model, whose behaviors are its own. It moves when
+either changes, so what was written against one version is handed no interface of another by the
+same name.
 
 The string is the envelope the core export answers with. What the component adds is who owns the
 memory it crosses in: the host lowers the argument through `cabi_realloc` and reads the answer out
 of an area in this memory, and the post-return says when the whole of it goes back. That is the
 bracket a core caller keeps, moved to where the format states it.
 
-A call the runtime ended answers `err`, with the reason a core module's abort record holds: 3 for
-arguments that are not JSON, 6 for a division by zero, and the rest as `RuntimeAbi` numbers them.
-For 13, `invalid-answer` names the behavior whose import answered wrongly and carries the issues
-the record points at; for every other reason it is `none`. A core module traps there and its host reads the record afterwards, which a component cannot
+A call the runtime ended answers `err`, with the whole of a core module's abort record: the
+reason — 3 for arguments that are not JSON, 6 for a division by zero, and the rest as `RuntimeAbi`
+numbers them — the descriptor of the type it is about, and the two words the reason carries. For
+9, `said` is what the model wrote where it said a position gets no value. For 13,
+`invalid-answer` names the behavior whose import answered wrongly and carries the issues the
+record points at. For every other reason each is `none`. A core module traps there and its host reads the record afterwards, which a component cannot
 offer, because an instance that has trapped cannot be asked anything again. So when the core module
 is linked for a component, the one runtime function every ended call leaves through is replaced by
-a throw that carries nothing, and each lifted function catches it and answers the reason the record
+a throw that carries nothing, and each lifted function catches it and answers what the record
 holds. The outcome is written to a static area rather than the arena, so a call that ended because
 memory ran out is answered too. The instance answers the next call as it would have. A trap the
 runtime gave no reason for is not an exception, and no catch stops it, so it stays a trap.
@@ -210,39 +252,42 @@ answer a place or fail the call, nothing else. So that call never begins, and th
 failed as it would be of a trap.
 
 A type a module publishes is offered too, to be read on its own as the core module's
-`__souther_decode` reads it: one function per type, under a package of its own.
+`__souther_decode` reads it: an interface per type, whose one function is `decode`, under a
+package of its own.
 
     world root {
-      export souther:program/cart;
-      export souther:decode/cart;
+      export souther:program-cart/line-item@0.1.0;
+      export souther:decode-cart/sku@0.1.0;
+      export souther:decode-cart/line-item@0.1.0;
     }
-    package souther:decode {
-      interface cart {
+    package souther:decode-cart@0.1.0 {
+      interface sku {
         record invalid-answer { behavior: string, issues: string }
-        record ended { reason: u32, invalid-answer: option<invalid-answer> }
-        sku: func(value: string) -> result<string, ended>;
-        line-item: func(value: string) -> result<string, ended>;
+        record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
+        decode: func(value: string) -> result<string, ended>;
+      }
+      interface line-item {
+        // the same
       }
     }
 
 It takes one value of the type as JSON and answers `{"value": ...}` or `{"issues": [...]}`, or
-ends as a behavior does. The
-types are not functions of the interface the behaviors are in, because a type and a behavior may
-come to one name there (`LineItem` and `line_item`).
+ends as a behavior does. The types are in a package apart from the behaviors', because a type and
+a behavior may come to one interface name (`LineItem` and `line_item`).
 
-A behavior's name is not the same string on both sides — Souther writes one convention and an
-interface another — so where two behaviors of a module would come to one interface name, this
-refuses rather than exporting one of them twice. It refuses one that comes to `ended` or
-`invalid-answer` too, which the interface already gives its records, and two modules whose
-interfaces in one package would have one name (`shared.money` and `shared_money`).
+A name is not the same string on both sides — Souther writes one convention and an interface
+another — so where two behaviors of a module, or two types, would come to one interface name
+(`withVat` and `with_vat`), this refuses rather than exporting one of them twice, and so it does
+two modules whose packages would have one name (`shared.money` and `shared_money`).
 
 A behavior the program does not implement is asked for, under a package of its own, and offered
 as well where its module publishes it, since a call through the offer is read as the behavior's
 types before anything is asked of what answers it:
 
     world root {
-      import souther:reached/rates;
-      export souther:program/rates;
+      import souther:reached-rates/today@0.1.0;
+      export souther:program-rates/today@0.1.0;
+      export souther:program-rates/priced@0.1.0;
     }
 
 One interface says what the program answers and the other what it has to be given, so a name says
@@ -281,42 +326,74 @@ once.
 `--component --component-abi typed` writes a component whose functions take and answer the model's
 types, so that a caller generating bindings from the component (`jco types`, `wit-bindgen`,
 wasmtime's `bindgen!`) gets `DraftRequest` rather than a string, and `wac` checks what it composes
-by type. The interfaces are a version of their own, `0.1.0`, which is how a Souther value crosses
+by type. The interfaces are a version of their own, `0.3.0`, which is how a Souther value crosses
 typed and not any model's types.
 
     world root {
-      import souther:typed-types/trip@0.1.0;
-      export souther:typed-program/trip@0.1.0;
-      export souther:typed-decode/trip@0.1.0;
+      import souther:typed-types/trip@0.3.0;
+      export souther:typed-program-trip/submit@0.3.0;
+      export souther:typed-decode-trip/draft-request@0.3.0;
     }
-    package souther:typed-types@0.1.0 {
+    package souther:typed-types@0.3.0 {
       interface trip {
-        type employee-id = string;
-        record draft-request { applicant: employee-id, planned-cost: s64 }
-        record rejected { reason: string }
-        record submitted { applicant: employee-id, planned-cost: s64 }
-        variant submit-result { rejected(rejected), submitted(submitted) }
+        type t-employee-id = string;
+        record t-draft-request { applicant: t-employee-id, planned-cost: s64 }
+        record t-rejected { reason: string }
+        record t-submitted { applicant: t-employee-id, planned-cost: s64 }
+        variant b-submit-result { rejected(t-rejected), submitted(t-submitted) }
       }
     }
-    package souther:typed-program@0.1.0 {
-      interface trip {
-        use souther:typed-types/trip@0.1.0.{draft-request, submit-result};
+    package souther:typed-program-trip@0.3.0 {
+      interface submit {
+        use souther:typed-types/trip@0.3.0.{t-draft-request as m1-trip-t-draft-request, b-submit-result as m1-trip-b-submit-result};
         record issue { path: string, code: string, message-key: string, meta: string, message: option<string> }
         record invalid-answer { behavior: string, issues: list<issue> }
-        record ended { reason: u32, invalid-answer: option<invalid-answer> }
+        record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, said: option<string>, invalid-answer: option<invalid-answer> }
         variant refusal { issues(list<issue>), ended(ended) }
-        submit: func(request: draft-request) -> result<submit-result, refusal>;
+        call: func(request: m1-trip-t-draft-request) -> result<m1-trip-b-submit-result, refusal>;
       }
     }
+    package souther:typed-decode-trip@0.3.0 {
+      interface draft-request {
+        use souther:typed-types/trip@0.3.0.{t-draft-request as m1-trip-t-draft-request};
+        // issue, invalid-answer, ended and refusal, as above
+        decode: func(value: m1-trip-t-draft-request) -> result<m1-trip-t-draft-request, refusal>;
+      }
+    }
+
+A behavior is an interface of its own, called what the model calls the behavior, in a package of
+its module: `souther:typed-program-trip/submit`. Its one function is `call`, whatever the behavior
+is. A type a caller reads on its own is an interface the same way, under `souther:typed-decode-*`,
+and its one function is `decode`; what the program reaches out for is under
+`souther:typed-reached-*`, and is `call` too. The module is in the package's name and the behavior
+is the interface's, so where the one ends is where the `/` is: `shop.order` declaring `admit` is
+`souther:typed-program-shop-order/admit`, and `shop` declaring `orderAdmit` is
+`souther:typed-program-shop/order-admit`.
+
+Nothing the boundary calls its own is a name a model can take. A model's behavior may be called
+`call`, and its types `Refusal` or `Issue`: an interface of functions declares none of the model's
+types and uses each under the type's module and name, `m1-trip-t-draft-request`. The number is how
+many words the module's name is, so `sales.orderLine` (`m1-sales-t-order-line`) is not
+`sales.order.Line` (`m2-sales-order-t-line`), and the name is the same in every interface that uses
+the type, whatever else that interface uses.
 
 A module's types are an interface of their own, which the component imports and which declares
 each type once. Every interface naming one uses it from there: what the program offers, what a
 caller reads on its own, and what the program reaches out for. Importing it asks nothing of a host,
 since it holds only types, and two components built to it compose by those names.
 
+A types interface holds three kinds of name, and each kind starts as no other does: a type the
+model declares is `t-` and its name (`t-draft-request`), the union a behavior answers that nobody
+named is `b-`, the behavior and `-result` (`b-submit-result`), and a type of another module it uses
+is `m`, a number and the rest, as in an interface of functions. WIT has no name a Souther name
+cannot come to, so the model's own types are marked as the made ones are: a model may declare
+`SubmitResult` beside a behavior `submit`, or `M1SalesOrder` beside a use of `sales.Order`, and
+each is the type it is. A case of a variant and a field of a record are called what the model calls
+them, since nothing else is named where they are.
+
 A product is a `record`, a newtype a `type` naming what it wraps, a sum a `variant` whose cases are
 named after their types (an `enum` where none carries anything), and a union a behavior answers
-that nobody named is `<behavior>-result`. A unit standing as a value is an `enum` of itself alone.
+that nobody named is `b-<behavior>-result`. A unit standing as a value is an `enum` of itself alone.
 A list and a set are a `list`, an optional field an `option`, and a map a `list` of `tuple`s of a
 key and a value: a WIT `map` takes no enumeration as its key, and is not yet where every runtime is.
 An `Int` is an `s64`. A `Decimal` and the four temporals are a `string`, the text the JSON
@@ -329,7 +406,7 @@ Two things a Souther type says WIT does not. A newtype is a `type` naming what i
 `product-id` over `string` are one type to WIT and to `wac`, and a caller handing one where the
 other goes is told nothing by either. Souther holds each to its own rules when it reads it, and
 does not know which of the two the caller meant where both rules hold. And an interface is named
-after its module, `souther:typed-types/customer@0.1.0`, which says nothing of which program the
+after its module, `souther:typed-types/customer@0.3.0`, which says nothing of which program the
 module is from: two programs built apart that each declare a `customer` module with types of its
 own offer interfaces of one name that are not one interface. What the typed interfaces are for is
 composing components built from one model; naming a model in them is a question of its own, and
@@ -344,7 +421,7 @@ as `invalid_format` at its place, as text that is no date is, rather than as a s
 where a number goes. What goes back out is written straight into the
 Canonical ABI's layout, a set's members and a map's entries in the order JSON writes them. A call
 the boundary refused answers `err(issues(...))`, and one the runtime ended `err(ended(...))` with
-the reason a core module's abort record holds; a function the program reaches out to that answers
+the whole of a core module's abort record, as the JSON component's `ended` carries it; a function the program reaches out to that answers
 a value breaking its type's rules ends the call with reason 13, its issues as records. An issue's
 `meta` stays JSON text, since what it holds depends on its `code`.
 
@@ -368,7 +445,9 @@ typed component, and one composed with what answers what it reaches out for, wit
     souther compile --target wasm src/ -o program.wasm --component --component-abi typed
 
 Everything after `wasm` is this backend's: the `souther` command line reads none of it, finds the
-backend's jar and runs it as a process of its own. It finds it in `$SOUTHER_HOME/backends`, or where
+backend's jar, loads it beside its own compiler and runs it in its own JVM. So the jar holds this
+backend's classes and no compiler: the Souther that reads the program is the command line's. It
+finds the jar in `$SOUTHER_HOME/backends`, or where
 a package manager installed it, by `META-INF/souther/backend.properties`, which names the target,
 `wasm`, and the Souther the jar was built against. Only a jar built against the Souther that runs it
 is chosen; under another, `souther compile --target wasm` is refused before anything is compiled.
@@ -386,8 +465,8 @@ backend in the shell that exports it and nowhere else:
 A link rather than a copy, so the CLI runs what the last `mvn package` wrote, and a jar since
 cleaned away is refused as a link to nothing rather than an older build run in its place.
 
-`java -jar target/souther-wasm-compiler-*-cli.jar` takes the same arguments, for working on this
-repository. Nothing then checks which Souther it was built against.
+The jar is no program of its own, and `java -jar` does not start it: the command line is what runs
+it, and what checks which Souther it was built against.
 
 `--wit` writes what the program offers and what it has to be given, as a reader of interfaces reads
 them. The same either way: a component carries it and a core module does not, but what a program

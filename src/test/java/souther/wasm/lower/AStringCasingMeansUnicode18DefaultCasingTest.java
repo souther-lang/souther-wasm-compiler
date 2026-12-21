@@ -2,12 +2,10 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
 import souther.wasm.Running;
-import souther.wasm.abi.RuntimeAbi;
 
 /**
  * {@code String.lowercase}/{@code String.uppercase} against Unicode 18.0.0's default case
@@ -30,7 +28,7 @@ class AStringCasingMeansUnicode18DefaultCasingTest {
 
     @Test
     void uppercaseExpandsGermanSharpSToTwoLetters() {
-        assertThat(answerOf(module(), "wording.loud", array(quoted("straße"))))
+        assertThat(module().answerOf("wording.loud", array(quoted("straße"))))
                 .isEqualTo(value(quoted("STRASSE")));
     }
 
@@ -38,19 +36,19 @@ class AStringCasingMeansUnicode18DefaultCasingTest {
     void lowercaseExpandsTurkishCapitalIWithDotToTwoCodePoints() {
         // Full mapping, unconditional — not the Turkish-locale-tailored single "i" SpecialCasing.txt
         // also lists, which this untailored contract deliberately does not carry.
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("İ"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("İ"))))
                 .isEqualTo(value(quoted("i̇")));
     }
 
     @Test
     void lowercaseGreekCapitalSigmaIsContextSensitive() {
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("ΟΣ"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("ΟΣ"))))
                 .describedAs("sigma ending a cased run takes the final form")
                 .isEqualTo(value(quoted("ος")));
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("ΟΣΑ"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("ΟΣΑ"))))
                 .describedAs("sigma followed by another cased letter does not")
                 .isEqualTo(value(quoted("οσα")));
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("Σ"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("Σ"))))
                 .describedAs("sigma with nothing cased before it is not final either")
                 .isEqualTo(value(quoted("σ")));
     }
@@ -58,21 +56,21 @@ class AStringCasingMeansUnicode18DefaultCasingTest {
     @Test
     void finalSigmaSkipsCaseIgnorableCodePointsAfterTheSigma() {
         // APOSTROPHE (U+0027) is Case_Ignorable: skipped, sigma is still at the end of a cased run.
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("ΟΣ'"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("ΟΣ'"))))
                 .isEqualTo(value(quoted("ος'")));
     }
 
     @Test
     void finalSigmaSkipsCaseIgnorableCodePointsBeforeTheSigma() {
         // The apostrophe sits between the cased letter and the sigma; skipped the same way.
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("Ο'Σ"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("Ο'Σ"))))
                 .isEqualTo(value(quoted("ο'ς")));
     }
 
     @Test
     void aCasedLetterAcrossAnIgnorableAfterTheSigmaStillDeniesTheFinalForm() {
         // Skipping the apostrophe still reaches a Cased letter, so this is not the end of the run.
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("ΟΣ'Α"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("ΟΣ'Α"))))
                 .isEqualTo(value(quoted("οσ'α")));
     }
 
@@ -82,15 +80,15 @@ class AStringCasingMeansUnicode18DefaultCasingTest {
         // Final_Sigma "Before C" pattern is possessive over Case_Ignorable* — it consumes U+0345
         // as the skipped run before ever asking whether what it skipped was Cased — so a sigma
         // right after it is not preceded by a cased letter, and takes the non-final form.
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("ͅΣ"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("ͅΣ"))))
                 .isEqualTo(value(quoted("ͅσ")));
     }
 
     @Test
     void uppercaseDoesNotApplyTurkishDotlessITailoring() {
-        assertThat(answerOf(module(), "wording.loud", array(quoted("i"))))
+        assertThat(module().answerOf("wording.loud", array(quoted("i"))))
                 .isEqualTo(value(quoted("I")));
-        assertThat(answerOf(module(), "wording.quiet", array(quoted("I"))))
+        assertThat(module().answerOf("wording.quiet", array(quoted("I"))))
                 .isEqualTo(value(quoted("i")));
     }
 
@@ -102,7 +100,7 @@ class AStringCasingMeansUnicode18DefaultCasingTest {
         String scriptR = new String(Character.toChars(0xAB4B));
         String capitalScriptR = new String(Character.toChars(0xAB6C));
 
-        assertThat(answerOf(module(), "wording.loud", array(quoted(scriptR))))
+        assertThat(module().answerOf("wording.loud", array(quoted(scriptR))))
                 .isEqualTo(value(quoted(capitalScriptR)));
     }
 
@@ -153,16 +151,5 @@ class AStringCasingMeansUnicode18DefaultCasingTest {
             }
         }
         return out.append('"').toString();
-    }
-
-    private static String answerOf(Running running, String export, String arguments) {
-        int mark = running.call(RuntimeAbi.ALLOC_MARK);
-        int address = running.staged(arguments);
-        long[] answer = running.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        String written = new String(
-                running.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
-        running.call(RuntimeAbi.ALLOC_RESET, mark);
-        return written;
     }
 }

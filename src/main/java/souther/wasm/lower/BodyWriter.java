@@ -39,6 +39,7 @@ final class BodyWriter {
     private static final int OPCODE_I32_LE_S = 0x4c;
     private static final int OPCODE_I32_GE_S = 0x4e;
     private static final int OPCODE_UNREACHABLE = 0x00;
+    private static final int OPCODE_I32_AND = 0x71;
     private static final int OPCODE_I32_OR = 0x72;
     private static final int OPCODE_I32_ADD = 0x6a;
     private static final int OPCODE_I32_WRAP_I64 = 0xa7;
@@ -316,6 +317,12 @@ final class BodyWriter {
     /** Adds the two numbers on the stack. */
     BodyWriter add() {
         writer.write((byte) OPCODE_I32_ADD);
+        return this;
+    }
+
+    /** The bits the two numbers on the stack both have. */
+    BodyWriter and() {
+        writer.write((byte) OPCODE_I32_AND);
         return this;
     }
 

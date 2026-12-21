@@ -6,15 +6,22 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import souther.compiler.command.Environment;
+import souther.wasm.link.TypedOffering;
 
 /**
  * The command line, which is how this is reached from outside a build.
@@ -45,6 +52,30 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(ran.said()).contains("wrote");
         assertThat(Files.readAllBytes(into)).startsWith(
                 (byte) 0x00, (byte) 'a', (byte) 's', (byte) 'm');
+    }
+
+    /**
+     * A path is written where the system takes it: a {@code ..} after a link steps out of where the
+     * link leads, and the file its text would name with the {@code ..} dropped is left as it was.
+     */
+    @Test
+    void writesWhereTheSystemTakesThePath(@TempDir Path room) throws IOException {
+        Path source = Files.writeString(room.resolve("counting.sou"), COUNTING);
+        Path work = Files.createDirectories(room.resolve("work"));
+        Path other = Files.createDirectories(room.resolve("other/x"));
+        try {
+            Files.createSymbolicLink(work.resolve("link"), other);
+        } catch (UnsupportedOperationException | IOException e) {
+            assumeTrue(false, "symbolic links cannot be made here: " + e);
+        }
+        Path unnamed = Files.writeString(work.resolve("out.wasm"), "not named");
+
+        Ran ran = run(source.toString(), "-o", work.resolve("link/../out.wasm").toString());
+
+        assertThat(ran.status()).as(ran.complained()).isZero();
+        assertThat(Files.readAllBytes(room.resolve("other/out.wasm"))).startsWith(
+                (byte) 0x00, (byte) 'a', (byte) 's', (byte) 'm');
+        assertThat(unnamed).hasContent("not named");
     }
 
     @Test
@@ -83,7 +114,7 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         // `souther compile` takes it.
         assertThat(ran.complained()).isEmpty();
         assertThat(ran.status()).isZero();
-        assertThat(Files.readString(offers)).contains("interface %counting {");
+        assertThat(Files.readString(offers)).contains("package souther:program-counting@0.1.0 {");
     }
 
     @Test
@@ -144,12 +175,13 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
 
         assertThat(ran.status()).isZero();
         assertThat(Files.readString(offers))
-                .contains("package souther:program {")
-                .contains("interface %counting {")
-                .contains("record ended { reason: u32, invalid-answer: option<invalid-answer> }")
-                .contains("%doubled: func(arguments: string) -> result<string, ended>;")
-                .contains("%with-vat: func(arguments: string) -> result<string, ended>;")
-                .contains("export souther:program/%counting;");
+                .contains("package souther:program-counting@0.1.0 {")
+                .contains("interface %doubled {")
+                .contains("record ended { reason: u32, descriptor: u32, aux0: u64, aux1: u64, "
+                        + "said: option<string>, invalid-answer: option<invalid-answer> }")
+                .contains("call: func(arguments: string) -> result<string, ended>;")
+                .contains("export souther:program-counting/%doubled@0.1.0;")
+                .contains("export souther:program-counting/%with-vat@0.1.0;");
     }
 
     @Test
@@ -172,9 +204,9 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         // says so before a call goes looking for one.
         assertThat(ran.status()).isZero();
         assertThat(Files.readString(offers))
-                .contains("package souther:reached {")
-                .contains("import souther:reached/%rates;")
-                .contains("export souther:program/%rates;");
+                .contains("package souther:reached-rates@0.1.0 {")
+                .contains("import souther:reached-rates/%today@0.1.0;")
+                .contains("export souther:program-rates/%priced@0.1.0;");
     }
 
     @Test
@@ -205,8 +237,8 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(ran.status()).isZero();
         assertThat(Files.readAllBytes(component)[6]).isEqualTo((byte) 0x01);
         assertThat(Files.readString(offers))
-                .contains("package souther:typed-program@0.1.0 {")
-                .contains("export souther:typed-program/%counting@0.1.0;")
+                .contains("package souther:typed-program-counting@" + TypedOffering.VERSION + " {")
+                .contains("export souther:typed-program-counting/")
                 .doesNotContain("souther:program");
     }
 
@@ -289,6 +321,39 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(ran.complained()).isEmpty();
         assertThat(ran.status()).isZero();
         assertThat(into).exists();
+    }
+
+    /**
+     * A row is held to the step limit among the properties of the run, and not to the JVM's. The
+     * JVM running this names none, so a check that read it in place of the run's would let the row
+     * come back in both runs below.
+     */
+    @Test
+    void holdsARowToTheStepLimitItsRunNames(@TempDir Path room) throws IOException {
+        Path source = Files.writeString(room.resolve("limits.sou"), """
+                module limits
+
+                data N = Int
+                data Out = Int
+
+                partial let spin (n: Int): Int = if n == 0 then 0 else spin(n - 1)
+
+                behavior run : (n: N) -> Out constructs Out
+
+                let run (n) = Out(spin(n.value))
+
+                example run
+                  | "counts down": (N(200)) -> Out(0)
+                """);
+
+        Ran spare = run(Map.of(), source.toString(), "-o", room.resolve("spare.wasm").toString());
+        assertThat(spare.complained()).describedAs("the control: with steps to spare").isEmpty();
+        assertThat(spare.status()).isZero();
+
+        Ran held = run(Map.of("souther.example.step.limit", "100"), source.toString(), "-o",
+                room.resolve("held.wasm").toString());
+        assertThat(held.status()).isNotZero();
+        assertThat(held.complained()).contains("E1910");
     }
 
     @Test
@@ -467,6 +532,68 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
         assertThat(into).doesNotExist();
     }
 
+    /**
+     * A program Souther takes and an interface cannot name — two modules one package would call
+     * by one interface — is refused by every way of writing it that writes an interface, and by
+     * none that does not: a core module names no interface.
+     *
+     * <p>Where it is refused is before anything is lowered: the program also holds a behavior this
+     * backend does not write yet, which is found only by lowering it. Every way that writes an
+     * interface says the program is refused for its names, and so never got to lowering; the core
+     * module, held to no interface, gets there and says it is not written yet.
+     */
+    @Test
+    void refusesWhatAnInterfaceCannotNameBeforeLoweringAndOnlyWhereOneIsWritten(@TempDir Path room)
+            throws IOException {
+        Path first = Files.writeString(room.resolve("dotted.sou"), """
+                module shared.money
+
+                behavior one : (n: Int) -> Int
+
+                behavior price : (n: Int) -> Int
+
+                behavior quote : (n: Int) -> Int
+                    depends on price
+
+                let one (n) = n
+                """);
+        Path second = Files.writeString(room.resolve("underscored.sou"), """
+                module shared_money
+
+                behavior two : (n: Int) -> Int
+
+                let two (n) = n
+                """);
+        Path into = room.resolve("out.wasm");
+        Path offers = room.resolve("out.wit");
+        List<String> sources = List.of(first.toString(), second.toString(), "-o", into.toString());
+
+        for (List<String> writing : List.of(
+                List.of("--wit", offers.toString()),
+                List.of("--component"),
+                List.of("--component", "--component-abi", "typed"),
+                List.of("--wit", offers.toString(), "--component-abi", "typed"))) {
+            List<String> line = new ArrayList<>(sources);
+            line.addAll(writing);
+
+            Ran ran = run(line.toArray(String[]::new));
+
+            assertThat(ran.status()).describedAs(String.join(" ", writing)).isEqualTo(1);
+            assertThat(ran.complained()).describedAs(String.join(" ", writing))
+                    .contains("to both the module shared.money and the module shared_money")
+                    .doesNotContain("does not write that yet");
+            assertThat(into).describedAs(String.join(" ", writing)).doesNotExist();
+            assertThat(offers).describedAs(String.join(" ", writing)).doesNotExist();
+        }
+
+        Ran core = run(sources.toArray(String[]::new));
+
+        assertThat(core.status()).isEqualTo(1);
+        assertThat(core.complained()).contains("this backend does not write that yet")
+                .doesNotContain("to both the module");
+        assertThat(into).doesNotExist();
+    }
+
     @Test
     void saysWhatToTypeWhenTheCommandLineNamesNoCompile(@TempDir Path room) throws IOException {
         Path source = Files.writeString(room.resolve("counting.sou"), COUNTING);
@@ -572,11 +699,20 @@ class ACommandLineWritesAModuleOrSaysWhyNotTest {
     }
 
     private static Ran run(String... arguments) {
+        return run(Map.of(), arguments);
+    }
+
+    /** As above, in a run whose properties also hold {@code properties}. */
+    private static Ran run(Map<String, String> properties, String... arguments) {
         ByteArrayOutputStream said = new ByteArrayOutputStream();
         ByteArrayOutputStream complained = new ByteArrayOutputStream();
-        int status = Main.run(arguments,
+        Map<String, String> given = new HashMap<>(properties);
+        given.put("user.home", System.getProperty("user.home"));
+        int status = new Main().run(List.of(arguments), new Environment(Map.of(), given, Path.of(""),
+                InputStream.nullInputStream(),
                 new PrintStream(said, true, StandardCharsets.UTF_8),
-                new PrintStream(complained, true, StandardCharsets.UTF_8));
+                new PrintStream(complained, true, StandardCharsets.UTF_8), false,
+                LocalDate.EPOCH));
         return new Ran(status, said.toString(StandardCharsets.UTF_8),
                 complained.toString(StandardCharsets.UTF_8));
     }

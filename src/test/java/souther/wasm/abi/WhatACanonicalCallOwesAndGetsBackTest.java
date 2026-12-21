@@ -27,10 +27,10 @@ class WhatACanonicalCallOwesAndGetsBackTest {
         for (int taken = 0; taken < 8; taken++) {
             module.call(RuntimeAbi.ALLOC, 1);
             int area = module.call(RuntimeAbi.LIFT_AREA, 12, 34);
-            assertThat(area % 4).describedAs("a result after " + taken + " odd bytes").isZero();
+            assertThat(area % 8).describedAs("a result after " + taken + " odd bytes").isZero();
             assertThat(module.read(area, 1)[0]).describedAs("the ok case").isZero();
-            assertThat(wordAt(module, area + 4)).isEqualTo(12);
-            assertThat(wordAt(module, area + 8)).isEqualTo(34);
+            assertThat(wordAt(module, area + 8)).isEqualTo(12);
+            assertThat(wordAt(module, area + 12)).isEqualTo(34);
         }
     }
 
@@ -47,16 +47,19 @@ class WhatACanonicalCallOwesAndGetsBackTest {
         assertThat(module.failureRecord().reason()).isEqualTo(REASON_OUT_OF_MEMORY);
 
         int area = module.call(RuntimeAbi.LIFT_ENDED);
-        assertThat(area % 4).describedAs("where a result begins").isZero();
+        assertThat(area % 8).describedAs("where a result begins").isZero();
         assertThat(module.read(area, 1)[0]).describedAs("the err case").isEqualTo((byte) 1);
-        assertThat(wordAt(module, area + 4)).describedAs("the reason the record holds")
+        assertThat(wordAt(module, area + 8)).describedAs("the reason the record holds")
                 .isEqualTo(REASON_OUT_OF_MEMORY);
-        assertThat(module.read(area + 8, 1)[0]).describedAs("no invalid answer").isZero();
+        assertThat(wordAt(module, area + 16)).describedAs("the size that did not fit, aux0")
+                .isEqualTo(100);
+        assertThat(module.read(area + 32, 1)[0]).describedAs("no words of the model's").isZero();
+        assertThat(module.read(area + 44, 1)[0]).describedAs("no invalid answer").isZero();
 
         // The answer too, which a call may have used the last of the room to make.
         int answered = module.call(RuntimeAbi.LIFT_AREA, 12, 34);
         assertThat(module.read(answered, 1)[0]).describedAs("the ok case").isZero();
-        assertThat(wordAt(module, answered + 8)).isEqualTo(34);
+        assertThat(wordAt(module, answered + 12)).isEqualTo(34);
     }
 
     private static final int REASON_OUT_OF_MEMORY = WasmFault.OUT_OF_MEMORY.code();

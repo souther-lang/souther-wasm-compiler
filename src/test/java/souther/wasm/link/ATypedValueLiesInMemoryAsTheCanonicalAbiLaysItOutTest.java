@@ -20,21 +20,21 @@ import souther.wasm.link.CanonicalAbi.Flat;
  */
 class ATypedValueLiesInMemoryAsTheCanonicalAbiLaysItOutTest {
 
-    private static final WitType.Named RECORD = new WitType.Named("m", "padded");
-    private static final WitType.Named VARIANT = new WitType.Named("m", "joined");
-    private static final WitType.Named WIDE = new WitType.Named("m", "wide");
+    private static final WitType.Named RECORD = new WitType.Named("m", "t-padded");
+    private static final WitType.Named VARIANT = new WitType.Named("m", "t-joined");
+    private static final WitType.Named WIDE = new WitType.Named("m", "t-wide");
 
     private static final CanonicalAbi ABI = CanonicalAbi.of(new TypedOffering(
             Map.of("m", List.of(
-                    new WitType.Record("padded", List.of(
+                    new WitType.Record("t-padded", List.of(
                             new WitType.Field("a", WitType.BOOL),
                             new WitType.Field("b", WitType.S64),
                             new WitType.Field("c", WitType.STRING))),
-                    new WitType.Variant("joined", List.of(
+                    new WitType.Variant("t-joined", List.of(
                             new WitType.Case("a", null),
                             new WitType.Case("b", WitType.S64),
                             new WitType.Case("c", WitType.STRING))),
-                    new WitType.Enumeration("wide", cases(300)))),
+                    new WitType.Enumeration("t-wide", cases(300)))),
             Map.of(), Map.of(), Map.of()));
 
     @Test
@@ -70,9 +70,10 @@ class ATypedValueLiesInMemoryAsTheCanonicalAbiLaysItOutTest {
     }
 
     /**
-     * {@code ended} is a u32 and an option of a record of two strings, twenty-four bytes at four;
-     * a refusal carries it after a byte padded to four, twenty-eight; and the result an answer of
-     * an {@code s64} is carries that after a byte padded to eight, forty.
+     * {@code ended} is two u32s, two u64s, an option of a string and an option of a record of
+     * two strings, fifty-six bytes at eight; a refusal carries it after a byte padded to eight,
+     * sixty-four; and the result an answer of an {@code s64} is carries that after a byte padded
+     * to eight, seventy-two.
      */
     @Test
     void laysOutTheResultEveryOfferedFunctionAnswers() {
@@ -80,12 +81,12 @@ class ATypedValueLiesInMemoryAsTheCanonicalAbiLaysItOutTest {
         WitType refusal = new WitType.Named(null, TypedOffering.REFUSAL);
         WitType answered = new WitType.ResultOf(WitType.S64, refusal);
 
-        assertThat(ABI.offsets(ended)).containsExactly(0, 4);
-        assertThat(ABI.size(ended)).isEqualTo(24);
-        assertThat(ABI.size(refusal)).isEqualTo(28);
-        assertThat(ABI.payloadOffset(refusal)).isEqualTo(4);
+        assertThat(ABI.offsets(ended)).containsExactly(0, 4, 8, 16, 24, 36);
+        assertThat(ABI.size(ended)).isEqualTo(56);
+        assertThat(ABI.size(refusal)).isEqualTo(64);
+        assertThat(ABI.payloadOffset(refusal)).isEqualTo(8);
         assertThat(ABI.payloadOffset(answered)).isEqualTo(8);
-        assertThat(ABI.size(answered)).isEqualTo(40);
+        assertThat(ABI.size(answered)).isEqualTo(72);
         assertThat(ABI.lifted(List.of(WitType.S64), answered).toString())
                 .isEqualTo("(param i64) (result i32)");
         assertThat(ABI.lowered(List.of(WitType.S64), answered).toString())

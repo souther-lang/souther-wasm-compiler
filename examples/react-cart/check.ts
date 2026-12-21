@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { Decimal, field, object, string } from "@raoh/core";
 import { load as loadModule, messageOf, READS } from "@souther-lang/wasm";
 import { yen } from "./src/amount.ts";
-import { load, type Cart } from "./src/cart.ts";
+import { load, type cart$Cart as Cart } from "./src/cart.ts";
 
 const bound = await load(readFileSync("public/cart.wasm"));
 const program = bound.program;

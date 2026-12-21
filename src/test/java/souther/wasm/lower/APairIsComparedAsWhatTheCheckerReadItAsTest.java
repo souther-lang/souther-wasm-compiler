@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -120,24 +119,24 @@ class APairIsComparedAsWhatTheCheckerReadItAsTest {
     void comparesALiteralBesideANewtypeAsTheNewtype() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.under", "[50]")).isEqualTo(truths(true, true, true, true));
-        assertThat(answerOf(module, "reading.under", "[100]"))
+        assertThat(module.answerOf("reading.under", "[50]")).isEqualTo(truths(true, true, true, true));
+        assertThat(module.answerOf("reading.under", "[100]"))
                 .isEqualTo(truths(false, false, true, true));
-        assertThat(answerOf(module, "reading.under", "[150]"))
+        assertThat(module.answerOf("reading.under", "[150]"))
                 .isEqualTo(truths(false, false, false, false));
-        assertThat(answerOf(module, "reading.same", "[100]"))
+        assertThat(module.answerOf("reading.same", "[100]"))
                 .isEqualTo(truths(true, true, false, false));
-        assertThat(answerOf(module, "reading.same", "[7]"))
+        assertThat(module.answerOf("reading.same", "[7]"))
                 .isEqualTo(truths(false, false, true, true));
         // A newtype over a newtype is opened to what the literal is, however many names it wears.
-        assertThat(answerOf(module, "reading.wrapped", "[50]"))
+        assertThat(module.answerOf("reading.wrapped", "[50]"))
                 .isEqualTo(truths(true, true, false, false));
-        assertThat(answerOf(module, "reading.wrapped", "[100]"))
+        assertThat(module.answerOf("reading.wrapped", "[100]"))
                 .isEqualTo(truths(false, false, true, true));
         // An amount by how much it is, whatever scale either was written at.
-        assertThat(answerOf(module, "reading.rated", "[1.5]"))
+        assertThat(module.answerOf("reading.rated", "[1.5]"))
                 .isEqualTo(truths(true, true, false, false));
-        assertThat(answerOf(module, "reading.rated", "[2.5]"))
+        assertThat(module.answerOf("reading.rated", "[2.5]"))
                 .isEqualTo(truths(false, false, true, true));
     }
 
@@ -145,15 +144,15 @@ class APairIsComparedAsWhatTheCheckerReadItAsTest {
     void comparesACaseBesideItsSumAsTheSum() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.staged", "[\"Draft\"]"))
+        assertThat(module.answerOf("reading.staged", "[\"Draft\"]"))
                 .isEqualTo(truths(true, true, false, false, true, true));
-        assertThat(answerOf(module, "reading.staged", "[\"Review\"]"))
+        assertThat(module.answerOf("reading.staged", "[\"Review\"]"))
                 .isEqualTo(truths(true, true, true, true, false, false));
-        assertThat(answerOf(module, "reading.staged", "[\"Won\"]"))
+        assertThat(module.answerOf("reading.staged", "[\"Won\"]"))
                 .isEqualTo(truths(false, false, true, true, false, false));
-        assertThat(answerOf(module, "reading.staffed", "[{\"type\":\"Staff\"}]"))
+        assertThat(module.answerOf("reading.staffed", "[{\"type\":\"Staff\"}]"))
                 .isEqualTo(truths(true, true, false));
-        assertThat(answerOf(module, "reading.staffed", "[{\"type\":\"Lead\",\"team\":3}]"))
+        assertThat(module.answerOf("reading.staffed", "[{\"type\":\"Lead\",\"team\":3}]"))
                 .isEqualTo(truths(false, false, true));
     }
 
@@ -167,14 +166,14 @@ class APairIsComparedAsWhatTheCheckerReadItAsTest {
     void ordersCasesHeldAsAUnionOfThemByTheSumListingThem() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.unioned", "[true]")).isEqualTo(truths(true, true));
-        assertThat(answerOf(module, "reading.unioned", "[false]")).isEqualTo(truths(false, false));
+        assertThat(module.answerOf("reading.unioned", "[true]")).isEqualTo(truths(true, true));
+        assertThat(module.answerOf("reading.unioned", "[false]")).isEqualTo(truths(false, false));
         String ranked = "{\"value\":[\"Senior\",\"Junior\",\"Junior\"]}";
-        assertThat(answerOf(module, "reading.sorted", "[0]")).isEqualTo(ranked);
+        assertThat(module.answerOf("reading.sorted", "[0]")).isEqualTo(ranked);
         // A block answering one case or the other answers a union of the two.
-        assertThat(answerOf(module, "reading.sortedBy", "[0]")).isEqualTo("{\"value\":[0,1,2]}");
-        assertThat(answerOf(module, "reading.highest", "[0]")).isEqualTo("{\"value\":\"Junior\"}");
-        assertThat(answerOf(module, "reading.lowest", "[0]")).isEqualTo("{\"value\":\"Senior\"}");
+        assertThat(module.answerOf("reading.sortedBy", "[0]")).isEqualTo("{\"value\":[0,1,2]}");
+        assertThat(module.answerOf("reading.highest", "[0]")).isEqualTo("{\"value\":\"Junior\"}");
+        assertThat(module.answerOf("reading.lowest", "[0]")).isEqualTo("{\"value\":\"Senior\"}");
     }
 
     /**
@@ -188,11 +187,11 @@ class APairIsComparedAsWhatTheCheckerReadItAsTest {
     void opensANewtypeAndPlacesWhatItWrapsByTheOrderTheCheckerSettled() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "reading.wrappedSorted", "[0]"))
+        assertThat(module.answerOf("reading.wrappedSorted", "[0]"))
                 .isEqualTo("{\"value\":[\"Senior\",\"Junior\",\"Junior\"]}");
-        assertThat(answerOf(module, "reading.wrappedHighest", "[0]"))
+        assertThat(module.answerOf("reading.wrappedHighest", "[0]"))
                 .isEqualTo("{\"value\":\"Junior\"}");
-        assertThat(answerOf(module, "reading.aloneOrdered", "[0]"))
+        assertThat(module.answerOf("reading.aloneOrdered", "[0]"))
                 .isEqualTo("{\"value\":[2,1,1,1]}");
     }
 
@@ -206,12 +205,5 @@ class APairIsComparedAsWhatTheCheckerReadItAsTest {
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(SOURCE))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

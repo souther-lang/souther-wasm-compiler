@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -93,14 +92,14 @@ class ACaseIsItselfWhicheverSetItIsMetAsTest {
         Running module = compiled();
 
         // Alpha is the first case the union lists, and Zeta the one it does not.
-        assertThat(answerOf(module, "cases.inSet", "[\"Alpha\"]")).isEqualTo(values(true, true, true));
-        assertThat(answerOf(module, "cases.inSet", "[\"Zeta\"]"))
+        assertThat(module.answerOf("cases.inSet", "[\"Alpha\"]")).isEqualTo(values(true, true, true));
+        assertThat(module.answerOf("cases.inSet", "[\"Zeta\"]"))
                 .isEqualTo(values(false, false, false));
-        assertThat(answerOf(module, "cases.inList", "[\"Alpha\"]")).isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "cases.inList", "[\"Zeta\"]")).isEqualTo("{\"value\":false}");
-        assertThat(answerOf(module, "cases.inMap", "[\"Alpha\"]"))
+        assertThat(module.answerOf("cases.inList", "[\"Alpha\"]")).isEqualTo("{\"value\":true}");
+        assertThat(module.answerOf("cases.inList", "[\"Zeta\"]")).isEqualTo("{\"value\":false}");
+        assertThat(module.answerOf("cases.inMap", "[\"Alpha\"]"))
                 .isEqualTo("{\"value\":[5,9,1,4]}");
-        assertThat(answerOf(module, "cases.inMap", "[\"Zeta\"]"))
+        assertThat(module.answerOf("cases.inMap", "[\"Zeta\"]"))
                 .isEqualTo("{\"value\":[6,9,0,5]}");
     }
 
@@ -113,13 +112,13 @@ class ACaseIsItselfWhicheverSetItIsMetAsTest {
     void aCollectionOfOneCaseIsNotTakenToHoldEveryOther() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "cases.one", "[\"Alpha\"]")).isEqualTo("{\"value\":[1,1,1]}");
-        assertThat(answerOf(module, "cases.one", "[\"Eta\"]")).isEqualTo("{\"value\":[0,2,2]}");
-        assertThat(answerOf(module, "cases.noted", "[{\"type\":\"Note\",\"text\":\"a\"}]"))
+        assertThat(module.answerOf("cases.one", "[\"Alpha\"]")).isEqualTo("{\"value\":[1,1,1]}");
+        assertThat(module.answerOf("cases.one", "[\"Eta\"]")).isEqualTo("{\"value\":[0,2,2]}");
+        assertThat(module.answerOf("cases.noted", "[{\"type\":\"Note\",\"text\":\"a\"}]"))
                 .isEqualTo("{\"value\":[1,1]}");
-        assertThat(answerOf(module, "cases.noted", "[{\"type\":\"Note\",\"text\":\"b\"}]"))
+        assertThat(module.answerOf("cases.noted", "[{\"type\":\"Note\",\"text\":\"b\"}]"))
                 .isEqualTo("{\"value\":[0,2]}");
-        assertThat(answerOf(module, "cases.noted", "[{\"type\":\"Tick\"}]"))
+        assertThat(module.answerOf("cases.noted", "[{\"type\":\"Tick\"}]"))
                 .isEqualTo("{\"value\":[0,2]}");
     }
 
@@ -128,8 +127,8 @@ class ACaseIsItselfWhicheverSetItIsMetAsTest {
     void aMapGrownByAWalkHashesACaseAsItself() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "cases.grown", "[\"Alpha\"]")).isEqualTo("{\"value\":[5,1]}");
-        assertThat(answerOf(module, "cases.grown", "[\"Zeta\"]")).isEqualTo("{\"value\":[6,0]}");
+        assertThat(module.answerOf("cases.grown", "[\"Alpha\"]")).isEqualTo("{\"value\":[5,1]}");
+        assertThat(module.answerOf("cases.grown", "[\"Zeta\"]")).isEqualTo("{\"value\":[6,0]}");
     }
 
     /** A case that carries something is read by its own descriptor, not by the set's first case. */
@@ -137,9 +136,9 @@ class ACaseIsItselfWhicheverSetItIsMetAsTest {
     void aSumWhoseCasesCarrySomethingTellsThemApartTheSameWay() {
         Running module = compiled();
 
-        assertThat(answerOf(module, "cases.carried", "[{\"type\":\"Tick\"}]"))
+        assertThat(module.answerOf("cases.carried", "[{\"type\":\"Tick\"}]"))
                 .isEqualTo(values(true, true));
-        assertThat(answerOf(module, "cases.carried", "[{\"type\":\"Cross\"}]"))
+        assertThat(module.answerOf("cases.carried", "[{\"type\":\"Cross\"}]"))
                 .isEqualTo(values(false, false));
     }
 
@@ -153,12 +152,5 @@ class ACaseIsItselfWhicheverSetItIsMetAsTest {
 
     private static Running compiled() {
         return Running.linked(Compiled.module(Compiled.program(List.of(SOURCE))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

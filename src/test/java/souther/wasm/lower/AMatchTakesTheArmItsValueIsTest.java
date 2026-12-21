@@ -2,7 +2,6 @@ package souther.wasm.lower;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.wasm.Compiled;
@@ -35,9 +34,9 @@ class AMatchTakesTheArmItsValueIsTest {
     void takesTheArmTheValueWasMadeAs() {
         Running module = compiled(SHIPPING);
 
-        assertThat(answerOf(module, "shipping.costOf", "[{\"type\": \"Standard\", \"days\": 3}]"))
+        assertThat(module.answerOf("shipping.costOf", "[{\"type\": \"Standard\", \"days\": 3}]"))
                 .isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "shipping.costOf", "[{\"type\": \"Express\", \"fee\": 500}]"))
+        assertThat(module.answerOf("shipping.costOf", "[{\"type\": \"Express\", \"fee\": 500}]"))
                 .isEqualTo("{\"value\":500}");
     }
 
@@ -61,11 +60,11 @@ class AMatchTakesTheArmItsValueIsTest {
                     | Third -> false
                 """);
 
-        assertThat(answerOf(module, "routing.early", "[{\"type\": \"First\", \"n\": 1}]"))
+        assertThat(module.answerOf("routing.early", "[{\"type\": \"First\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "routing.early", "[{\"type\": \"Second\", \"n\": 1}]"))
+        assertThat(module.answerOf("routing.early", "[{\"type\": \"Second\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":true}");
-        assertThat(answerOf(module, "routing.early", "[{\"type\": \"Third\", \"n\": 1}]"))
+        assertThat(module.answerOf("routing.early", "[{\"type\": \"Third\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":false}");
     }
 
@@ -87,7 +86,7 @@ class AMatchTakesTheArmItsValueIsTest {
                     | Express as e -> e.fee + e.fee
                 """);
 
-        assertThat(answerOf(module, "shipping.twice", "[{\"type\": \"Standard\", \"days\": 3}]"))
+        assertThat(module.answerOf("shipping.twice", "[{\"type\": \"Standard\", \"days\": 3}]"))
                 .isEqualTo("{\"value\":6}");
     }
 
@@ -104,7 +103,7 @@ class AMatchTakesTheArmItsValueIsTest {
                 }
                 """);
 
-        assertThat(answerOf(module, "counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
+        assertThat(module.answerOf("counting.quadrupled", "[3]")).isEqualTo("{\"value\":12}");
     }
 
     @Test
@@ -129,11 +128,11 @@ class AMatchTakesTheArmItsValueIsTest {
                     | Bad -> "Bad"
                 """);
 
-        assertThat(answerOf(module, "matching.read", "[{\"type\": \"A\", \"n\": 1}]"))
+        assertThat(module.answerOf("matching.read", "[{\"type\": \"A\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"AB\"}");
-        assertThat(answerOf(module, "matching.read", "[{\"type\": \"B\", \"n\": 1}]"))
+        assertThat(module.answerOf("matching.read", "[{\"type\": \"B\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"AB\"}");
-        assertThat(answerOf(module, "matching.read", "[{\"type\": \"Bad\", \"n\": 1}]"))
+        assertThat(module.answerOf("matching.read", "[{\"type\": \"Bad\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"Bad\"}");
     }
 
@@ -171,12 +170,12 @@ class AMatchTakesTheArmItsValueIsTest {
 
         for (String leaf : List.of("A", "B", "C")) {
             String input = "[{\"type\": \"" + leaf + "\", \"n\": 1}]";
-            assertThat(answerOf(module, "nesting.read", input)).isEqualTo("{\"value\":\"abc\"}");
-            assertThat(answerOf(module, "nesting.pair", input)).isEqualTo("{\"value\":\"abc\"}");
+            assertThat(module.answerOf("nesting.read", input)).isEqualTo("{\"value\":\"abc\"}");
+            assertThat(module.answerOf("nesting.pair", input)).isEqualTo("{\"value\":\"abc\"}");
         }
-        assertThat(answerOf(module, "nesting.read", "[{\"type\": \"D\", \"n\": 1}]"))
+        assertThat(module.answerOf("nesting.read", "[{\"type\": \"D\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"d\"}");
-        assertThat(answerOf(module, "nesting.pair", "[{\"type\": \"D\", \"n\": 1}]"))
+        assertThat(module.answerOf("nesting.pair", "[{\"type\": \"D\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"d\"}");
     }
 
@@ -204,11 +203,11 @@ class AMatchTakesTheArmItsValueIsTest {
                     | Bad -> "bad"
                 """);
 
-        assertThat(answerOf(module, "aliasing.read", "[{\"type\": \"A\", \"n\": 1}]"))
+        assertThat(module.answerOf("aliasing.read", "[{\"type\": \"A\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"matched\"}");
-        assertThat(answerOf(module, "aliasing.read", "[{\"type\": \"B\", \"n\": 1}]"))
+        assertThat(module.answerOf("aliasing.read", "[{\"type\": \"B\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"matched\"}");
-        assertThat(answerOf(module, "aliasing.read", "[{\"type\": \"Bad\", \"n\": 1}]"))
+        assertThat(module.answerOf("aliasing.read", "[{\"type\": \"Bad\", \"n\": 1}]"))
                 .isEqualTo("{\"value\":\"bad\"}");
     }
 
@@ -238,9 +237,9 @@ class AMatchTakesTheArmItsValueIsTest {
                         | Bad -> "Bad"
                 """);
 
-        assertThat(answerOf(module, "matching.read", "[\"a\"]")).isEqualTo("{\"value\":\"AB\"}");
-        assertThat(answerOf(module, "matching.read", "[\"b\"]")).isEqualTo("{\"value\":\"AB\"}");
-        assertThat(answerOf(module, "matching.read", "[\"other\"]"))
+        assertThat(module.answerOf("matching.read", "[\"a\"]")).isEqualTo("{\"value\":\"AB\"}");
+        assertThat(module.answerOf("matching.read", "[\"b\"]")).isEqualTo("{\"value\":\"AB\"}");
+        assertThat(module.answerOf("matching.read", "[\"other\"]"))
                 .isEqualTo("{\"value\":\"Bad\"}");
     }
 
@@ -272,11 +271,11 @@ class AMatchTakesTheArmItsValueIsTest {
                     | Bad as b -> b.n + 100
                 """);
 
-        assertThat(answerOf(module, "binding.read", "[{\"type\": \"A\", \"n\": 3}]"))
+        assertThat(module.answerOf("binding.read", "[{\"type\": \"A\", \"n\": 3}]"))
                 .isEqualTo("{\"value\":3}");
-        assertThat(answerOf(module, "binding.read", "[{\"type\": \"B\", \"n\": 7}]"))
+        assertThat(module.answerOf("binding.read", "[{\"type\": \"B\", \"n\": 7}]"))
                 .isEqualTo("{\"value\":7}");
-        assertThat(answerOf(module, "binding.read", "[{\"type\": \"Bad\", \"n\": 7}]"))
+        assertThat(module.answerOf("binding.read", "[{\"type\": \"Bad\", \"n\": 7}]"))
                 .isEqualTo("{\"value\":107}");
     }
 
@@ -323,19 +322,12 @@ class AMatchTakesTheArmItsValueIsTest {
 
         List<String> expected = List.of("int", "string", "ab", "ab", "code", "missing");
         for (int n = 0; n < expected.size(); n++) {
-            assertThat(answerOf(module, "mixing.kind", "[" + n + "]"))
+            assertThat(module.answerOf("mixing.kind", "[" + n + "]"))
                     .isEqualTo("{\"value\":\"" + expected.get(n) + "\"}");
         }
     }
 
     private static Running compiled(String... sources) {
         return Running.linked(Compiled.module(Compiled.program(List.of(sources))));
-    }
-
-    private static String answerOf(Running module, String export, String arguments) {
-        int address = module.staged(arguments);
-        long[] answer = module.callWithString(
-                export, address, arguments.getBytes(StandardCharsets.UTF_8).length);
-        return new String(module.read((int) answer[0], (int) answer[1]), StandardCharsets.UTF_8);
     }
 }

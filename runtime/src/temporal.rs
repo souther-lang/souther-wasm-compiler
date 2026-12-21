@@ -7,9 +7,12 @@
 //!
 //! ```text
 //! +0  u32 tag
-//! +4  i32 the day, counted from the first of January nineteen seventy
-//! +8  i32 the second past midnight
+//! +4  i64 the day, counted from the first of January nineteen seventy
+//! +12 i32 the second past midnight
 //! ```
+//!
+//! The day is an `i64` because a `Date` holds the years from -999999999 to 999999999 (spec
+//! §temporal-text), some 365 billion days either way, where an `i32` counts some 5.8 million years.
 //!
 //! A `Date` leaves the second at nothing and a `Time` leaves the day at nothing, so the three are
 //! one shape and only what is read off it differs.
@@ -18,30 +21,37 @@ use crate::notation;
 use crate::{abort, alloc, REASON_REQUIRED_FORM_HAS_NO_PLACE};
 
 const OFF_DAY: usize = 4;
-const OFF_SECOND: usize = 8;
-const HEADER: u32 = 12;
+const OFF_SECOND: usize = 12;
+const HEADER: u32 = 16;
 
 /// Seconds in a day.
 const A_DAY: i64 = 86_400;
 
 /// A day, a time or the two together.
-pub unsafe fn made(tag: u32, day: i32, second: i32) -> u32 {
+pub unsafe fn made(tag: u32, day: i64, second: i32) -> u32 {
     let cell = alloc(HEADER);
     core::ptr::write_unaligned(cell as usize as *mut u32, tag);
-    core::ptr::write_unaligned((cell as usize + OFF_DAY) as *mut i32, day);
+    core::ptr::write_unaligned((cell as usize + OFF_DAY) as *mut i64, day);
     core::ptr::write_unaligned((cell as usize + OFF_SECOND) as *mut i32, second);
     cell
 }
 
 /// Which day it is, counted from the first of January nineteen seventy.
-pub unsafe fn day(cell: u32) -> i32 {
-    core::ptr::read_unaligned((cell as usize + OFF_DAY) as *const i32)
+pub unsafe fn day(cell: u32) -> i64 {
+    core::ptr::read_unaligned((cell as usize + OFF_DAY) as *const i64)
 }
 
 /// The first of January of the year zero, counted from the first of January nineteen seventy.
-const FIRST_FOUR_DIGIT_DAY: i32 = -719_528;
+const FIRST_FOUR_DIGIT_DAY: i64 = -719_528;
 /// The last of December of the year nine thousand nine hundred and ninety-nine.
-const LAST_FOUR_DIGIT_DAY: i32 = 2_932_896;
+const LAST_FOUR_DIGIT_DAY: i64 = 2_932_896;
+
+/// The first year and the last a `Date` and a `DateTime` hold (spec §temporal-text).
+const FIRST_YEAR: i64 = -999_999_999;
+const LAST_YEAR: i64 = 999_999_999;
+/// The first day of the first year and the last of the last, which is what holds a day.
+const FIRST_DAY: i128 = day_count(FIRST_YEAR, 1, 1);
+const LAST_DAY: i128 = day_count(LAST_YEAR, 12, 31);
 
 /// Whether a day falls in a year written with four digits and no sign.
 pub unsafe fn in_four_digit_years(cell: u32) -> bool {
@@ -57,8 +67,8 @@ pub unsafe fn second(cell: u32) -> i32 {
 ///
 /// Counted from March so that a leap day falls at the end of a year rather than in the middle of
 /// one, which is what makes the arithmetic a handful of divisions instead of a table.
-pub fn civil(days: i32) -> (i64, u32, u32) {
-    let z = days as i64 + 719_468;
+pub fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let day_of_era = z - era * 146_097;
     let year_of_era =
@@ -84,11 +94,11 @@ pub fn civil(days: i32) -> (i64, u32, u32) {
 /// anything this function chose — and the whole reason to call this is to find out whether the
 /// answer reaches a day this holds, which `era * 146_097` cannot answer honestly in `i64` for a
 /// `year` large enough to make that product itself leave what an `i64` holds: the release profile
-/// has overflow checks off, so it would wrap, silently, and land back inside `i32`'s day range by
+/// has overflow checks off, so it would wrap, silently, and land back inside the days a `Date` holds by
 /// coincidence often enough to matter — a decade-scale year read back as a real, wrong day rather
 /// than refused. `i128` holds every value the intermediate terms here can reach for any `i64`
 /// `year`, so nothing past this point needs to wonder whether it already wrapped.
-pub fn day_count(year: i64, month: u32, day: u32) -> i128 {
+pub const fn day_count(year: i64, month: u32, day: u32) -> i128 {
     let year = year as i128;
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -99,18 +109,19 @@ pub fn day_count(year: i64, month: u32, day: u32) -> i128 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// Whether a day is one this holds, which is whether the number of days fits what holds it.
+/// Whether a day is one a `Date` holds: one in the years the language gives a `Date`, and not
+/// whatever fits the number this counts days in.
 pub fn holds_a_day(held: i128) -> bool {
-    held >= i32::MIN as i128 && held <= i32::MAX as i128
+    held >= FIRST_DAY && held <= LAST_DAY
 }
 
-/// Which day a year, month and day is, ending the call where it is not one this holds.
-pub unsafe fn days(year: i64, month: u32, day: u32) -> i32 {
+/// Which day a year, month and day is, ending the call where it is not one a `Date` holds.
+pub unsafe fn days(year: i64, month: u32, day: u32) -> i64 {
     let held = day_count(year, month, day);
     if !holds_a_day(held) {
         abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, year as u64, held as u64);
     }
-    held as i32
+    held as i64
 }
 
 /// How many days a month of a year has.
@@ -130,8 +141,7 @@ pub fn month_length(year: i64, month: u32) -> u32 {
 
 /// Whether a year, month and day names a day there is.
 pub fn is_a_day(year: i64, month: u32, day: u32) -> bool {
-    // And a day this holds. A year a reader takes and this counts past what a day is held in is
-    // not a day here, and saying so is what stops one crossing as a different day than it was.
+    // And a day a `Date` holds: a year outside the language's is no day of one.
     (1..=12).contains(&month)
         && day >= 1
         && day <= month_length(year, month)
@@ -142,7 +152,7 @@ pub fn is_a_day(year: i64, month: u32, day: u32) -> bool {
 ///
 /// A month has as many days as it has, so the last of January a month later is the last of
 /// February and not the first of March.
-pub unsafe fn moved_by_months(days_from_epoch: i32, by: i64) -> i32 {
+pub unsafe fn moved_by_months(days_from_epoch: i64, by: i64) -> i64 {
     let (year, month, day) = civil(days_from_epoch);
     // The same as moving by days: a month count that leaves what a year is held in is a day the
     // calendar does not reach, and the call ends rather than the day wrapping round to another one.
@@ -243,17 +253,16 @@ unsafe fn byte(held: u8) -> u32 {
 /// Reads a day as a calendar writes one, or answers nothing.
 ///
 /// Which text is a day is the grammar Souther shares with Raoh, and notation-199x reads it. What
-/// is this runtime's is what it holds: a day is counted in an `i32`, so a day the grammar admits
-/// and that count does not reach is refused here too.
-pub unsafe fn read_day(at: u32, length: u32) -> Option<i32> {
+/// is asked of the fields, and a day outside the years a `Date` holds is refused here too.
+pub unsafe fn read_day(at: u32, length: u32) -> Option<i64> {
     let date = notation199x::read_date(notation::str_at(at, length)).ok()?;
     day_held(date)
 }
 
-unsafe fn day_held(date: notation199x::TemporalDate) -> Option<i32> {
+unsafe fn day_held(date: notation199x::TemporalDate) -> Option<i64> {
     let held = day_count(date.year as i64, date.month as u32, date.day as u32);
     if holds_a_day(held) {
-        Some(held as i32)
+        Some(held as i64)
     } else {
         None
     }
@@ -276,7 +285,7 @@ fn second_of_day(time: notation199x::TemporalTime) -> Option<i32> {
 }
 
 /// Reads a day and a time of day together, or answers nothing.
-pub unsafe fn read_both(at: u32, length: u32) -> Option<(i32, i32)> {
+pub unsafe fn read_both(at: u32, length: u32) -> Option<(i64, i32)> {
     let both = notation199x::read_date_time(notation::str_at(at, length)).ok()?;
     Some((day_held(both.date)?, second_of_day(both.time)?))
 }
@@ -324,7 +333,9 @@ pub unsafe fn moment_nano(cell: u32) -> i32 {
 pub unsafe fn written_moment(cell: u32) -> (u32, u32) {
     let held = moment_second(cell);
     let nano = moment_nano(cell);
-    let days = held.div_euclid(A_DAY) as i32;
+    // An `Instant` holds a year either side of what a `Date` does, so its day is worked out at the
+    // width its second is held in and never made a `Date`'s.
+    let days = held.div_euclid(A_DAY);
     let past = held.rem_euclid(A_DAY) as i32;
     let (year, month, day) = civil(days);
     let out = crate::next_free();
@@ -375,15 +386,14 @@ pub unsafe fn read_moment(at: u32, length: u32) -> Option<(i64, i32)> {
 /// refusing what has no place; it is this function answering a different shift than it was asked
 /// to run (issue #23's follow-up: `Date.addYears` and `DateTime.addMinutes`/`addHours` read a
 /// `checked_mul`'s own overflow that same unchecked way, before this ever saw the count).
-pub unsafe fn moved(days_from_epoch: i32, by: i64) -> i32 {
-    let held = match (days_from_epoch as i64).checked_add(by) {
-        Some(held) if held <= i32::MAX as i64 && held >= i32::MIN as i64 => held,
+pub unsafe fn moved(days_from_epoch: i64, by: i64) -> i64 {
+    match days_from_epoch.checked_add(by) {
+        Some(held) if holds_a_day(held as i128) => held,
         Some(held) => {
             abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, held as u64, 0);
         }
         None => abort(REASON_REQUIRED_FORM_HAS_NO_PLACE, 0, by as u64, days_from_epoch as u64),
-    };
-    held as i32
+    }
 }
 
 /// The tags a day, a time and the two together are held under, so that what reads one can say
@@ -394,5 +404,5 @@ pub unsafe fn tag_of(cell: u32) -> u32 {
 
 /// How many seconds a day and a time together is from the start of nineteen seventy.
 pub unsafe fn moment(cell: u32) -> i64 {
-    day(cell) as i64 * A_DAY + second(cell) as i64
+    day(cell) * A_DAY + second(cell) as i64
 }

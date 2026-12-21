@@ -40,12 +40,13 @@ public final class Compiled {
     private static final Recent<CheckedProgram, byte[]> MODULES = new Recent<>(KEPT);
     private static final Recent<CheckedProgram, byte[]> COMPONENTS = new Recent<>(KEPT);
     private static final Recent<CheckedProgram, byte[]> UNSHAKEN = new Recent<>(KEPT);
-    private static final Recent<CheckedProgram, byte[]> TYPED_CORES = new Recent<>(KEPT);
+    private static final Recent<CheckedProgram, WasmCompiler.TypedCompiled> TYPED =
+            new Recent<>(KEPT);
 
     private Compiled() {
     }
 
-    private static final Recent<List<String>, ClassLoader> JVM = new Recent<>(KEPT);
+    private static final Recent<List<String>, Defined> JVM = new Recent<>(KEPT);
 
     /**
      * The classes the JVM backend writes for {@code sources}, defined in a loader of their own,
@@ -53,6 +54,11 @@ public final class Compiled {
      * asking leaves for the next.
      */
     public static ClassLoader jvm(List<String> sources) {
+        return jvmClasses(sources);
+    }
+
+    /** {@link #jvm}, as the loader a class standing beside the written ones is defined into. */
+    static Defined jvmClasses(List<String> sources) {
         return JVM.of(List.copyOf(sources), kept -> kept, written -> new Defined(
                 Compiler.compileModules(written), Compiled.class.getClassLoader()));
     }
@@ -93,11 +99,63 @@ public final class Compiled {
 
     /** {@code WasmCompiler.typedCore(program)}, written once for each program. */
     public static byte[] typedCore(CheckedProgram program) {
-        return TYPED_CORES.of(program, kept -> kept, WasmCompiler::typedCore).clone();
+        return typed(program).core().clone();
     }
 
-    /** Classes the JVM wrote, defined as they are asked for. */
-    private static final class Defined extends ClassLoader {
+    /**
+     * {@code WasmCompiler.compiledTyped(program)}, written once for each program: the core module
+     * and what it was compiled with, its offering among it. What it holds is shared, so a caller
+     * reads it and does not change it.
+     */
+    public static WasmCompiler.TypedCompiled typed(CheckedProgram program) {
+        return TYPED.of(program, kept -> kept, WasmCompiler::compiledTyped);
+    }
+
+    /**
+     * The program's own core module inside the JSON component {@link #component} writes: what
+     * a component runtime runs, with the functions a lift calls beside the behaviors' own. Told
+     * from the modules the component carries beside it, which stand in for the calls out of it,
+     * by the surface it alone says.
+     */
+    public static byte[] insideComponent(CheckedProgram program) {
+        byte[] component = component(program);
+        List<byte[]> modules = new java.util.ArrayList<>();
+        int at = 8;
+        while (at < component.length) {
+            int id = component[at++] & 0xff;
+            int length = 0;
+            int shift = 0;
+            while (true) {
+                int piece = component[at++] & 0xff;
+                length |= (piece & 0x7f) << shift;
+                if ((piece & 0x80) == 0) {
+                    break;
+                }
+                shift += 7;
+            }
+            if (id == SEC_CORE_MODULE) {
+                byte[] module = java.util.Arrays.copyOfRange(component, at, at + length);
+                if (Running.carries(module, "souther:surface")) {
+                    modules.add(module);
+                }
+            }
+            at += length;
+        }
+        if (modules.size() != 1) {
+            throw new IllegalStateException("a component carrying " + modules.size()
+                    + " core modules that say a surface, where the program is one");
+        }
+        return modules.getFirst();
+    }
+
+    private static final int SEC_CORE_MODULE = 1;
+
+    /**
+     * Classes the JVM wrote, defined as they are asked for, and any a test defines beside them: in
+     * this loader, a class of a written class's package is of its runtime package, so it extends a
+     * base the module does not expose.
+     */
+    static final class Defined extends ClassLoader {
 
         private final Map<String, ClassFileImage> classes;
 
@@ -117,6 +175,23 @@ public final class Compiled {
             }
             byte[] bytes = image.bytes();
             return defineClass(name, bytes, 0, bytes.length);
+        }
+
+        /**
+         * The class {@code name}, defined from {@code bytes} the first time it is asked for. A name
+         * the JVM wrote a class under is refused, since defining it here would stand in for that
+         * class for every test that loads it.
+         */
+        synchronized Class<?> beside(String name, java.util.function.Supplier<byte[]> bytes) {
+            if (classes.containsKey(name) || classes.containsKey(name.replace('.', '/'))) {
+                throw new IllegalArgumentException(name + " is a class the JVM wrote");
+            }
+            Class<?> defined = findLoadedClass(name);
+            if (defined != null) {
+                return defined;
+            }
+            byte[] written = bytes.get();
+            return defineClass(name, written, 0, written.length);
         }
     }
 }

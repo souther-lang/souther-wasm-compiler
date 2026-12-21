@@ -22,6 +22,9 @@ public sealed interface WitType {
     /** A {@code u32}. */
     WitType U32 = new Primitive("u32");
 
+    /** A {@code u64}: a word of the failure record. */
+    WitType U64 = new Primitive("u64");
+
     /** A {@code string}. */
     WitType STRING = new Primitive("string");
 
