@@ -274,7 +274,8 @@ final class JvmCalling implements BehaviorCases.Calling {
     @SuppressWarnings("unchecked")
     private Object decoded(TypeSymbol type, JsonNode written) throws ReflectiveOperationException {
         Decoder<JsonNode, ?> decoder = (Decoder<JsonNode, ?>) GeneratedClasses
-                .load(loader, new GeneratedClass.Value(type)).getMethod("jsonDecoder").invoke(null);
+                .load(loader, new GeneratedClass.Codec(new GeneratedClass.Value(type)))
+                .getMethod("jsonDecoder").invoke(null);
         Result<?> read = decoder.decode(written, Path.ROOT);
         if (!(read instanceof Ok<?> ok)) {
             throw new AssertionError(written + " is no " + type + ": " + read);
@@ -319,7 +320,7 @@ final class JvmCalling implements BehaviorCases.Calling {
     @SuppressWarnings("unchecked")
     private Object encoded(GeneratedClass.Encodable type, Object value)
             throws ReflectiveOperationException {
-        Method factory = GeneratedClasses.load(loader, type).getMethod("encoder");
+        Method factory = GeneratedClasses.load(loader, new GeneratedClass.Codec(type)).getMethod("encoder");
         factory.setAccessible(true);
         return ((Encoder<Object, ?>) factory.invoke(null)).encode(value);
     }

@@ -127,15 +127,16 @@ final class Boundaries {
 
     /**
      * The JVM's reading: the text read as JSON, as a JVM program reads what it is handed, and the
-     * generated class's {@code jsonDecoder()} over it. A value it decodes is written back with the
-     * class's own {@code encoder()}, which is how the JVM says what it read.
+     * {@code jsonDecoder()} of the generated class's {@code $Codec} over it. A value it decodes is
+     * written back with the same {@code $Codec}'s {@code encoder()}, which is how the JVM says what it
+     * read.
      */
     static JsonNode jvm(String model, String type, String input) {
         ClassLoader loader = Compiled.jvm(List.of(model));
         Result<?> result;
         Encoder<Object, ?> encoder;
         try {
-            Class<?> read = loader.loadClass(type);
+            Class<?> read = loader.loadClass(type + "$$Codec");
             Decoder<JsonNode, ?> decoder = (Decoder<JsonNode, ?>) read.getMethod("jsonDecoder").invoke(null);
             encoder = (Encoder<Object, ?>) read.getMethod("encoder").invoke(null);
             result = decoder.decode(document(input), Path.ROOT);
