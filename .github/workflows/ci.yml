@@ -632,6 +632,55 @@ jobs:
           test "$(node --version)" = "v${{ steps.floor.outputs.runtime }}"
           node --test target/runtime/test/installed.test.js
 
+  released-example:
+    # What the example's README tells a reader to do, with released artifacts and nothing built here:
+    # the glue its lockfile names, and the compiler and backend a reader installing today gets. The
+    # build job installs this commit's glue over the released one, so an example left naming a glue
+    # that cannot read what the released backend writes passes there.
+    #
+    # The Souther is the one of the newest backend on Maven Central, not the one of the glue the
+    # example names: a reader installs the newest, whatever the example says. A backend is released
+    # under the version of the Souther it is built against, and after it, so the newest Souther may
+    # not have one yet.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Set up JDK 25
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Read the Node the package's tools need
+        id: floor
+        run: |
+          tooling=$(scripts/oldest-node.sh packages/wasm tooling)
+          echo "tooling=$tooling" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ steps.floor.outputs.tooling }}
+          cache: npm
+          cache-dependency-path: examples/react-cart/package-lock.json
+      - name: Install the released Souther
+        run: |
+          metadata=$(curl -fsS --retry 3 https://repo.maven.apache.org/maven2/org/souther-lang/souther-wasm-compiler/maven-metadata.xml)
+          version=$(sed -n 's/.*<release>\([0-9.]*\)<\/release>.*/\1/p' <<< "$metadata")
+          test -n "$version"
+          mkdir -p "$RUNNER_TEMP/released/bin" "$RUNNER_TEMP/released/home"
+          cd "$RUNNER_TEMP/released/bin"
+          release="https://github.com/souther-lang/souther/releases/download/v$version"
+          curl -fsSL --retry 3 -O "$release/souther" -O "$release/SHA256SUMS"
+          sha256sum --check --strict --ignore-missing SHA256SUMS
+          chmod +x souther
+          test "$(./souther --version)" = "souther $version"
+          echo "$PWD" >> "$GITHUB_PATH"
+          echo "SOUTHER_HOME=$RUNNER_TEMP/released/home" >> "$GITHUB_ENV"
+      - name: Build the example, and call its model
+        working-directory: examples/react-cart
+        run: |
+          npm ci
+          npm run build
+          node check.ts
+
   runtime:
     # The compiled runtime is carried in the repository so that building the Java half needs no
     # Rust. That only holds while the two agree, and nothing but this notices when they stop:
