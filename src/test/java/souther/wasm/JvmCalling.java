@@ -5,7 +5,9 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import net.unit8.raoh.Ok;
 import net.unit8.raoh.Path;
@@ -13,6 +15,7 @@ import net.unit8.raoh.Result;
 import net.unit8.raoh.decode.Decoder;
 import net.unit8.raoh.encode.Encoder;
 import souther.compiler.abort.AbortKind;
+import souther.compiler.core.Core;
 import souther.compiler.jvm.BehaviorStandIns;
 import souther.compiler.jvm.GeneratedClass;
 import souther.compiler.jvm.GeneratedClasses;
@@ -29,6 +32,7 @@ import souther.compiler.types.TypeSymbol;
 import souther.compiler.types.ValueName;
 import souther.runtime.ConstraintViolation;
 import souther.runtime.EnsuresFailure;
+import souther.runtime.UnreachableReached;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -54,15 +58,21 @@ import tools.jackson.databind.node.ObjectNode;
  * here until this reads it; {@code conformance/behaviors/README.md} says which shapes a case may
  * state.
  *
- * <p>How a call ended is read off what the runtime carries, never off a message: a
- * {@link ConstraintViolation} carries the failure it is, and one whose failure says which rule was
- * not held is that rule's {@link AbortKind}. Anything else came from this runner or from a class
- * that would not link, and is thrown as it stands rather than read as the program refusing.
+ * <p>How a call ended is read off what the runtime carries and what the program can end for, never
+ * off a message: a {@link ConstraintViolation} whose failure says which rule was not held is that
+ * rule's {@link AbortKind}, an {@link UnreachableReached} is its own, and a violation carrying no
+ * failure is the one such reason the program holds ({@link #refusing}). Anything else came from this
+ * runner or from a class that would not link, and is thrown as it stands rather than read as the
+ * program refusing.
  */
 final class JvmCalling implements BehaviorCases.Calling {
 
     private static final ObjectMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+    /** What the runtime ends a run for with a violation that carries no failure. */
+    private static final Set<AbortKind> WITHOUT_A_FAILURE = Set.of(AbortKind.DIVISION_BY_ZERO,
+            AbortKind.REQUIRED_FORM_HAS_NO_PLACE, AbortKind.INVALID_BOUNDS);
 
     private final CheckedProgram program;
     private final Compiled.Defined loader;
@@ -111,14 +121,21 @@ final class JvmCalling implements BehaviorCases.Calling {
     }
 
     /**
-     * What a call that threw ended with, where the runtime says which rule was not held: an
-     * {@link EnsuresFailure}, the one reason a case here ends for. A failure of another kind, or a
-     * violation carrying none, is thrown as it stands until a case asks this to read it.
+     * What a call that threw ended with, where the runtime says it: an {@link EnsuresFailure}, an
+     * {@code unreachable} reached, or an operation that refused to finish ({@link #refusing}). A
+     * failure of another kind is thrown as it stands until a case asks this to read it.
      */
-    private static BehaviorCases.Outcome endedBy(Throwable thrown) {
-        if (thrown instanceof ConstraintViolation violation
-                && violation.failure() instanceof EnsuresFailure) {
-            return new BehaviorCases.Outcome.Ended(AbortKind.ENSURES_NOT_HELD.name());
+    private BehaviorCases.Outcome endedBy(Throwable thrown) {
+        if (thrown instanceof ConstraintViolation violation) {
+            if (violation.failure() instanceof EnsuresFailure) {
+                return new BehaviorCases.Outcome.Ended(AbortKind.ENSURES_NOT_HELD.name());
+            }
+            if (violation.failure() == null) {
+                return new BehaviorCases.Outcome.Ended(refusing(violation).name());
+            }
+        }
+        if (thrown instanceof UnreachableReached) {
+            return new BehaviorCases.Outcome.Ended(AbortKind.UNREACHABLE_REACHED.name());
         }
         if (thrown instanceof RuntimeException unchecked) {
             throw unchecked;
@@ -127,6 +144,34 @@ final class JvmCalling implements BehaviorCases.Calling {
             throw error;
         }
         throw new IllegalStateException(thrown);
+    }
+
+    /**
+     * The reason a violation that carries no failure ended the call for. The runtime throws one for
+     * each of {@link #WITHOUT_A_FAILURE} and says which in its message alone, so it is read off the
+     * program: the one of them that anything the program holds can end a run for. A program that can
+     * end for two of them is refused, since nothing here could tell which this was.
+     */
+    private AbortKind refusing(ConstraintViolation violation) {
+        Set<AbortKind> possible = EnumSet.noneOf(AbortKind.class);
+        for (CheckedModule module : program.modules()) {
+            List<Core> held = new ArrayList<>();
+            module.helpers().forEach(helper -> held.add(helper.body()));
+            module.values().forEach(value -> held.add(value.body()));
+            for (CheckedBehavior behavior : module.behaviors()) {
+                if (behavior.implementation() instanceof CheckedImplementation.Body body) {
+                    held.add(body.body());
+                }
+            }
+            held.forEach(root -> Core.forEachDistinctNode(root,
+                    node -> possible.addAll(program.abortsAt(node).kinds())));
+        }
+        possible.retainAll(WITHOUT_A_FAILURE);
+        if (possible.size() != 1) {
+            throw new AssertionError("a call that ended for one of " + possible
+                    + ", which the JVM does not say", violation);
+        }
+        return possible.iterator().next();
     }
 
     /**

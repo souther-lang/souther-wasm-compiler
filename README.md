@@ -436,6 +436,10 @@ typed component, and one composed with what answers what it reaches out for, wit
 - A behavior whose body nobody has written yet: one that says what it depends on and has no `let`.
   The language takes it as a model on its way to being written, and this backend has nothing to
   write for it, so the program is refused.
+- A list or a map that holds functions, as `[ x -> x + 1, x -> x * 2 ]` does, whether it holds them
+  as they are or inside an optional, a tuple or another list. The program is refused, naming the
+  function's type. A function bound to a name, handed over, answered, or held in an optional or a
+  tuple that no list or map holds is written.
 
 ## Running it
 

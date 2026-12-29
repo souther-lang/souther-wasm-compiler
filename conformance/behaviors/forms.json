@@ -1,0 +1,504 @@
+{
+  "model": "module forms\n\ndata Pair = { a: Int, b: Int }\ndata Rising = { a: Int, b: Int }\n    invariant ordered = a < b\ndata Held = { value: Int? }\n\ndata Small = { n: Int }\ndata Large = { n: Int }\ndata Size = Small | Large\ndata Sized = { size: Size? }\n\nlet pair (n: Int): Pair = Pair { a = n, b = n + 1 }\nlet inc (n: Int): Int = n + 1\nlet dec (n: Int): Int = n - 1\nlet adder (k: Int): (Int) -> Int = x -> x + k\nlet ap (f: (Int) -> Int, n: Int): Int = f(n)\nlet apTwice (f: (Int) -> Int, n: Int): Int = f(f(n))\nlet orElse (o: Option<Int>, d: Int): Int = match o with\n    | Some v -> v\n    | None -> d\nlet small (n: Int): Option<Int> = if n < 10 then Some(n) else None\nlet weigh (s: Size): Int = match s with\n    | Small as x -> x.n\n    | Large as x -> x.n * 100\nlet ofSmall (f: (Small) -> Int, n: Int): Int = f(Small { n = n })\nlet sizeOr (o: Option<Size>, d: Int): Int = match o with\n    | Some s -> weigh(s)\n    | None -> d\npartial let times (f: (Int) -> Int, k: Int, n: Int): Int =\n    if k <= 0 then n else times(f, k - 1, f(n))\n\nbehavior someHeld : (n: Int) -> Int\nlet someHeld (n) = orElse(Some(n + 1), 0)\n\nbehavior noneHeld : (n: Int) -> Int\nlet noneHeld (n) = orElse(None, n)\n\nbehavior chosen : (n: Int) -> Int\nlet chosen (n) = orElse(if n > 0 then Some(n) else None, -1)\n\nbehavior mapped : (n: Int) -> Int\nlet mapped (n) = orElse(Option.map(inc, small(n)), -1)\n\nbehavior mappedNone : (n: Int) -> Int\nlet mappedNone (n) = {\n    let nothing: Option<Int> = None\n    orElse(Option.map(inc, nothing), n)\n}\n\nbehavior nested : (n: Int) -> Int\nlet nested (n) = {\n    let o: Option<Option<Int>> = if n == 0 then None else if n < 0 then Some(None) else Some(Some(n))\n    match o with\n        | None -> -1\n        | Some inner -> match inner with\n            | None -> -2\n            | Some v -> v\n}\n\nbehavior kept : (n: Int) -> Int\nlet kept (n) = List.sum(List.filterMap(x -> if x > n then Some(x * 2) else None, [ 1, 2, 3, 4 ]))\n\nbehavior fieldSome : (n: Int) -> Held constructs Held\nlet fieldSome (n) = Held { value = if n > 0 then Some(n) else None }\n\nbehavior caseHeld : (n: Int) -> Int\nlet caseHeld (n) = sizeOr(Some(Large { n = n }), 0) + sizeOr(None, 5)\n\nbehavior sized : (n: Int) -> Sized constructs Sized, Small\nlet sized (n) = Sized { size = Some(Small { n = n }) }\n\nbehavior equalNone : (n: Int) -> Int\nlet equalNone (n) = (if small(n) == None then 1 else 0) + (if None /= small(n) then 10 else 0)\n    + (if Some(3) == small(n) then 100 else 0)\n\nbehavior equalDeep : (n: Int) -> Int\nlet equalDeep (n) = {\n    let xs = List.filter(x -> x > n, [ 1, 2 ])\n    let one = if (None, xs) == (small(n), []) then 1 else 0\n    let two = if [] == xs then 10 else 0\n    let three = if Some([]) == Some(xs) then 100 else 0\n    one + two + three\n}\n\nbehavior spreadCall : (n: Int) -> Pair constructs Pair\nlet spreadCall (n) = Pair { ...pair(n), b = 9 }\n\nbehavior spreadIf : (n: Int) -> Pair constructs Pair\nlet spreadIf (n) = Pair { ...if n > 0 then pair(n) else pair(0), a = 7 }\n\nbehavior spreadMatch : (n: Int) -> Pair constructs Pair\nlet spreadMatch (n) = Pair { ...match small(n) with\n    | Some v -> pair(v)\n    | None -> pair(0), a = 7 }\n\nbehavior spreadBlock : (n: Int) -> Pair constructs Pair\nlet spreadBlock (n) = Pair { ...{ let m = n * 2 pair(m) }, a = 1 }\n\nbehavior spreadTwo : (n: Int) -> Pair constructs Pair\nlet spreadTwo (n) = Pair { ...pair(n), ...pair(100) }\n\nbehavior spreadOver : (n: Int) -> Pair constructs Pair\nlet spreadOver (n) = Pair { ...pair(n), a = 1, b = 2 }\n\nbehavior spreadTry : (n: Int) -> Int constructs Pair, Rising\nlet spreadTry (n) = if (Rising { ...pair(n), b = 9 }) as r then r.a else -1\n\nbehavior spreadGuard : (n: Int) -> Int constructs Pair, Rising\nlet spreadGuard (n) = {\n    guard Rising { ...pair(n), b = 9 } as r else\n        | ordered -> -1\n    r.a\n}\n\nbehavior fnIf : (n: Int) -> Int\nlet fnIf (n) = ap(if n > 0 then inc else dec, n)\n\nbehavior fnIfTwice : (n: Int) -> Int\nlet fnIfTwice (n) = apTwice(if n > 0 then x -> x * 3 else dec, n)\n\nbehavior fnCall : (n: Int) -> Int\nlet fnCall (n) = ap(adder(n), n)\n\nbehavior fnBlock : (n: Int) -> Int\nlet fnBlock (n) = ap({ let k = n * 2 x -> x + k }, n)\n\nbehavior fnMatch : (n: Int) -> Int\nlet fnMatch (n) = ap(match small(n) with\n    | Some v -> adder(v)\n    | None -> dec, n)\n\nbehavior fnNamed : (n: Int) -> Int\nlet fnNamed (n) = {\n    let f = if n > 0 then inc else adder(10)\n    let g = f\n    g(n) + ap(f, n)\n}\n\nbehavior fnRecursive : (n: Int) -> Int\nlet fnRecursive (n) = times(if n > 0 then inc else adder(5), 3, n)\n\nbehavior fnLibrary : (n: Int) -> Int\nlet fnLibrary (n) = List.sum(List.map(if n > 0 then inc else adder(n), [ 1, 2, 3 ]))\n\nbehavior fnOfSum : (n: Int) -> Int\nlet fnOfSum (n) = {\n    let g: (Size) -> Int = weigh\n    ofSmall(g, n) + ofSmall(if n > 0 then g else s -> s.n - 1, n)\n}\n\nbehavior fnAnswersCase : (n: Int) -> Int\nlet fnAnswersCase (n) = {\n    let f: (Int) -> Size = if n > 0 then x -> Small { n = x } else x -> Large { n = x }\n    weigh(f(n))\n}\n\nbehavior fnInOption : (n: Int) -> Int\nlet fnInOption (n) = {\n    let o: Option<(Int) -> Int> = if n > 0 then Some(adder(n)) else None\n    match o with\n        | Some f -> f(1)\n        | None -> 0\n}\n\nbehavior fnInTuple : (n: Int) -> Int\nlet fnInTuple (n) = {\n    let (f, k) = if n > 0 then (adder(n), 1) else (dec, 2)\n    f(k)\n}\n\ndata Present = { value: Int? }\n    invariant present = value /= None\ndata Filled = { value: Int? }\n    invariant some = value == Some(3) || value == None\n\nlet stopped (n: Int): Pair = if n < 0 then unreachable \"below nought\" else pair(n)\nlet ignoring (f: (Int) -> Int, n: Int): Int = n\n\nbehavior chosenBare : (n: Int) -> Int\nlet chosenBare (n) = orElse(if n > 0 then n else None, -1)\n\nbehavior someWorkedOut : (n: Int) -> Int\nlet someWorkedOut (n) = match Some(n + 1) with\n    | Some v -> 1\n    | None -> 0\n\nbehavior clauseNone : (n: Int) -> Int constructs Present\nlet clauseNone (n) = if (Present { value = small(n) }) as p then 1 else 0\n\nbehavior clauseSome : (n: Int) -> Int constructs Filled\nlet clauseSome (n) = if (Filled { value = small(n) }) as p then 1 else 0\n\nbehavior present : (p: Present) -> Int\nlet present (p) = orElse(p.value, -1)\n\nbehavior ensured : (n: Int) -> Held constructs Held\n    ensures n < 10 || value.value == None\nlet ensured (n) = Held { value = small(n) }\n\nbehavior spreadOrder : (m: Int, n: Int) -> Pair constructs Pair\nlet spreadOrder (m, n) = Pair { ...pair(m), ...stopped(n), a = 1, b = 2 }\n\nbehavior spreadOrderBack : (m: Int, n: Int) -> Pair constructs Pair\nlet spreadOrderBack (m, n) = Pair { ...stopped(n), ...pair(m), a = 1, b = 2 }\n\nbehavior fnIgnored : (n: Int) -> Int\nlet fnIgnored (n) = ignoring(adder(n + 1), n)\n\nbehavior asked : (n: Int) -> Int\n\nbehavior fnInjected : (n: Int) -> Int depends on asked\nlet fnInjected (n, asked) = List.sum(List.map(asked, [ n, n + 1 ])) + ap(asked, n)\n\nbehavior fnBehavior : (n: Int) -> Int\nlet fnBehavior (n) = ap(someHeld, n) + ap(if n > 0 then someHeld else inc, n)\n\nbehavior heldOr : (h: Held) -> Int\nlet heldOr (h) = orElse(if h.value /= None then h.value else None, -1)\n\ndata One = { ...Pair, one: Int }\ndata Two = { ...Pair, two: Int }\ndata Either = One | Two\nlet either (n: Int): Either =\n    if n > 0 then One { a = n, b = 0, one = 1 } else Two { a = 5, b = 0, two = 2 }\n\nbehavior spreadSum : (n: Int) -> Pair constructs One, Two, Pair\nlet spreadSum (n) = Pair { ...either(n), b = 9 }\n",
+  "cases": [
+    {
+      "about": "a value written in Some",
+      "call": "forms.someHeld",
+      "arguments": [1],
+      "expect": { "value": 2 }
+    },
+    {
+      "about": "None written where the parameter says of what",
+      "call": "forms.noneHeld",
+      "arguments": [7],
+      "expect": { "value": 7 }
+    },
+    {
+      "about": "a choice that comes to Some",
+      "call": "forms.chosen",
+      "arguments": [3],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "a choice that comes to None",
+      "call": "forms.chosen",
+      "arguments": [0],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "a choice whose value is wrapped by the position",
+      "call": "forms.chosenBare",
+      "arguments": [3],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "a choice of a value or None that comes to None",
+      "call": "forms.chosenBare",
+      "arguments": [0],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "Option.map over a value held",
+      "call": "forms.mapped",
+      "arguments": [4],
+      "expect": { "value": 5 }
+    },
+    {
+      "about": "Option.map over no value",
+      "call": "forms.mapped",
+      "arguments": [10],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "Option.map over a None bound to a name",
+      "call": "forms.mappedNone",
+      "arguments": [6],
+      "expect": { "value": 6 }
+    },
+    {
+      "about": "an optional in an optional, neither held",
+      "call": "forms.nested",
+      "arguments": [0],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "an optional in an optional, the outer one held",
+      "call": "forms.nested",
+      "arguments": [-3],
+      "expect": { "value": -2 }
+    },
+    {
+      "about": "an optional in an optional, both held",
+      "call": "forms.nested",
+      "arguments": [5],
+      "expect": { "value": 5 }
+    },
+    {
+      "about": "a step that answers Some and None to List.filterMap",
+      "call": "forms.kept",
+      "arguments": [2],
+      "expect": { "value": 14 }
+    },
+    {
+      "about": "a step that answers None to every element",
+      "call": "forms.kept",
+      "arguments": [9],
+      "expect": { "value": 0 }
+    },
+    {
+      "about": "Some given to an optional field",
+      "call": "forms.fieldSome",
+      "arguments": [3],
+      "expect": { "value": {"value": 3} }
+    },
+    {
+      "about": "None given to an optional field",
+      "call": "forms.fieldSome",
+      "arguments": [0],
+      "expect": { "value": {} }
+    },
+    {
+      "about": "Some of a case where an optional of its sum is taken",
+      "call": "forms.caseHeld",
+      "arguments": [2],
+      "expect": { "value": 205 }
+    },
+    {
+      "about": "Some of a case in an optional field of its sum",
+      "call": "forms.sized",
+      "arguments": [3],
+      "expect": { "value": {"size": {"type": "Small", "n": 3}} }
+    },
+    {
+      "about": "what Some holds is worked out though no arm reads it",
+      "call": "forms.someWorkedOut",
+      "arguments": [1],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "what Some holds ends the call though no arm reads it",
+      "call": "forms.someWorkedOut",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "a value held, compared with None and with Some",
+      "call": "forms.equalNone",
+      "arguments": [3],
+      "expect": { "value": 110 }
+    },
+    {
+      "about": "another value held, compared with None and with Some",
+      "call": "forms.equalNone",
+      "arguments": [4],
+      "expect": { "value": 10 }
+    },
+    {
+      "about": "no value held, compared with None and with Some",
+      "call": "forms.equalNone",
+      "arguments": [10],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "None and [] each beside what says of what",
+      "call": "forms.equalDeep",
+      "arguments": [10],
+      "expect": { "value": 111 }
+    },
+    {
+      "about": "a filled list beside []",
+      "call": "forms.equalDeep",
+      "arguments": [1],
+      "expect": { "value": 0 }
+    },
+    {
+      "about": "an empty list beside [], and a value held beside None",
+      "call": "forms.equalDeep",
+      "arguments": [2],
+      "expect": { "value": 110 }
+    },
+    {
+      "about": "a clause that asks for no None, kept",
+      "call": "forms.clauseNone",
+      "arguments": [3],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a clause that asks for no None, not kept",
+      "call": "forms.clauseNone",
+      "arguments": [10],
+      "expect": { "value": 0 }
+    },
+    {
+      "about": "a clause that names Some and None, kept by Some",
+      "call": "forms.clauseSome",
+      "arguments": [3],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a clause that names Some and None, kept by None",
+      "call": "forms.clauseSome",
+      "arguments": [10],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a clause that names Some and None, not kept",
+      "call": "forms.clauseSome",
+      "arguments": [4],
+      "expect": { "value": 0 }
+    },
+    {
+      "about": "an argument held to a clause that names None",
+      "call": "forms.present",
+      "arguments": [{"value": 3}],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "an argument that holds nothing, given where a value may be absent",
+      "call": "forms.heldOr",
+      "arguments": [{}],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "an argument that holds a value, given where one may be absent",
+      "call": "forms.heldOr",
+      "arguments": [{"value": 3}],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "an answer that keeps a rule naming None by holding none",
+      "call": "forms.ensured",
+      "arguments": [10],
+      "expect": { "value": {} }
+    },
+    {
+      "about": "an answer that keeps a rule naming None by what it was given",
+      "call": "forms.ensured",
+      "arguments": [3],
+      "expect": { "value": {"value": 3} }
+    },
+    {
+      "about": "a spread of a call",
+      "call": "forms.spreadCall",
+      "arguments": [1],
+      "expect": { "value": {"a": 1, "b": 9} }
+    },
+    {
+      "about": "a spread of a call whose one field written over ends the call",
+      "call": "forms.spreadCall",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "a spread of a choice, the one way",
+      "call": "forms.spreadIf",
+      "arguments": [3],
+      "expect": { "value": {"a": 7, "b": 4} }
+    },
+    {
+      "about": "a spread of a choice, the other way",
+      "call": "forms.spreadIf",
+      "arguments": [-3],
+      "expect": { "value": {"a": 7, "b": 1} }
+    },
+    {
+      "about": "a spread of a match on a value held",
+      "call": "forms.spreadMatch",
+      "arguments": [4],
+      "expect": { "value": {"a": 7, "b": 5} }
+    },
+    {
+      "about": "a spread of a match on no value",
+      "call": "forms.spreadMatch",
+      "arguments": [12],
+      "expect": { "value": {"a": 7, "b": 1} }
+    },
+    {
+      "about": "a spread of a block",
+      "call": "forms.spreadBlock",
+      "arguments": [3],
+      "expect": { "value": {"a": 1, "b": 7} }
+    },
+    {
+      "about": "two spreads that supply the same fields, the first written supplying them",
+      "call": "forms.spreadTwo",
+      "arguments": [1],
+      "expect": { "value": {"a": 1, "b": 2} }
+    },
+    {
+      "about": "a spread of a sum whose cases share the fields",
+      "call": "forms.spreadSum",
+      "arguments": [3],
+      "expect": { "value": {"a": 3, "b": 9} }
+    },
+    {
+      "about": "a spread of a sum whose cases share the fields, by its other case",
+      "call": "forms.spreadSum",
+      "arguments": [-3],
+      "expect": { "value": {"a": 5, "b": 9} }
+    },
+    {
+      "about": "a spread whose every field is written over",
+      "call": "forms.spreadOver",
+      "arguments": [1],
+      "expect": { "value": {"a": 1, "b": 2} }
+    },
+    {
+      "about": "a spread whose every field is written over and whose working out overflows",
+      "call": "forms.spreadOver",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "a spread in an attempt that holds",
+      "call": "forms.spreadTry",
+      "arguments": [1],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a spread in an attempt that does not hold",
+      "call": "forms.spreadTry",
+      "arguments": [9],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "a spread in an attempt that ends the call before the attempt",
+      "call": "forms.spreadTry",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "a spread in a guard that holds",
+      "call": "forms.spreadGuard",
+      "arguments": [1],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a spread in a guard that does not hold",
+      "call": "forms.spreadGuard",
+      "arguments": [9],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "two spreads written over, both worked out",
+      "call": "forms.spreadOrder",
+      "arguments": [1, 1],
+      "expect": { "value": {"a": 1, "b": 2} }
+    },
+    {
+      "about": "two spreads that each end the call, the first an overflow",
+      "call": "forms.spreadOrder",
+      "arguments": [9223372036854775807, -1],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "the second of two spreads ends the call",
+      "call": "forms.spreadOrder",
+      "arguments": [1, -1],
+      "expect": { "abort": "UNREACHABLE_REACHED" }
+    },
+    {
+      "about": "two spreads that each end the call, the first an unreachable",
+      "call": "forms.spreadOrderBack",
+      "arguments": [9223372036854775807, -1],
+      "expect": { "abort": "UNREACHABLE_REACHED" }
+    },
+    {
+      "about": "a function chosen by an if, the one way",
+      "call": "forms.fnIf",
+      "arguments": [3],
+      "expect": { "value": 4 }
+    },
+    {
+      "about": "a function chosen by an if, the other way",
+      "call": "forms.fnIf",
+      "arguments": [-3],
+      "expect": { "value": -4 }
+    },
+    {
+      "about": "a chosen function applied twice, the one way",
+      "call": "forms.fnIfTwice",
+      "arguments": [2],
+      "expect": { "value": 18 }
+    },
+    {
+      "about": "a chosen function applied twice, the other way",
+      "call": "forms.fnIfTwice",
+      "arguments": [-2],
+      "expect": { "value": -4 }
+    },
+    {
+      "about": "a function a call answers",
+      "call": "forms.fnCall",
+      "arguments": [4],
+      "expect": { "value": 8 }
+    },
+    {
+      "about": "a function a block answers",
+      "call": "forms.fnBlock",
+      "arguments": [3],
+      "expect": { "value": 9 }
+    },
+    {
+      "about": "a function a match answers, from a value held",
+      "call": "forms.fnMatch",
+      "arguments": [4],
+      "expect": { "value": 8 }
+    },
+    {
+      "about": "a function a match answers, from no value",
+      "call": "forms.fnMatch",
+      "arguments": [20],
+      "expect": { "value": 19 }
+    },
+    {
+      "about": "a chosen function under two names, the one way",
+      "call": "forms.fnNamed",
+      "arguments": [2],
+      "expect": { "value": 6 }
+    },
+    {
+      "about": "a chosen function under two names, the other way",
+      "call": "forms.fnNamed",
+      "arguments": [-2],
+      "expect": { "value": 16 }
+    },
+    {
+      "about": "a chosen function handed to a definition that calls itself, the one way",
+      "call": "forms.fnRecursive",
+      "arguments": [2],
+      "expect": { "value": 5 }
+    },
+    {
+      "about": "a chosen function handed to a definition that calls itself, the other way",
+      "call": "forms.fnRecursive",
+      "arguments": [-2],
+      "expect": { "value": 13 }
+    },
+    {
+      "about": "a chosen function handed to the library, the one way",
+      "call": "forms.fnLibrary",
+      "arguments": [1],
+      "expect": { "value": 9 }
+    },
+    {
+      "about": "a chosen function handed to the library, the other way",
+      "call": "forms.fnLibrary",
+      "arguments": [-1],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "a function of a sum given where one of a case is taken, the one way",
+      "call": "forms.fnOfSum",
+      "arguments": [4],
+      "expect": { "value": 8 }
+    },
+    {
+      "about": "a function of a sum given where one of a case is taken, the other way",
+      "call": "forms.fnOfSum",
+      "arguments": [-4],
+      "expect": { "value": -9 }
+    },
+    {
+      "about": "a function that answers a case where one of the sum is, the one way",
+      "call": "forms.fnAnswersCase",
+      "arguments": [3],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "a function that answers a case where one of the sum is, the other way",
+      "call": "forms.fnAnswersCase",
+      "arguments": [-3],
+      "expect": { "value": -300 }
+    },
+    {
+      "about": "a function held in Some",
+      "call": "forms.fnInOption",
+      "arguments": [4],
+      "expect": { "value": 5 }
+    },
+    {
+      "about": "no function held",
+      "call": "forms.fnInOption",
+      "arguments": [-4],
+      "expect": { "value": 0 }
+    },
+    {
+      "about": "a function in a tuple, the one way",
+      "call": "forms.fnInTuple",
+      "arguments": [4],
+      "expect": { "value": 5 }
+    },
+    {
+      "about": "a function in a tuple, the other way",
+      "call": "forms.fnInTuple",
+      "arguments": [-4],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a function given to a parameter nothing applies",
+      "call": "forms.fnIgnored",
+      "arguments": [3],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "a function given to a parameter nothing applies, whose working out overflows",
+      "call": "forms.fnIgnored",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "a behavior given where a function is, and one chosen",
+      "call": "forms.fnBehavior",
+      "arguments": [3],
+      "expect": { "value": 8 }
+    },
+    {
+      "about": "a behavior a host implements, given to the library and to a helper",
+      "call": "forms.fnInjected",
+      "arguments": [3],
+      "host": { "forms.asked": 4 },
+      "expect": { "value": 12 }
+    }
+  ]
+}
