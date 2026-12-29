@@ -172,7 +172,7 @@ public final class CanonicalValues {
             case WitType.Primitive primitive -> switch (primitive.name()) {
                 case "s64", "u64" -> String.valueOf(memory.readLong(at));
                 case "s32", "u32" -> String.valueOf(memory.readInt(at));
-                case "bool" -> String.valueOf(memory.read(at) != 0);
+                case "bool" -> String.valueOf(numberBelow(2, memory.read(at) & 0xff, type) == 1);
                 case "string" -> quoted(textAt(in, at));
                 default -> throw unwritten(primitive);
             };
@@ -183,8 +183,7 @@ public final class CanonicalValues {
                     WitType.Field field = record.fields().get(i);
                     int lies = at + offsets.get(i);
                     if (resolved(field.type()) instanceof WitType.OptionOf option) {
-                        if (discriminantAt(in, field.type(), lies)
-                                == abi.caseNumber(field.type(), NONE)) {
+                        if (isCase(in, field.type(), lies, NONE)) {
                             continue;
                         }
                         fields.add(quoted(named(field.name())) + ":" + read(in, option.present(),
@@ -222,13 +221,37 @@ public final class CanonicalValues {
         return named;
     }
 
+    /**
+     * Which case the value of {@code type} that lies at {@code at} is. The one place a
+     * discriminant is read, and a number that is no case of the type is refused here: a reader
+     * that asked only whether it is one case would take every wrong number for the other.
+     */
     private int discriminantAt(Instance in, WitType type, int at) {
         Memory memory = in.memory();
-        return switch (abi.discriminantSize(type)) {
+        int number = switch (abi.discriminantSize(type)) {
             case 1 -> memory.read(at) & 0xff;
             case 2 -> memory.readShort(at) & 0xffff;
             default -> memory.readInt(at);
         };
+        return numberBelow(abi.caseCount(type), number, type);
+    }
+
+    private static int numberBelow(int count, int number, WitType type) {
+        if (number < 0 || number >= count) {
+            throw new AssertionError(Integer.toUnsignedString(number) + " is written where one of "
+                    + "the " + count + " cases of " + type + " is");
+        }
+        return number;
+    }
+
+    /** Whether the value of {@code type} that lies at {@code at} is its case {@code name}. */
+    private boolean isCase(Instance in, WitType type, int at, String name) {
+        return discriminantAt(in, type, at) == abi.caseNumber(type, name);
+    }
+
+    /** Whether the {@code result} that lies at {@code at} is its {@code ok}. */
+    public boolean isOk(Instance in, WitType result, int at) {
+        return isCase(in, result, at, "ok");
     }
 
     private static final tools.jackson.databind.ObjectMapper JSON =
@@ -245,13 +268,12 @@ public final class CanonicalValues {
      * @param refusing the {@code result} the function answers
      */
     public Ended endedAt(Instance in, WitType refusing, int area) {
-        if ((in.memory().read(area) & 0xff) == 0) {
+        if (isOk(in, refusing, area)) {
             return null;
         }
         WitType.Named refusal = new WitType.Named(null, TypedOffering.REFUSAL);
         int err = area + abi.payloadOffset(refusing);
-        int which = in.memory().read(err) & 0xff;
-        if (which != abi.caseNumber(refusal, TypedOffering.ENDED)) {
+        if (!isCase(in, refusal, err, TypedOffering.ENDED)) {
             throw new AssertionError("the call was refused rather than ended");
         }
         return endedRecordAt(in, err + abi.payloadOffset(refusal));

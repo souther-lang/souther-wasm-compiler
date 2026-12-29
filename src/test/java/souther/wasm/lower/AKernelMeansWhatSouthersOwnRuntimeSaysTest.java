@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import souther.compiler.abort.AbortKind;
+import souther.compiler.codegen.JvmAbortMapping;
 import souther.compiler.core.Kernel;
 import souther.compiler.program.CheckedProgram;
+import souther.runtime.ConstraintViolation;
 import souther.runtime.IntMath;
 import souther.runtime.Strings;
 import souther.wasm.Compiled;
@@ -294,7 +296,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
      * Runs {@code export(width, "-", text)} on the compiled module and requires it to agree with
      * {@code jvm} — the same operation {@code souther-runtime}'s own {@code Strings.pad} answers —
      * on all of what "agree" means: raising where and only where the other one does
-     * ({@link souther.runtime.ConstraintViolation} against a trap), the trap naming
+     * ({@link ConstraintViolation} against a trap), both naming
      * {@code expectedKind} and not some other {@link AbortKind} a Rust call site could have been
      * misread onto (#23's own drift, and the one thing a bare {@code ChicoryException} check
      * cannot tell apart from it), and, where neither raises, the exact same text.
@@ -306,7 +308,9 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         String expected;
         try {
             expected = jvm.get();
-        } catch (souther.runtime.ConstraintViolation _) {
+        } catch (ConstraintViolation ended) {
+            assertThat(JvmAbortMapping.kindOf(ended)).describedAs(description)
+                    .contains(expectedKind);
             expected = null;
         }
         if (expected == null) {
@@ -439,7 +443,7 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
      * Runs {@code export(a, b)} on the compiled module and requires it to agree with {@code jvm} —
      * the overflow-checked {@code IntMath} operation {@code souther-runtime} answers the same
      * behavior with — on all of what "agree" means: raising where and only where the other one does
-     * ({@link souther.runtime.ConstraintViolation} against a trap), the trap naming
+     * ({@link ConstraintViolation} against a trap), both naming
      * {@code expectedKind} — read off {@code CheckedProgram.kernel(...).aborts()}, never a second
      * hand-kept table of which {@link AbortKind} each operation answers to, so this witnesses that
      * the {@link FailureRecord} agrees with the Program API and not merely with itself — and, where
@@ -453,7 +457,9 @@ class AKernelMeansWhatSouthersOwnRuntimeSaysTest {
         Long expected;
         try {
             expected = jvm.getAsLong();
-        } catch (souther.runtime.ConstraintViolation _) {
+        } catch (ConstraintViolation ended) {
+            assertThat(JvmAbortMapping.kindOf(ended)).describedAs(description)
+                    .contains(expectedKind);
             expected = null;
         }
         if (expected == null) {

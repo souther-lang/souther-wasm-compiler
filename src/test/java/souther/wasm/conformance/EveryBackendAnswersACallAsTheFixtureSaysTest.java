@@ -8,8 +8,9 @@ import souther.wasm.BehaviorCases;
 
 /**
  * What a call answers, held to one fixture for every backend: where a behavior on its way declares
- * what its answer keeps ({@code ensures.json}), and where a body writes an optional, a spread or a
- * function as an expression ({@code forms.json}).
+ * what its answer keeps ({@code ensures.json}), where a body writes an optional, a spread or a
+ * function as an expression ({@code forms.json}), and where one model ends a call for each of the
+ * reasons a call may end for, a rule's own working out among them ({@code ends.json}).
  *
  * <p>Each case in {@code conformance/behaviors} says what is called, what a host answers for each
  * behavior the model leaves to one, and what comes back: the value, or the run ending for the

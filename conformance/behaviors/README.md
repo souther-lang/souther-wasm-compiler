@@ -23,17 +23,15 @@ suspect.
 | An argument | `Int`, or a declared type through its own codec |
 | What a behavior answers | `Int`, a declared type, or an anonymous union of products |
 | What a host answers | `Int`, a declared type, or an anonymous union whose case is a product its own module declares |
-| How a call ended | `ENSURES_NOT_HELD`, `UNREACHABLE_REACHED`, or `REQUIRED_FORM_HAS_NO_PLACE` |
+| How a call ended | any `AbortKind` |
 
 Not read yet, on the JVM: any other scalar, a collection taken or answered as such, a union
-written as an enumeration, a host's answer of a union case that is wrapped or reached through a
-bridge, and any other reason a call ends. A case is every backend's, so what the narrowest runner
-reads is what a case may state.
+written as an enumeration, and a host's answer of a union case that is wrapped or reached through a
+bridge. A case is every backend's, so what the narrowest runner reads is what a case may state.
 
-The JVM's runtime gives an `Int` past its range, a zero divisor and bounds that name nothing one
-exception, which says none of the three. So a model with a case that ends for
-`REQUIRED_FORM_HAS_NO_PLACE` holds nothing that can end a run for either of the others, and the
-runner refuses to read the reason where it does.
+What a call ended for is what each backend said it ended for: the module's failure record, and the
+reason the JVM's runtime threw its exception for. A model may hold as many ways to end as it likes,
+and none is worked out from the model.
 
 A host answers the same value however it is called. A behavior of no inputs cannot say what its
 answer keeps (E1617), so its rule is stated by the behavior that calls it.

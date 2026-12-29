@@ -1,0 +1,134 @@
+{
+  "model": "module ends\n\ndata Near = { n: Int }\n    invariant near = n + 10 < 100\n\nbehavior identity : (n: Int) -> Int\n    ensures value < n + 10\nlet identity (n) = n\n\nbehavior multiple : (n: Int, of: Int) -> Int\n    ensures Int.floorMod(value, of) == 0\nlet multiple (n, of) = n\n\nbehavior near : (n: Int) -> Near constructs Near\nlet near (n) = Near { n = n }\n\nbehavior tried : (n: Int) -> Int constructs Near\nlet tried (n) = if (Near { n = n }) as held then held.n else -1\n\nbehavior nextOver : (n: Int, by: Int) -> Int\nlet nextOver (n, by) = Int.floorMod(n + 1, by)\n\nbehavior cut : (from: Int, to: Int) -> Int\nlet cut (from, to) = String.length(String.slice(from, to, \"abc\")) + from\n\nbehavior positive : (n: Int) -> Int\nlet positive (n) = if n > 0 then n else unreachable \"not above nought\"\n\nbehavior asked : (n: Int) -> Int\n    ensures value < n + 10\n\nbehavior relayed : (n: Int) -> Int depends on asked\nlet relayed (n, asked) = asked(n)\n",
+  "cases": [
+    {
+      "about": "a rule of an answer, kept",
+      "call": "ends.identity",
+      "arguments": [1],
+      "expect": { "value": 1 }
+    },
+    {
+      "about": "a rule of an answer whose own working out overflows",
+      "call": "ends.identity",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "a rule of an answer that divides, kept",
+      "call": "ends.multiple",
+      "arguments": [6, 3],
+      "expect": { "value": 6 }
+    },
+    {
+      "about": "a rule of an answer that divides, not kept",
+      "call": "ends.multiple",
+      "arguments": [7, 3],
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a rule of an answer that divides by nought",
+      "call": "ends.multiple",
+      "arguments": [6, 0],
+      "expect": { "abort": "DIVISION_BY_ZERO" }
+    },
+    {
+      "about": "a construction whose clause holds",
+      "call": "ends.near",
+      "arguments": [1],
+      "expect": { "value": {"n": 1} }
+    },
+    {
+      "about": "a construction whose clause does not hold",
+      "call": "ends.near",
+      "arguments": [90],
+      "expect": { "abort": "INVARIANT_NOT_HELD" }
+    },
+    {
+      "about": "a construction whose clause overflows",
+      "call": "ends.near",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "an attempt whose clause does not hold takes its other way",
+      "call": "ends.tried",
+      "arguments": [90],
+      "expect": { "value": -1 }
+    },
+    {
+      "about": "an attempt whose clause overflows ends the call",
+      "call": "ends.tried",
+      "arguments": [9223372036854775807],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "two operations that may end a call, neither of which does",
+      "call": "ends.nextOver",
+      "arguments": [6, 4],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "two operations that may end a call, ended by the second",
+      "call": "ends.nextOver",
+      "arguments": [6, 0],
+      "expect": { "abort": "DIVISION_BY_ZERO" }
+    },
+    {
+      "about": "two operations that may end a call, each of which would, ended by the first",
+      "call": "ends.nextOver",
+      "arguments": [9223372036854775807, 0],
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    },
+    {
+      "about": "bounds that name a part of a text",
+      "call": "ends.cut",
+      "arguments": [1, 3],
+      "expect": { "value": 3 }
+    },
+    {
+      "about": "bounds past the end of a text",
+      "call": "ends.cut",
+      "arguments": [0, 4],
+      "expect": { "abort": "INVALID_BOUNDS" }
+    },
+    {
+      "about": "bounds the wrong way round",
+      "call": "ends.cut",
+      "arguments": [2, 1],
+      "expect": { "abort": "INVALID_BOUNDS" }
+    },
+    {
+      "about": "a point that is not reached",
+      "call": "ends.positive",
+      "arguments": [2],
+      "expect": { "value": 2 }
+    },
+    {
+      "about": "a point said never to be reached",
+      "call": "ends.positive",
+      "arguments": [0],
+      "expect": { "abort": "UNREACHABLE_REACHED" }
+    },
+    {
+      "about": "a host's answer that keeps its rule",
+      "call": "ends.relayed",
+      "arguments": [1],
+      "host": { "ends.asked": 4 },
+      "expect": { "value": 4 }
+    },
+    {
+      "about": "a host's answer that does not keep its rule",
+      "call": "ends.relayed",
+      "arguments": [1],
+      "host": { "ends.asked": 11 },
+      "expect": { "abort": "ENSURES_NOT_HELD" }
+    },
+    {
+      "about": "a host's answer whose rule overflows",
+      "call": "ends.relayed",
+      "arguments": [9223372036854775807],
+      "host": { "ends.asked": 4 },
+      "expect": { "abort": "REQUIRED_FORM_HAS_NO_PLACE" }
+    }
+  ]
+}

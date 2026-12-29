@@ -75,7 +75,7 @@ class AMapIsKeyedTheSameWhicheverWayItCrossesTest {
         List<String> laid = new ArrayList<>();
         int at = wordAt(module, area + 8);
         for (int i = 0; i < wordAt(module, area + 12); i++) {
-            laid.add((byteAt(module, at + 16 * i) == 0 ? "Red" : "Green") + "="
+            laid.add(List.of("Red", "Green").get(byteAt(module, at + 16 * i)) + "="
                     + longAt(module, at + 16 * i + 8));
         }
         assertThat(laid).isEqualTo(entriesOf(json)).containsExactlyInAnyOrder("Red=2", "Green=1");
