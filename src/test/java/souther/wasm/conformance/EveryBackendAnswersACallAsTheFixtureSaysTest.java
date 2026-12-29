@@ -7,8 +7,10 @@ import org.junit.jupiter.api.TestFactory;
 import souther.wasm.BehaviorCases;
 
 /**
- * What a call answers where a behavior on its way declares what its answer keeps, held to one
- * fixture.
+ * What a call answers, held to one fixture for every backend: where a behavior on its way declares
+ * what its answer keeps ({@code ensures.json}), where a body writes an optional, a spread or a
+ * function as an expression ({@code forms.json}), and where one model ends a call for each of the
+ * reasons a call may end for, a rule's own working out among them ({@code ends.json}).
  *
  * <p>Each case in {@code conformance/behaviors} says what is called, what a host answers for each
  * behavior the model leaves to one, and what comes back: the value, or the run ending for the
@@ -27,7 +29,7 @@ import souther.wasm.BehaviorCases;
  * leaves to one ({@link BehaviorCases}). A case where the two differ fails for one of them until
  * the fixture says which is right.
  */
-class EveryBackendHoldsWhatABehaviorEnsuresTest {
+class EveryBackendAnswersACallAsTheFixtureSaysTest {
 
     private static final Path FIXTURES = Path.of("conformance/behaviors");
 

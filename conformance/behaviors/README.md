@@ -3,7 +3,7 @@
 Each file here is a model and its cases. A case says which behavior is called with which arguments,
 what a host answers for each behavior the model leaves to one, and what comes back: `value`, or
 `abort` naming the reason Souther gives (`AbortKind`). Every backend is made to answer every case,
-and neither is the other's oracle (`EveryBackendHoldsWhatABehaviorEnsuresTest`): the wasm module
+and neither is the other's oracle (`EveryBackendAnswersACallAsTheFixtureSaysTest`): the wasm module
 through each way a call crosses into it, and the JVM through the classes it writes, built as a
 Java caller builds them with a Java class standing in for each host.
 
@@ -23,12 +23,15 @@ suspect.
 | An argument | `Int`, or a declared type through its own codec |
 | What a behavior answers | `Int`, a declared type, or an anonymous union of products |
 | What a host answers | `Int`, a declared type, or an anonymous union whose case is a product its own module declares |
-| How a call ended | `ENSURES_NOT_HELD` |
+| How a call ended | any `AbortKind` |
 
 Not read yet, on the JVM: any other scalar, a collection taken or answered as such, a union
-written as an enumeration, a host's answer of a union case that is wrapped or reached through a
-bridge, and any other reason a call ends. A case is every backend's, so what the narrowest runner
-reads is what a case may state.
+written as an enumeration, and a host's answer of a union case that is wrapped or reached through a
+bridge. A case is every backend's, so what the narrowest runner reads is what a case may state.
+
+What a call ended for is what each backend said it ended for: the module's failure record, and the
+reason the JVM's runtime threw its exception for. A model may hold as many ways to end as it likes,
+and none is worked out from the model.
 
 A host answers the same value however it is called. A behavior of no inputs cannot say what its
 answer keeps (E1617), so its rule is stated by the behavior that calls it.

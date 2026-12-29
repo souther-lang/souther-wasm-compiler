@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
+import org.jspecify.annotations.Nullable;
 import souther.wasm.abi.RuntimeAbi;
 import souther.wasm.link.CanonicalAbi;
 import souther.wasm.link.Component;
@@ -22,8 +23,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>Where each part lies is {@link CanonicalAbi}'s answer, the one the module is compiled with,
  * and not worked out again here; what this adds is which part of the document goes there. A
- * product's field is its key, by the name WIT gives it; a case of a sum is the {@code type} its
- * document is tagged with and carries the rest of it. A value is read back the same way into the
+ * product's field is its key, by the name WIT gives it, and an optional field that holds nothing is
+ * the key the document does not have; a case of a sum is the {@code type} its document is tagged with
+ * and carries the rest of it. A value is read back the same way into the
  * document a JSON export writes for it. A form this does not lay out or read is refused by name
  * rather than taken for something else.
  */
@@ -35,6 +37,10 @@ public final class CanonicalValues {
      * ({@code BehaviorCases}).
      */
     public static final String TAG = "type";
+
+    /** The two cases an {@code option} is, as {@link CanonicalAbi#caseNumber} names them. */
+    private static final String NONE = "none";
+    private static final String SOME = "some";
 
     private final TypedOffering offering;
     private final CanonicalAbi abi;
@@ -56,7 +62,7 @@ public final class CanonicalValues {
     }
 
     /** The core values {@code value} of {@code type} is handed over as, in order. */
-    public List<Long> flattened(Instance in, JsonNode value, WitType type) {
+    public List<Long> flattened(Instance in, @Nullable JsonNode value, WitType type) {
         List<Long> flat = new ArrayList<>();
         switch (resolved(type)) {
             case WitType.Primitive primitive -> {
@@ -76,13 +82,23 @@ public final class CanonicalValues {
                     flat.addAll(flattened(in, fieldOf(value, field), field.type()));
                 }
             }
+            case WitType.OptionOf option -> {
+                // Two cases that share the places after the discriminant: nothing held leaves each
+                // at nought, and as many of them as what is held takes.
+                flat.add((long) abi.caseNumber(type, value == null ? NONE : SOME));
+                if (value == null) {
+                    abi.flatten(option.present()).forEach(place -> flat.add(0L));
+                } else {
+                    flat.addAll(flattened(in, value, option.present()));
+                }
+            }
             case Object other -> throw unwritten(other);
         }
         return flat;
     }
 
     /** Lays {@code value} of {@code type} out in memory at {@code at}. */
-    public void store(Instance in, JsonNode value, WitType type, int at) {
+    public void store(Instance in, @Nullable JsonNode value, WitType type, int at) {
         switch (resolved(type)) {
             case WitType.Primitive primitive -> {
                 switch (primitive.name()) {
@@ -119,6 +135,12 @@ public final class CanonicalValues {
             case WitType.Enumeration enumeration ->
                     discriminant(in, type, at, abi.caseNumber(type,
                             Component.interfaceName(value.asString())));
+            case WitType.OptionOf option -> {
+                discriminant(in, type, at, abi.caseNumber(type, value == null ? NONE : SOME));
+                if (value != null) {
+                    store(in, value, option.present(), at + abi.payloadOffset(type));
+                }
+            }
             case Object other -> throw unwritten(other);
         }
     }
@@ -150,7 +172,7 @@ public final class CanonicalValues {
             case WitType.Primitive primitive -> switch (primitive.name()) {
                 case "s64", "u64" -> String.valueOf(memory.readLong(at));
                 case "s32", "u32" -> String.valueOf(memory.readInt(at));
-                case "bool" -> String.valueOf(memory.read(at) != 0);
+                case "bool" -> String.valueOf(numberBelow(2, memory.read(at) & 0xff, type) == 1);
                 case "string" -> quoted(textAt(in, at));
                 default -> throw unwritten(primitive);
             };
@@ -159,8 +181,17 @@ public final class CanonicalValues {
                 StringJoiner fields = new StringJoiner(",", "{", "}");
                 for (int i = 0; i < record.fields().size(); i++) {
                     WitType.Field field = record.fields().get(i);
+                    int lies = at + offsets.get(i);
+                    if (resolved(field.type()) instanceof WitType.OptionOf option) {
+                        if (isCase(in, field.type(), lies, NONE)) {
+                            continue;
+                        }
+                        fields.add(quoted(named(field.name())) + ":" + read(in, option.present(),
+                                lies + abi.payloadOffset(field.type())));
+                        continue;
+                    }
                     fields.add(quoted(named(field.name())) + ":"
-                            + read(in, field.type(), at + offsets.get(i)));
+                            + read(in, field.type(), lies));
                 }
                 yield fields.toString();
             }
@@ -190,13 +221,37 @@ public final class CanonicalValues {
         return named;
     }
 
+    /**
+     * Which case the value of {@code type} that lies at {@code at} is. The one place a
+     * discriminant is read, and a number that is no case of the type is refused here: a reader
+     * that asked only whether it is one case would take every wrong number for the other.
+     */
     private int discriminantAt(Instance in, WitType type, int at) {
         Memory memory = in.memory();
-        return switch (abi.discriminantSize(type)) {
+        int number = switch (abi.discriminantSize(type)) {
             case 1 -> memory.read(at) & 0xff;
             case 2 -> memory.readShort(at) & 0xffff;
             default -> memory.readInt(at);
         };
+        return numberBelow(abi.caseCount(type), number, type);
+    }
+
+    private static int numberBelow(int count, int number, WitType type) {
+        if (number < 0 || number >= count) {
+            throw new AssertionError(Integer.toUnsignedString(number) + " is written where one of "
+                    + "the " + count + " cases of " + type + " is");
+        }
+        return number;
+    }
+
+    /** Whether the value of {@code type} that lies at {@code at} is its case {@code name}. */
+    private boolean isCase(Instance in, WitType type, int at, String name) {
+        return discriminantAt(in, type, at) == abi.caseNumber(type, name);
+    }
+
+    /** Whether the {@code result} that lies at {@code at} is its {@code ok}. */
+    public boolean isOk(Instance in, WitType result, int at) {
+        return isCase(in, result, at, "ok");
     }
 
     private static final tools.jackson.databind.ObjectMapper JSON =
@@ -213,13 +268,12 @@ public final class CanonicalValues {
      * @param refusing the {@code result} the function answers
      */
     public Ended endedAt(Instance in, WitType refusing, int area) {
-        if ((in.memory().read(area) & 0xff) == 0) {
+        if (isOk(in, refusing, area)) {
             return null;
         }
         WitType.Named refusal = new WitType.Named(null, TypedOffering.REFUSAL);
         int err = area + abi.payloadOffset(refusing);
-        int which = in.memory().read(err) & 0xff;
-        if (which != abi.caseNumber(refusal, TypedOffering.ENDED)) {
+        if (!isCase(in, refusal, err, TypedOffering.ENDED)) {
             throw new AssertionError("the call was refused rather than ended");
         }
         return endedRecordAt(in, err + abi.payloadOffset(refusal));
@@ -252,12 +306,18 @@ public final class CanonicalValues {
     public record Ended(int reason, int descriptor, long aux0, long aux1) {
     }
 
-    /** A field's value in the document: the key whose WIT name is the field's. */
-    private static JsonNode fieldOf(JsonNode value, WitType.Field field) {
+    /**
+     * A field's value in the document: the key whose WIT name is the field's, or null for an
+     * optional field the document does not write, which holds nothing.
+     */
+    private @Nullable JsonNode fieldOf(JsonNode value, WitType.Field field) {
         for (Map.Entry<String, JsonNode> each : value.properties()) {
             if (Component.interfaceName(each.getKey()).equals(field.name())) {
                 return each.getValue();
             }
+        }
+        if (resolved(field.type()) instanceof WitType.OptionOf) {
+            return null;
         }
         throw new IllegalArgumentException(value + " has no " + field.name());
     }

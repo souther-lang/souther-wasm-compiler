@@ -262,7 +262,7 @@ public final class BehaviorCases {
                                 running.staged(written),
                                 written.getBytes(StandardCharsets.UTF_8).length);
                         int held = area + protocol.abi().payloadOffset(answers);
-                        Came outcome = running.instance().memory().read(area) == 0
+                        Came outcome = protocol.isOk(running.instance(), answers, area)
                                 ? new Came.Answered(JSON.readTree(
                                         protocol.textAt(running.instance(), held)))
                                 : new Came.Ended(protocol.endedRecordAt(running.instance(), held));

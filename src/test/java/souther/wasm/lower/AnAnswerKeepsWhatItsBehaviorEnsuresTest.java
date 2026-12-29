@@ -32,7 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * What this backend writes to hold a behavior's answer to what it ensures, past what every
- * backend is held to ({@code EveryBackendHoldsWhatABehaviorEnsuresTest}).
+ * backend is held to ({@code EveryBackendAnswersACallAsTheFixtureSaysTest}).
  *
  * <p>Which answer ends a call and which is answered is the language's, and is stated once in the
  * conformance fixture, made through every way a call crosses into a module. What is here is this
